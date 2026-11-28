@@ -99,17 +99,55 @@
     store(HEIGHT_KEY, String(height));
   }
   let plan = $derived(PLANS[band]);
-  /** A band-plan segment zoomed into, or none for the whole band. */
-  let zoom = $state<Segment | null>(null);
+  /** The stretch of the band zoomed into, or none for the whole band. */
+  let range = $state<{ lo: number; hi: number } | null>(null);
   $effect(() => {
     band;
-    zoom = null;
+    range = null;
   });
   /** The stretch of the band on show. */
-  let view = $derived.by(() => {
-    if (!plan || !zoom) return plan ? { lo: plan.lo, hi: plan.hi } : { lo: 0, hi: 1 };
-    const [lo, hi] = zoom === "CW" ? [plan.lo, plan.cw] : zoom === "DIG" ? [plan.cw, plan.dig] : [plan.dig, plan.hi];
-    return { lo, hi };
+  let view = $derived(range ?? (plan ? { lo: plan.lo, hi: plan.hi } : { lo: 0, hi: 1 }));
+  /** The narrowest view the wheel zooms to, in kHz. */
+  const MIN_SPAN = 2;
+
+  /** Show `lo`–`hi` (kept inside the band), or the whole band if that's all of it. */
+  function showRange(lo: number, hi: number) {
+    const full = plan.hi - plan.lo;
+    const span = Math.min(full, Math.max(MIN_SPAN, hi - lo));
+    if (span >= full * 0.995) {
+      range = null;
+      return;
+    }
+    const start = Math.min(plan.hi - span, Math.max(plan.lo, lo));
+    range = { lo: start, hi: start + span };
+  }
+
+  let strip = $state<HTMLElement>();
+
+  // The wheel zooms around the pointer; sideways scrolling (or Shift) pans. Added
+  // by hand, as the page must be stopped scrolling and Svelte's wheel handlers can't.
+  $effect(() => {
+    const el = strip;
+    if (!el) return;
+    const onwheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const at = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const span = view.hi - view.lo;
+      const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+      if (sideways || e.shiftKey) {
+        const d = (sideways ? e.deltaX : e.deltaY) / rect.width;
+        showRange(view.lo + d * span, view.hi + d * span);
+        return;
+      }
+      // Pinch gestures arrive as ctrl+wheel with small deltas.
+      const factor = Math.exp(e.deltaY * (e.ctrlKey ? 0.02 : 0.0025));
+      const next = Math.min(plan.hi - plan.lo, Math.max(MIN_SPAN, span * factor));
+      const anchor = view.lo + at * span;
+      showRange(anchor - at * next, anchor + (1 - at) * next);
+    };
+    el.addEventListener("wheel", onwheel, { passive: false });
+    return () => el.removeEventListener("wheel", onwheel);
   });
 
   // Ages spots off the strip without waiting for a new one.
@@ -200,9 +238,9 @@
   let ticks = $derived.by(() => {
     if (!plan) return [];
     const out: { f: number; label: string }[] = [];
-    const step = zoom ? niceStep((view.hi - view.lo) / 8) : plan.step;
+    const step = range ? niceStep((view.hi - view.lo) / 8) : plan.step;
     for (let f = Math.ceil(view.lo / step) * step; f < view.hi; f += step) {
-      if (f > view.lo) out.push({ f, label: plan.lo >= 28000 && !zoom ? (f / 1000).toFixed(1) : String(+f.toFixed(1)) });
+      if (f > view.lo) out.push({ f, label: plan.lo >= 28000 && !range ? (f / 1000).toFixed(1) : String(+f.toFixed(1)) });
     }
     return out;
   });
@@ -213,18 +251,28 @@
     return [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? 10 * p;
   }
 
+  /** The band-plan segments in view, each clipped to it. */
   let segments = $derived.by(() => {
     if (!plan) return [];
-    const all = [
+    const span = view.hi - view.lo;
+    return [
       { id: "CW" as Segment, from: plan.lo, to: plan.cw, label: "CW", cls: "cw" },
       { id: "DIG" as Segment, from: plan.cw, to: plan.dig, label: "DIGITAL", cls: "dig" },
       { id: "PH" as Segment, from: plan.dig, to: plan.hi, label: "PHONE", cls: "ph" },
-    ].filter((g) => g.to > g.from);
-    // Zoomed: the one segment across the strip.
-    const shown = zoom ? all.filter((g) => g.id === zoom) : all;
-    const span = plan.hi - plan.lo;
-    return shown.map((g) => ({ ...g, w: zoom ? 100 : ((g.to - g.from) / span) * 100 }));
+    ]
+      .filter((g) => g.to > g.from && g.to > view.lo && g.from < view.hi)
+      .map((g) => {
+        const lo = Math.max(g.from, view.lo);
+        const hi = Math.min(g.to, view.hi);
+        return { ...g, w: ((hi - lo) / span) * 100, whole: Math.abs(view.lo - g.from) < 0.01 && Math.abs(view.hi - g.to) < 0.01 };
+      });
   });
+
+  /** Zoom into a segment, or back out if it's what's on show. */
+  function toggleSegment(g: { from: number; to: number; whole: boolean }) {
+    if (g.whole) range = null;
+    else showRange(g.from, g.to);
+  }
 
   let needed = $derived(onBand.filter((m) => m.kind !== "worked").length);
 
@@ -241,6 +289,7 @@
 {#if plan}
   <div
     class="strip"
+    bind:this={strip}
     bind:clientWidth={width}
     aria-label="{band} spectrum: cluster spots"
     style:--sp-line={appTheme.mode === "light" ? theme.lightLine : theme.line}
@@ -251,11 +300,11 @@
         <button
           class={g.cls}
           style:width="{g.w}%"
-          title={zoom ? "Show the whole band" : `Zoom into the ${g.label.toLowerCase()} segment`}
-          aria-label={zoom ? "Show the whole band" : `Zoom into the ${g.label.toLowerCase()} segment`}
-          onclick={() => (zoom = zoom ? null : g.id)}
+          title={g.whole ? "Show the whole band" : `Zoom into the ${g.label.toLowerCase()} segment`}
+          aria-label={g.whole ? "Show the whole band" : `Zoom into the ${g.label.toLowerCase()} segment`}
+          onclick={() => toggleSegment(g)}
         >
-          {g.w > 6 ? (zoom ? `${g.label} · whole band ⤢` : g.label) : ""}
+          {g.w > 6 ? (g.whole ? `${g.label} · whole band ⤢` : g.label) : ""}
         </button>
       {/each}
     </div>
@@ -273,7 +322,13 @@
         </button>
       {/each}
     </div>
-    <div class="scope" style:height="min({height}px, max({HEIGHT_MIN}px, 30vh))">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="scope"
+      style:height="min({height}px, max({HEIGHT_MIN}px, 30vh))"
+      title="Scroll to zoom in or out; scroll sideways (or hold Shift) to move along the band; double-click for the whole band"
+      ondblclick={() => (range = null)}
+    >
       <svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <linearGradient id="spectrum-fill" x1="0" y1="0" x2="0" y2="1">
@@ -316,7 +371,8 @@
       <span class="summary">
         {onBand.length
           ? `${onBand.length} spots · ${needed} needed${hiddenLabels ? ` · ${hiddenLabels} unlabelled (hover the dots, or zoom)` : ""}`
-          : `No spots ${zoom ? "here" : `on ${band}`} in the last 30 minutes`}
+          : `No spots ${range ? "here" : `on ${band}`} in the last 30 minutes`}
+        {range ? ` · ${(view.hi - view.lo).toFixed(view.hi - view.lo < 20 ? 1 : 0)} kHz in view · double-click to reset` : ""}
       </span>
       <span class="themes" role="radiogroup" aria-label="Spectrum colour">
         {#each THEMES as t (t.id)}
