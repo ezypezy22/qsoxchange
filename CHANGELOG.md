@@ -9,6 +9,55 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.1] - 2026-11-28
+
+QSOXchange's first release under its own name. Versions are now YY.MM.N: the
+year, the month, and the release number within that month (26.11.1 is the first
+release of November 2026).
+
+### Added
+
+- **Band spectrum**: in general logs, a strip across the top of the entry panel
+  shows the current band's DX cluster spots from the last 30 minutes at their
+  frequencies, glowing by whether the country (amber) or band (yellow) is
+  needed, with DXpeditions ringed and the radio's frequency marked. It follows
+  the band. Clicking a spot fills in the call and sets the mode from the spot
+  (its comment, the FT8/FT4 frequencies, or the band plan); over TCI the radio
+  is switched to that mode and tuned to it. Click CW, Digital or Phone on the
+  band-plan bar to zoom in; drag its bottom edge to make it taller; pick the
+  trace colour (amber, green, cyan, blue or white).
+- **DXpeditions**: NG3K's Announced DX Operations list is downloaded and kept up
+  to date. A DXpeditions panel lists who's on the air now and who starts in the
+  next 30 days, marks countries still needed, and works a recently spotted one
+  with a click. Cluster spots of a DXpedition are marked DXP and always shown,
+  and one to a needed country or band is announced in the toolbar.
+- **Confirmations**: DXCC confirmed counts include contacts confirmed on QRZ
+  Logbook as well as by LoTW or card. Confirmations are fetched from QRZ
+  Logbook (with its API key), from Club Log, or from an ADIF file such as
+  LoTW's `lotwreport.adi`, and matched to contacts by call, band and time;
+  nothing is added to the log.
+- **Club Log**: each contact can be sent as it's logged, or the whole log at
+  once. This needs an API key issued to QSOXchange by Club Log.
+- **Chat** with other QSOXchange stations, in General, DX, HF and VHF/UHF
+  rooms, through a small server you host (`chat-server/`). Turn it on, with
+  the server's address, under **Settings → Chat**.
+- **Pop-out panels**: DXCC countries, By band, DX cluster, DXpeditions and Chat
+  can each be opened in a window of their own, for a second screen. Closing
+  it puts the panel back.
+- The side column can be made wider by dragging its edge, and every log table
+  column can be resized by dragging its header's edge (double-click resets).
+- While a callsign is being typed, the log shows only contacts with it.
+- The window reopens at the size and place it was closed at.
+
+### Changed
+
+- **Settings** replaces the Setup and Lookups buttons, with a tab for each part:
+  log setup, QRZ.com, Club Log, confirmations, DX cluster, chat, country file,
+  Super Check Partial and contest code lists.
+- The compact band and mode grid sits at the end of the band and mode row, so
+  the entry fields run Call, RST sent, RST rcvd, Name, Comment, Log.
+- The voice keyer is on unless it's been turned off.
+
 ### Added
 
 - `.qsox` logs are registered with the system: double-clicking one opens it in
@@ -40,7 +89,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   repeat slots on each band and mode, and shires and zones as multipliers on
   each band and mode. Shire codes are checked against the WIA's `Shire.db3`,
   which downloads at first startup and can be updated or imported under
-  **Lookups…** like the other lookup files. The entry line and setup dialog
+  **Settings** like the other lookup files. The entry line and setup dialog
   show which shire a code is, warn about unlisted codes, and list matching
   shires as you type part of a code or a place name. Rovers change shire with
   **Moved…** on the entry line, and count multipliers again in each shire.
@@ -49,8 +98,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Changed
 
-- The voice keyer is off until you tick **Voice keyer** in the toolbar. The
-  F-key controls and **Voice keyer…** appear only while it is ticked.
+- The F-key controls and **Voice keyer…** appear only while **Voice keyer** in
+  the toolbar is ticked.
 - In a contest, Space and Tab stop on RST sent before RST received.
 - Phone, CW and RTTY reports can be 59 or 599.
 - A generic contest: name, length, bands and one exchange (none, serial, locator
