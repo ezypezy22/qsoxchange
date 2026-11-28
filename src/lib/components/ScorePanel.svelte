@@ -14,6 +14,7 @@
     type Spot,
   } from "$lib/api";
   import ClusterPanel from "./ClusterPanel.svelte";
+  import DxpeditionPanel from "./DxpeditionPanel.svelte";
   import ContestTiming from "./ContestTiming.svelte";
 
   let {
@@ -141,6 +142,7 @@
       </section>
     {/if}
     <ClusterPanel {spots} status={clusterStatus} qsos={view.qsos} {onspot} />
+    <DxpeditionPanel {spots} qsos={view.qsos} {onspot} />
   {:else}
     {#if view.contest.generic}
       <section>
@@ -266,12 +268,12 @@
   .total {
     font-family: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
     font-variant-numeric: tabular-nums;
-    font-size: 1.9rem;
+    font-size: 2.3rem;
     font-weight: 700;
     line-height: 1.2;
     color: var(--readout-fg);
     text-shadow: var(--glow);
-    text-align: right;
+    text-align: center;
     background: var(--readout-bg);
     border: 1px solid var(--readout-border);
     border-radius: var(--radius);

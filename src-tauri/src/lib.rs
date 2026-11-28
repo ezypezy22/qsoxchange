@@ -6,6 +6,7 @@ mod commands;
 mod confirm;
 mod contest;
 mod dxcc;
+mod dxped;
 mod export;
 mod geo;
 mod import;
@@ -58,6 +59,19 @@ pub fn run() {
                 let state = handle.state::<AppState>();
                 let cfg = state.settings.lock().unwrap().qrz.clone();
                 state.qrz.warm_up(&cfg, &commands::qrz_agent()).await;
+            });
+            // Keep the DXpedition list fresh: now if it's old, then twice a day.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = handle.state::<AppState>();
+                loop {
+                    if commands::dxped_stale(&state)
+                        && let Err(e) = commands::refresh_dxpeditions(&state).await
+                    {
+                        eprintln!("{e}");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                }
             });
             let (cluster, login) = {
                 let s = app.state::<AppState>().settings.lock().unwrap().clone();
@@ -113,6 +127,8 @@ pub fn run() {
             commands::clublog_upload,
             commands::clublog_sync,
             commands::import_confirmations,
+            commands::dxped_status,
+            commands::dxped_download,
             commands::cluster_connect,
             commands::cluster_status,
             commands::cluster_spots,

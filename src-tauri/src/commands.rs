@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use crate::clublog::{self, ClubLogConfig};
+use crate::dxped::{self, Dxpedition};
 
 /// A contact couldn't be sent to Club Log as it was logged.
 pub const CLUBLOG_ERROR_EVENT: &str = "clublog-error";
@@ -114,6 +115,9 @@ pub struct AppState {
     pub scp_path: PathBuf,
     pub cty: Mutex<Cty>,
     pub cty_path: PathBuf,
+    /// Announced DX operations, from NG3K, and where they're kept.
+    pub dxpeditions: Mutex<Vec<Dxpedition>>,
+    pub dxped_path: PathBuf,
     pub qrz: Qrz,
     pub cluster: Cluster,
 }
@@ -125,6 +129,7 @@ impl AppState {
         let settings_path = config_dir.join("settings.json");
         let scp_path = config_dir.join("MASTER.SCP");
         let cty_path = config_dir.join("cty.csv");
+        let dxped_path = config_dir.join("adxo.html");
         AppState {
             log: Mutex::new(None),
             contests: Mutex::new(defs),
@@ -140,6 +145,10 @@ impl AppState {
             scp_path,
             cty: Mutex::new(Cty::load(&cty_path)),
             cty_path,
+            dxpeditions: Mutex::new(
+                std::fs::read(&dxped_path).map(|b| dxped::parse(&dxped::decode(&b))).unwrap_or_default(),
+            ),
+            dxped_path,
             qrz: Qrz::default(),
             pending_open: Mutex::new(None),
             cluster: Cluster::default(),
@@ -1129,6 +1138,82 @@ pub async fn cty_download(state: State<'_, AppState>) -> CmdResult<CtyStatus> {
 pub fn cty_import(state: State<AppState>, path: String) -> CmdResult<CtyStatus> {
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
     install_cty(&state, &text)
+}
+
+#[derive(Serialize)]
+pub struct DxpedRow {
+    #[serde(flatten)]
+    dxpedition: Dxpedition,
+    /// The DXCC entity, from the country file.
+    dxcc: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct DxpedStatus {
+    /// On the air now or starting in the next few weeks, soonest first.
+    list: Vec<DxpedRow>,
+    updated: Option<DateTime<Utc>>,
+}
+
+/// How far ahead the DXpedition list looks.
+const DXPED_AHEAD_DAYS: u64 = 30;
+/// The list is downloaded again when it's older than this.
+pub const DXPED_STALE: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
+
+fn dxped_updated(state: &AppState) -> Option<DateTime<Utc>> {
+    std::fs::metadata(&state.dxped_path).and_then(|m| m.modified()).ok().map(DateTime::<Utc>::from)
+}
+
+#[tauri::command]
+pub fn dxped_status(state: State<AppState>) -> DxpedStatus {
+    let cty = state.cty.lock().unwrap();
+    DxpedStatus {
+        list: dxped::current(&state.dxpeditions.lock().unwrap(), Utc::now().date_naive(), DXPED_AHEAD_DAYS)
+            .into_iter()
+            .map(|d| {
+                let dxcc = d.calls.iter().chain([&d.call]).find_map(|c| cty.lookup(c)).map(|c| c.dxcc);
+                DxpedRow { dxpedition: d, dxcc }
+            })
+            .collect(),
+        updated: dxped_updated(&state),
+    }
+}
+
+/// Download NG3K's list again, keep it and start using it.
+pub async fn refresh_dxpeditions(state: &AppState) -> CmdResult<()> {
+    let fail = |e: reqwest::Error| format!("Downloading the DXpedition list failed: {e}");
+    let bytes = reqwest::Client::new()
+        .get(dxped::DOWNLOAD_URL)
+        .header(reqwest::header::USER_AGENT, qrz_agent())
+        .timeout(std::time::Duration::from_secs(60))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(fail)?
+        .bytes()
+        .await
+        .map_err(fail)?;
+    let list = dxped::parse(&dxped::decode(&bytes));
+    if list.is_empty() {
+        return Err("The DXpedition list from NG3K had no operations in it".into());
+    }
+    if let Some(dir) = state.dxped_path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&state.dxped_path, &bytes).map_err(|e| format!("{}: {e}", state.dxped_path.display()))?;
+    *state.dxpeditions.lock().unwrap() = list;
+    Ok(())
+}
+
+/// Whether the saved list is missing or older than `DXPED_STALE`.
+pub fn dxped_stale(state: &AppState) -> bool {
+    dxped_updated(state).is_none_or(|t| (Utc::now() - t).to_std().is_ok_and(|age| age > DXPED_STALE))
+}
+
+#[tauri::command]
+pub async fn dxped_download(state: State<'_, AppState>) -> CmdResult<DxpedStatus> {
+    refresh_dxpeditions(&state).await?;
+    Ok(dxped_status(state))
 }
 
 pub fn qrz_agent() -> String {

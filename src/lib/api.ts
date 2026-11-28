@@ -555,6 +555,28 @@ export interface ClusterStatus {
 }
 
 /** A DX cluster spot, with the spotted station's country when it's known. */
+/** An announced DX operation, from NG3K's list. */
+export interface Dxpedition {
+  /** First and last days, YYYY-MM-DD. */
+  start: string;
+  end: string;
+  entity: string;
+  /** As listed: may be just a prefix, e.g. "3B9". */
+  call: string;
+  /** Full calls named in the listing, e.g. "3B9/M0CFW". */
+  calls: string[];
+  qsl: string;
+  info: string;
+}
+
+export type DxpedRow = Dxpedition & { dxcc: number | null };
+
+export interface DxpedStatus {
+  /** On the air now or starting in the next 30 days, soonest first. */
+  list: DxpedRow[];
+  updated: string | null;
+}
+
 export type Spot = {
   time: string;
   freq_khz: number;
@@ -562,6 +584,8 @@ export type Spot = {
   spotter: string;
   comment: string;
   band: string | null;
+  /** The DX operation this station is on, if it's in NG3K's list. */
+  dxpedition?: Dxpedition;
 } & Partial<Country>;
 
 export interface ContestList {
@@ -644,6 +668,8 @@ export const api = {
   clusterConnect: (config: ClusterConfig) => invoke<ClusterStatus>("cluster_connect", { config }),
   clusterStatus: () => invoke<ClusterStatus>("cluster_status"),
   clusterSpots: () => invoke<Spot[]>("cluster_spots"),
+  dxpedStatus: () => invoke<DxpedStatus>("dxped_status"),
+  dxpedDownload: () => invoke<DxpedStatus>("dxped_download"),
 };
 
 export const RIG_STATUS_EVENT = "rig-status";

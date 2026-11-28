@@ -3,6 +3,7 @@
 
 use crate::commands::AppState;
 use crate::dxcc::Country;
+use crate::dxped::{self, Dxpedition};
 use crate::{bands, callsign};
 use chrono::{DateTime, Duration as Days, NaiveDate, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -68,6 +69,9 @@ pub struct Spot {
     pub band: Option<String>,
     #[serde(flatten)]
     pub country: Option<Country>,
+    /// The announced DX operation this station is on, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dxpedition: Option<Dxpedition>,
 }
 
 fn is_time(t: &str) -> bool {
@@ -95,6 +99,7 @@ fn spot(time: DateTime<Utc>, freq: &str, call: &str, spotter: &str, comment: Str
         spotter: spotter.trim().to_ascii_uppercase(),
         comment,
         country: None,
+        dxpedition: None,
     })
 }
 
@@ -174,7 +179,7 @@ fn login_refused(line: &str, login: &str) -> Option<String> {
         let base = login.split('-').next().unwrap_or(login);
         return Some(format!(
             "{login} is already logged in to this cluster from another program. \
-             Log in as {base}-1 (or another number) under Lookups…"
+             Log in as {base}-1 (or another number) under Settings"
         ));
     }
     l.contains("not a valid callsign").then(|| format!("The cluster doesn't accept {login} as a callsign"))
@@ -208,7 +213,9 @@ impl Shared {
     }
 
     fn add(&self, mut spot: Spot) {
-        spot.country = self.app.state::<AppState>().cty.lock().unwrap().lookup(&spot.call);
+        let state = self.app.state::<AppState>();
+        spot.country = state.cty.lock().unwrap().lookup(&spot.call);
+        spot.dxpedition = dxped::find(&state.dxpeditions.lock().unwrap(), &spot.call, spot.time.date_naive()).cloned();
         {
             let mut spots = self.spots.lock().unwrap();
             if spots.iter().any(|s| s.call == spot.call && s.freq_khz == spot.freq_khz && s.time == spot.time) {

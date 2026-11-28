@@ -593,7 +593,7 @@
           <span class={needClass(dx.any)}>{needText(dx)}</span>
         {/if}
       {:else if plausible}
-        <span class="muted">Country not known: download the country file in Lookups…</span>
+        <span class="muted">Country not known: download the country file in Settings.</span>
       {/if}
       {#if check.previous.length}
         <span class="muted">· worked {check.previous.length}× before</span>

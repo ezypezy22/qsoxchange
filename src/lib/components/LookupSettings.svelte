@@ -1,42 +1,34 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import Modal from "./Modal.svelte";
   import { api, dateTimeText, errorText, zoneLabel, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type LogView, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus } from "$lib/api";
 
   let {
-    initial,
-    initialCluster,
-    initialClubLog,
+    qrz = $bindable(),
+    cluster = $bindable(),
+    clublog = $bindable(),
     stationCall,
     logOpen,
-    onsave,
     onlogchange,
     onctychange,
     oncodeschange,
-    onclose,
   }: {
-    initial: QrzConfig;
-    initialCluster: ClusterConfig;
+    qrz: QrzConfig;
+    cluster: ClusterConfig;
+    clublog: ClubLogConfig;
     /** Logs in to the cluster when no cluster callsign is set. */
-    initialClubLog: ClubLogConfig;
     stationCall: string;
     /** Confirmations can only be fetched into an open log. */
     logOpen: boolean;
-    onsave: (qrz: QrzConfig, cluster: ClusterConfig, clublog: ClubLogConfig) => void;
     /** Confirmations were fetched into the log. */
     onlogchange: (view: LogView) => void;
     /** A new country file was loaded. */
     onctychange?: () => void;
     /** A new code list (e.g. Shire.db3) was loaded. */
     oncodeschange?: () => void;
-    onclose: () => void;
   } = $props();
 
-  let qrz = $state<QrzConfig>(untrack(() => $state.snapshot(initial)) as QrzConfig);
-  let cluster = $state<ClusterConfig>(untrack(() => $state.snapshot(initialCluster)) as ClusterConfig);
-  let clublog = $state<ClubLogConfig>(untrack(() => $state.snapshot(initialClubLog)) as ClubLogConfig);
   /** Which online-log action is running, and what the last one said. */
   let syncBusy = $state("");
   let syncMessage = $state<Record<string, { text: string; bad: boolean }>>({});
@@ -214,7 +206,6 @@
   }
 </script>
 
-<Modal title="Lookups and online logs" {onclose}>
   <div class="form">
     <h3>Super Check Partial</h3>
     <p class="hint">
@@ -446,19 +437,6 @@
     </p>
   </div>
 
-  {#snippet footer()}
-    <button onclick={onclose}>Cancel</button>
-    <button
-      class="primary"
-      onclick={() =>
-        onsave(
-          $state.snapshot(qrz) as QrzConfig,
-          $state.snapshot(cluster) as ClusterConfig,
-          clublogConfig(),
-        )}>Save</button
-    >
-  {/snippet}
-</Modal>
 
 <style>
   .form {

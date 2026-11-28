@@ -52,7 +52,7 @@ pub fn attach(def: &mut ContestDef, dirs: &[&Path]) {
     def.number_names.clear();
     def.number_list_error = None;
     let Some(path) = find(&list.file, dirs) else {
-        def.number_list_error = Some(format!("{} not found (download it under Lookups…)", list.file));
+        def.number_list_error = Some(format!("{} not found (download it under Settings)", list.file));
         return;
     };
     match read(&path) {

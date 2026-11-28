@@ -36,7 +36,7 @@
   import EntryLine from "$lib/components/EntryLine.svelte";
   import LogTable from "$lib/components/LogTable.svelte";
   import ScorePanel from "$lib/components/ScorePanel.svelte";
-  import SetupDialog from "$lib/components/SetupDialog.svelte";
+  import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
   import MoveDialog from "$lib/components/MoveDialog.svelte";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
@@ -44,7 +44,6 @@
   import CabrilloDialog from "$lib/components/CabrilloDialog.svelte";
   import AboutDialog from "$lib/components/AboutDialog.svelte";
   import { setTheme, theme } from "$lib/theme.svelte";
-  import LookupDialog from "$lib/components/LookupDialog.svelte";
   import AdifDialog from "$lib/components/AdifDialog.svelte";
   import Brand from "$lib/components/Brand.svelte";
   import Clock from "$lib/components/Clock.svelte";
@@ -78,18 +77,19 @@
   let check = $state<CheckResult | null>(null);
   let typedCall = $state("");
 
-  let setupDialog = $state<{ initial: LogSetup; isNew: boolean } | null>(null);
+  /** Setup: the log's (or a new log's) setup, or none for the Lookups tab alone. */
+  let setupDialog = $state<{ log: { initial: LogSetup; isNew: boolean } | null; tab?: "log" | "lookups" } | null>(null);
   let moveDialog = $state(false);
   let rigDialog = $state(false);
   let keyerDialog = $state(false);
   /** The voice keyer is optional and off until ticked. Remembered on this computer. */
-  let showKeyer = $state(localStorage.getItem("voiceKeyer") === "1");
+  // On unless it's been turned off.
+  let showKeyer = $state(localStorage.getItem("voiceKeyer") !== "0");
   $effect(() => {
     localStorage.setItem("voiceKeyer", showKeyer ? "1" : "0");
     if (!showKeyer) keyerDialog = false;
   });
   let aboutDialog = $state(false);
-  let lookupDialog = $state(false);
   let editRow = $state<QsoRow | null>(null);
   let cabrillo = $state<string | null>(null);
   let adifDialog = $state<{ kind: "import" | "export"; file?: string } | null>(null);
@@ -111,6 +111,26 @@
     noticeIsError = isError;
   }
 
+  /** When each DXpedition call and band was last announced, so a busy one isn't repeated. */
+  const dxpedAlerted = new Map<string, number>();
+  const DXPED_REALERT_MS = 30 * 60_000;
+
+  /** Say when a DXpedition to a country, or on a band, not yet in the log is spotted. */
+  function alertDxpedition(s: Spot) {
+    const d = s.dxpedition;
+    if (!d || !view?.contest.general || s.dxcc == null) return;
+    const country = !view.qsos.some((q) => q.dxcc === s.dxcc);
+    const band = !country && !!s.band && !view.qsos.some((q) => q.dxcc === s.dxcc && q.band === s.band);
+    if (!country && !band) return;
+    const k = `${s.call}|${s.band}`;
+    if (Date.now() - (dxpedAlerted.get(k) ?? 0) < DXPED_REALERT_MS) return;
+    dxpedAlerted.set(k, Date.now());
+    say(
+      `DXpedition ${s.call} (${d.entity}) on ${s.freq_khz.toFixed(1)} ${s.band ?? ""}: ` +
+        (country ? "a new country" : `new on ${s.band}`),
+    );
+  }
+
   function setView(v: LogView) {
     if (v.path !== view?.path) range = { from: "", to: "" };
     view = v;
@@ -130,6 +150,7 @@
       if (path) await openPath(path);
     });
     const unlistenSpots = listen<Spot>(CLUSTER_SPOT_EVENT, (e) => {
+      alertDxpedition(e.payload);
       const cutoff = Date.now() - KEEP_SPOTS_MS;
       const kept = spots.length && new Date(spots[0].time).getTime() < cutoff
         ? spots.filter((s) => new Date(s.time).getTime() >= cutoff)
@@ -228,7 +249,7 @@
       const v = await api.getLog().catch(() => null);
       if (v) setView(v);
     }
-    if (failed.length) say(`Couldn't download the ${failed.join(" or ")}: try again from Lookups…`, true);
+    if (failed.length) say(`Couldn't download the ${failed.join(" or ")}: try again from Settings`, true);
     // Don't cover a message about the log itself.
     else if (done.length && !notice) say(`Updated the ${done.join(" and ")}`);
   }
@@ -292,7 +313,7 @@
   }
 
   async function saveSetup(setup: LogSetup) {
-    if (setupDialog?.isNew) return createLog(setup);
+    if (setupDialog?.log?.isNew) return createLog(setup);
     try {
       setView(await api.updateSetup(setup));
       setupDialog = null;
@@ -473,19 +494,23 @@
     }
   }
 
-  async function saveLookups(qrz: QrzConfig, cluster: ClusterConfig, clublog: ClubLogConfig) {
-    if (!settings) return;
-    try {
-      settings.qrz = qrz;
-      settings.cluster = cluster;
-      settings.clublog = clublog;
-      await api.saveSettings($state.snapshot(settings) as Settings);
-      clusterStatus = await api.clusterConnect(cluster);
-      lookupDialog = false;
-      refocus();
-    } catch (e) {
-      say(errorText(e), true);
+  /** Save the Setup dialog: the lookup settings, then the log's setup. */
+  async function saveSetupDialog(setup: LogSetup | null, lookups: Lookups | null) {
+    if (lookups && settings) {
+      try {
+        settings.qrz = lookups.qrz;
+        settings.cluster = lookups.cluster;
+        settings.clublog = lookups.clublog;
+        await api.saveSettings($state.snapshot(settings) as Settings);
+        clusterStatus = await api.clusterConnect(lookups.cluster);
+      } catch (e) {
+        say(errorText(e), true);
+        return;
+      }
     }
+    if (setup) return saveSetup(setup);
+    setupDialog = null;
+    refocus();
   }
 
   /** Save the voice keyer settings: from its dialog, a new recording or the repeat time. */
@@ -553,9 +578,20 @@
   </header>
 
   <nav>
-    <button onclick={() => (setupDialog = { initial: newLogSetup(), isNew: true })} disabled={!contests.length}>New log</button>
+    <button onclick={() => (setupDialog = { log: { initial: newLogSetup(), isNew: true } })} disabled={!contests.length}>New log</button>
     <button onclick={openLog}>Open log</button>
-    <button onclick={() => view && (setupDialog = { initial: view.setup, isNew: false })} disabled={!view}>Setup</button>
+    <button
+      onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null })}
+      disabled={!settings}
+      title="The log's setup: station, contest and exchange"
+      >Setup</button
+    >
+    <button
+      onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null, tab: "lookups" })}
+      disabled={!settings}
+      title="Country file, Super Check Partial, QRZ.com, Club Log and DX cluster"
+      >Settings</button
+    >
     <span class="sep"></span>
     {#if !general}
       <button onclick={showCabrillo} disabled={!view}>Cabrillo…</button>
@@ -577,7 +613,6 @@
         >Voice keyer…</button
       >
     {/if}
-    <button onclick={() => (lookupDialog = true)} title="Super Check Partial, country file, contest lists, QRZ.com and DX cluster">Lookups…</button>
     <button onclick={() => (aboutDialog = true)}>About</button>
     {#if notice}
       <span class="notice" class:error={noticeIsError}>{notice}</span>
@@ -639,7 +674,7 @@
         </div>
       {/if}
       <div class="actions">
-        <button class="primary" onclick={() => (setupDialog = { initial: newLogSetup(), isNew: true })} disabled={!contests.length}>
+        <button class="primary" onclick={() => (setupDialog = { log: { initial: newLogSetup(), isNew: true } })} disabled={!contests.length}>
           Start a new log
         </button>
         <button onclick={openLog}>Open an existing log</button>
@@ -667,12 +702,23 @@
   />
 {/if}
 
-{#if setupDialog}
+{#if setupDialog && settings}
   <SetupDialog
     {contests}
-    initial={setupDialog.initial}
-    isNew={setupDialog.isNew}
-    onsave={saveSetup}
+    log={setupDialog.log}
+    tab={setupDialog.tab}
+    {settings}
+    onsave={saveSetupDialog}
+    onlogchange={setView}
+    onctychange={async () => {
+      const v = await api.getLog();
+      if (v) setView(v);
+    }}
+    oncodeschange={async () => {
+      await reloadContests();
+      const v = await api.getLog();
+      if (v) setView(v);
+    }}
     onclose={() => {
       setupDialog = null;
       refocus();
@@ -710,31 +756,6 @@
     onconnect={connectRig}
     onclose={() => {
       rigDialog = false;
-      refocus();
-    }}
-  />
-{/if}
-
-{#if lookupDialog && settings}
-  <LookupDialog
-    initial={settings.qrz}
-    initialCluster={settings.cluster}
-    initialClubLog={settings.clublog}
-    stationCall={settings.station.callsign}
-    logOpen={!!view}
-    onsave={saveLookups}
-    onlogchange={setView}
-    onctychange={async () => {
-      const v = await api.getLog();
-      if (v) setView(v);
-    }}
-    oncodeschange={async () => {
-      await reloadContests();
-      const v = await api.getLog();
-      if (v) setView(v);
-    }}
-    onclose={() => {
-      lookupDialog = false;
       refocus();
     }}
   />

@@ -39,10 +39,11 @@
   });
   let frameText = $derived(minutes < 60 ? `${minutes} minutes` : minutes === 60 ? "hour" : `${minutes / 60} hours`);
 
-  type Filter = "country" | "band";
+  type Filter = "country" | "band" | "dxped";
   function savedFilter(): Filter {
     try {
-      return localStorage.getItem(FILTER_KEY) === "band" ? "band" : "country";
+      const f = localStorage.getItem(FILTER_KEY);
+      return f === "band" || f === "dxped" ? f : "country";
     } catch {
       return "country";
     }
@@ -77,7 +78,7 @@
   }
 
   function matches(s: Spot): boolean {
-    return [s.call, s.country ?? "", s.band ?? "", s.comment].some((x) => x.toUpperCase().includes(query));
+    return [s.call, s.country ?? "", s.band ?? "", s.comment, s.dxpedition?.entity ?? ""].some((x) => x.toUpperCase().includes(query));
   }
 
   /**
@@ -91,7 +92,10 @@
       const s = spots[i];
       if (now - new Date(s.time).getTime() > minutes * 60_000) continue;
       const n = need(s);
-      if (query ? !matches(s) : !(n === "country" || (filter === "band" && n === "band"))) continue;
+      // DXpedition spots always show, worked or not.
+      const wanted =
+        !!s.dxpedition || (filter !== "dxped" && (n === "country" || (filter === "band" && n === "band")));
+      if (query ? !matches(s) : !wanted) continue;
       const key = `${s.call}|${s.band}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -125,6 +129,7 @@
     <select bind:value={filter} aria-label="Which spots to show">
       <option value="country">New countries</option>
       <option value="band">New countries and bands</option>
+      <option value="dxped">DXpeditions only</option>
     </select>
     <select bind:value={minutes} aria-label="How far back to show spots">
       {#each FRAMES as m (m)}
@@ -145,17 +150,20 @@
   />
 
   {#if !status.node}
-    <p class="muted">Off. Turn it on under Lookups…</p>
+    <p class="muted">Off. Turn it on under Settings.</p>
   {:else if status.error}
     <p class="bad">{status.error}</p>
   {:else if !status.connected}
     <p class="muted">Connecting to {status.node}…</p>
   {:else if unknownCountries && !query}
-    <p class="muted">Countries unknown: download the country file under Lookups…</p>
+    <p class="muted">Countries unknown: download the country file under Settings.</p>
   {:else if query && !shown.length}
     <p class="muted">No spots match “{search.trim()}” in the last {frameText}.</p>
   {:else if !shown.length}
-    <p class="muted">No spots of {filter === "band" ? "new countries or bands" : "new countries"} in the last {frameText}.</p>
+    <p class="muted">
+      No spots of {filter === "dxped" ? "DXpeditions" : filter === "band" ? "new countries or bands" : "new countries"} in
+      the last {frameText}.
+    </p>
   {/if}
 
   {#if shown.length}
@@ -163,12 +171,17 @@
       {#each shown as s (`${s.call}|${s.band}`)}
         <li>
           <button
+            class:dxped={!!s.dxpedition}
             onclick={() => onspot(s)}
-            title="{s.comment ? `${s.comment} · ` : ''}spotted by {s.spotter} at {hhmm(s.time)}. Click to log."
+            title="{s.dxpedition
+              ? `DXpedition to ${s.dxpedition.entity} until ${s.dxpedition.end}${s.dxpedition.qsl ? ` · QSL ${s.dxpedition.qsl}` : ''} · `
+              : ''}{s.comment ? `${s.comment} · ` : ''}spotted by {s.spotter} at {hhmm(s.time)}. Click to log."
           >
             <span class="mono freq">{s.freq_khz.toFixed(1)}</span>
             <span class="mono call">{s.call}</span>
-            <span class="country">{s.country}</span>
+            <span class="country"
+              >{#if s.dxpedition}<span class="dxp" title="DXpedition">DXP</span>{/if}{s.country}</span
+            >
             {#if s.need}
               <span class="tag" class:band={s.need === "band"}>{s.need === "country" ? "NEW" : s.band}</span>
             {:else}
@@ -289,6 +302,18 @@
   .tag.band {
     border-color: var(--warn);
     color: var(--warn);
+  }
+  li button.dxped .call {
+    color: var(--accent);
+  }
+  .dxp {
+    margin-right: 4px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--accent);
+    color: var(--panel);
+    font-size: 0.65rem;
+    font-weight: 700;
   }
   .worked {
     padding: 0 6px;

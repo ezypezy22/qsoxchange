@@ -99,7 +99,7 @@ async fn get(client: &reqwest::Client, params: &[(&str, &str)]) -> Result<String
 
 async fn login(client: &reqwest::Client, cfg: &QrzConfig, agent: &str) -> Result<String, String> {
     if cfg.username.trim().is_empty() || cfg.password.is_empty() {
-        return Err("Enter your QRZ.com username and password in Lookups".into());
+        return Err("Enter your QRZ.com username and password in Settings".into());
     }
     let xml = get(client, &[
         ("username", cfg.username.trim()),
@@ -283,7 +283,7 @@ pub fn form(pairs: &[(&str, &str)]) -> String {
 pub async fn fetch_confirmed(key: &str, agent: &str) -> Result<Vec<crate::import::Record>, String> {
     let key = key.trim();
     if key.is_empty() {
-        return Err("Enter your QRZ Logbook API key in Lookups".into());
+        return Err("Enter your QRZ Logbook API key in Settings".into());
     }
     let client = reqwest::Client::new();
     let mut records = Vec::new();
