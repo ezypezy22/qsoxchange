@@ -9,6 +9,8 @@
     spots,
     qsos,
     onspot,
+    selected = "",
+    onclear,
   }: {
     band: string;
     /** The radio's frequency, when it's connected. */
@@ -18,6 +20,10 @@
     /** The whole log, to tell which spots are needed. */
     qsos: QsoRow[];
     onspot: (spot: Spot) => void;
+    /** The call on the entry line: its spot is highlighted. */
+    selected?: string;
+    /** Clear the entry line, to take back a spot that was clicked. */
+    onclear?: () => void;
   } = $props();
 
   /** How long a spot stays on the strip. */
@@ -205,6 +211,9 @@
     return [...latest.values()].sort((a, b) => a.freq_khz - b.freq_khz).map((s) => ({ s, kind: kindOf(s) }));
   });
 
+  /** The spot for the call on the entry line, if it's on this band. */
+  let picked = $derived(selected.trim() && onBand.some(({ s }) => s.call === selected.trim()) ? selected.trim() : "");
+
   const frac = (khz: number) => (khz - view.lo) / (view.hi - view.lo);
 
   /** A gentle noise floor with a peak at each spot, wider for phone than CW. */
@@ -343,6 +352,7 @@
       {#each marks.filter((m) => m.row >= 0) as m (m.s.call)}
         <button
           class="chip {m.kind}"
+          class:picked={m.s.call === picked}
           class:dxp={!!m.s.dxpedition}
           style:left="{m.x}px"
           style:top="{m.row * 16}px"
@@ -382,6 +392,7 @@
         {/if}
         <button
           class="dot {m.kind}"
+          class:picked={m.s.call === picked}
           style:left="{m.dotX}px"
           style:top="{(m.y / 60) * 100}%"
           title="{describe(m.s, m.kind)}. Click to tune and fill the call."
@@ -399,6 +410,11 @@
       {#each ticks as t (t.f)}
         <span class="tick" aria-hidden="true" style:left="{frac(t.f) * 100}%">{t.label}</span>
       {/each}
+      {#if picked && onclear}
+        <button class="clear" onclick={onclear} title="Clear the call and fields, as Esc does. The radio stays where it is.">
+          ✕ clear {picked}
+        </button>
+      {/if}
       <span class="summary">
         {onBand.length
           ? `${onBand.length} spots · ${needed} needed${hiddenLabels ? ` · ${hiddenLabels} unlabelled (hover the dots, or zoom)` : ""}`
@@ -769,6 +785,34 @@
     position: absolute;
     top: 1px;
     transform: translateX(-50%);
+  }
+  .chip.picked,
+  .dot.picked {
+    outline: 2px solid var(--chip-hover);
+    outline-offset: 2px;
+    z-index: 2;
+  }
+  .scale .clear {
+    all: unset;
+    position: absolute;
+    left: 6px;
+    top: 0;
+    padding: 0 6px;
+    border: 1px solid var(--new);
+    border-radius: 3px;
+    background: var(--sp-bg);
+    color: var(--chip-hover);
+    font-family: system-ui, sans-serif;
+    font-size: 0.65rem;
+    font-weight: 600;
+    line-height: 12px;
+    cursor: pointer;
+    z-index: 3;
+  }
+  .scale .clear:hover,
+  .scale .clear:focus-visible {
+    background: var(--new);
+    color: var(--sp-bg);
   }
   .scale .summary {
     position: absolute;

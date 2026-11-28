@@ -280,7 +280,7 @@
     if (wanted && following && tuned) mode = wanted;
   }
 
-  function clear() {
+  export function clear() {
     call = "";
     scp = null;
     rcvdRst = "";
@@ -406,7 +406,15 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="entry" class:steady={!!keyer} role="group" aria-label="QSO entry" {onkeydown}>
   {#if general && band in PLANS}
-    <BandSpectrum {band} freqKhz={rig.connected ? freqKhz : null} {spots} {qsos} onspot={workSpot} />
+    <BandSpectrum
+      {band}
+      freqKhz={rig.connected ? freqKhz : null}
+      {spots}
+      {qsos}
+      onspot={workSpot}
+      selected={call}
+      onclear={clear}
+    />
   {/if}
   <div class="controls">
     <label>
