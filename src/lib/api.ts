@@ -685,8 +685,8 @@ export const api = {
   clusterConnect: (config: ClusterConfig) => invoke<ClusterStatus>("cluster_connect", { config }),
   clusterStatus: () => invoke<ClusterStatus>("cluster_status"),
   clusterSpots: () => invoke<Spot[]>("cluster_spots"),
-  /** Tune the radio, where its connection allows (TCI); false if it couldn't. */
-  rigTune: (hz: number) => invoke<boolean>("rig_tune", { hz: Math.round(hz) }),
+  /** Tune the radio, and set its mode if given, where its connection allows (TCI); false if it couldn't. */
+  rigTune: (hz: number, mode: string | null = null) => invoke<boolean>("rig_tune", { hz: Math.round(hz), mode }),
   dxpedStatus: () => invoke<DxpedStatus>("dxped_status"),
   dxpedDownload: () => invoke<DxpedStatus>("dxped_download"),
 };

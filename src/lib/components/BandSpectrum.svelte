@@ -1,28 +1,6 @@
-<script lang="ts" module>
-  /** Band edges and where CW, digital and phone sit (kHz), roughly the IARU plans. */
-  type Plan = { lo: number; hi: number; cw: number; dig: number; step: number };
-  const PLANS: Record<string, Plan> = {
-    "160m": { lo: 1800, hi: 2000, cw: 1838, dig: 1843, step: 25 },
-    "80m": { lo: 3500, hi: 3800, cw: 3570, dig: 3600, step: 50 },
-    "60m": { lo: 5351.5, hi: 5366.5, cw: 5354, dig: 5357, step: 5 },
-    "40m": { lo: 7000, hi: 7300, cw: 7040, dig: 7080, step: 50 },
-    "30m": { lo: 10100, hi: 10150, cw: 10130, dig: 10150, step: 10 },
-    "20m": { lo: 14000, hi: 14350, cw: 14070, dig: 14100, step: 50 },
-    "17m": { lo: 18068, hi: 18168, cw: 18095, dig: 18110, step: 20 },
-    "15m": { lo: 21000, hi: 21450, cw: 21070, dig: 21150, step: 50 },
-    "12m": { lo: 24890, hi: 24990, cw: 24915, dig: 24930, step: 20 },
-    "10m": { lo: 28000, hi: 29700, cw: 28070, dig: 28300, step: 200 },
-    "6m": { lo: 50000, hi: 54000, cw: 50100, dig: 50320, step: 500 },
-    "2m": { lo: 144000, hi: 148000, cw: 144100, dig: 144150, step: 500 },
-  };
-
-  export function hasSpectrum(band: string): boolean {
-    return band in PLANS;
-  }
-</script>
-
 <script lang="ts">
   import { hhmm, type QsoRow, type Spot } from "$lib/api";
+  import { PLANS, type Segment } from "$lib/bandplan";
 
   let {
     band,
@@ -47,7 +25,90 @@
   const N = 300;
 
   let width = $state(800);
+
+  /** Trace colours: the line and, as "r g b", its glow and fill. */
+  const THEMES = [
+    { id: "amber", name: "Amber", line: "#ffb347", rgb: "255 166 48" },
+    { id: "green", name: "Green", line: "#6dff9a", rgb: "60 255 120" },
+    { id: "cyan", name: "Cyan", line: "#5ee9ff", rgb: "40 220 255" },
+    { id: "blue", name: "Blue", line: "#7fa8ff", rgb: "80 140 255" },
+    { id: "white", name: "White", line: "#eeeeee", rgb: "225 225 225" },
+  ];
+  const THEME_KEY = "qsoxchange.spectrum.theme";
+  const HEIGHT_KEY = "qsoxchange.spectrum.height";
+  const HEIGHT_MIN = 40;
+  const HEIGHT_MAX = 260;
+  const HEIGHT_DEFAULT = 60;
+
+  function load(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  function store(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Not stored: lasts until the app closes.
+    }
+  }
+
+  let themeId = $state(load(THEME_KEY) ?? "amber");
+  let theme = $derived(THEMES.find((t) => t.id === themeId) ?? THEMES[0]);
+  function pickTheme(id: string) {
+    themeId = id;
+    store(THEME_KEY, id);
+  }
+
+  let height = $state(Math.min(HEIGHT_MAX, Math.max(HEIGHT_MIN, Number(load(HEIGHT_KEY)) || HEIGHT_DEFAULT)));
+
+  /** Drag the strip's bottom edge to make the trace taller or shorter. */
+  function dragHeight(e: PointerEvent) {
+    e.preventDefault();
+    const grip = e.currentTarget as HTMLElement;
+    grip.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    const startH = height;
+    const move = (m: PointerEvent) => {
+      height = Math.round(Math.min(HEIGHT_MAX, Math.max(HEIGHT_MIN, startH + m.clientY - startY)));
+    };
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      store(HEIGHT_KEY, String(height));
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+  }
+
+  function nudgeHeight(e: KeyboardEvent) {
+    const step = e.shiftKey ? 40 : 10;
+    if (e.key === "ArrowDown") height = Math.min(HEIGHT_MAX, height + step);
+    else if (e.key === "ArrowUp") height = Math.max(HEIGHT_MIN, height - step);
+    else return;
+    e.preventDefault();
+    store(HEIGHT_KEY, String(height));
+  }
+
+  function resetHeight() {
+    height = HEIGHT_DEFAULT;
+    store(HEIGHT_KEY, String(height));
+  }
   let plan = $derived(PLANS[band]);
+  /** A band-plan segment zoomed into, or none for the whole band. */
+  let zoom = $state<Segment | null>(null);
+  $effect(() => {
+    band;
+    zoom = null;
+  });
+  /** The stretch of the band on show. */
+  let view = $derived.by(() => {
+    if (!plan || !zoom) return plan ? { lo: plan.lo, hi: plan.hi } : { lo: 0, hi: 1 };
+    const [lo, hi] = zoom === "CW" ? [plan.lo, plan.cw] : zoom === "DIG" ? [plan.cw, plan.dig] : [plan.dig, plan.hi];
+    return { lo, hi };
+  });
 
   // Ages spots off the strip without waiting for a new one.
   let now = $state(Date.now());
@@ -72,13 +133,13 @@
     const latest = new Map<string, Spot>();
     for (const s of spots) {
       if (s.band !== band || now - new Date(s.time).getTime() > SHOW_MS) continue;
-      if (s.freq_khz < plan.lo || s.freq_khz > plan.hi) continue;
+      if (s.freq_khz < view.lo || s.freq_khz > view.hi) continue;
       latest.set(s.call, s);
     }
     return [...latest.values()].sort((a, b) => a.freq_khz - b.freq_khz).map((s) => ({ s, kind: kindOf(s) }));
   });
 
-  const frac = (khz: number) => (khz - plan.lo) / (plan.hi - plan.lo);
+  const frac = (khz: number) => (khz - view.lo) / (view.hi - view.lo);
 
   /** A gentle noise floor with a peak at each spot, wider for phone than CW. */
   let trace = $derived.by(() => {
@@ -90,7 +151,9 @@
       const f = i / N;
       let level = 8 + rnd() * 7 + Math.sin(i / 7) * 1.5;
       for (const { s, kind } of onBand) {
-        const w = (s.freq_khz < plan.cw ? 0.0025 : s.freq_khz < plan.dig ? 0.004 : 0.009) * (450 / (plan.hi - plan.lo)) ** 0.3;
+        // Peaks about as wide as the signal: a CW note, an FT8 slot, an SSB voice.
+        const bw = s.freq_khz < plan.cw ? 0.4 : s.freq_khz < plan.dig ? 0.6 : 2.4;
+        const w = Math.max(bw / (view.hi - view.lo), 0.0018);
         const h = kind === "worked" ? 26 : 44;
         level += h * Math.exp(-((f - frac(s.freq_khz)) ** 2) / (2 * w * w));
       }
@@ -100,38 +163,65 @@
     return { line: `M${pts.join("L")}`, fill: `M0,60L${pts.join("L")}L1000,60Z`, ys };
   });
 
-  /** Labels in two rows, so close spots don't overlap. */
+  /** Rows of labels above the trace. */
+  const ROWS = 3;
+
+  /**
+   * Each spot's dot, and a label where one fits: needed spots are placed
+   * first, then worked ones, each in the first row with room. A spot whose
+   * label doesn't fit keeps its dot, which still shows it and works it.
+   */
   let marks = $derived.by(() => {
-    const ends = [-1e9, -1e9];
-    return onBand.map(({ s, kind }) => {
+    const placed = onBand.map(({ s, kind }) => {
       const x = frac(s.freq_khz) * width;
-      let row = ends.findIndex((e) => x - e > s.call.length * 7.5 + 10);
-      if (row < 0) row = ends[0] <= ends[1] ? 0 : 1;
-      ends[row] = x;
+      const w = s.call.length * 6.8 + 10 + (s.dxpedition ? 22 : 0);
       const y = trace.ys[Math.round(frac(s.freq_khz) * N)] ?? 60;
-      return { s, kind, x, row, y };
+      return { s, kind, x, y, w, row: -1 };
     });
+    const taken: [number, number][][] = Array.from({ length: ROWS }, () => []);
+    const order = [...placed].sort((a, b) => Number(a.kind === "worked") - Number(b.kind === "worked"));
+    for (const m of order) {
+      const left = Math.max(0, Math.min(width - m.w, m.x - m.w / 2));
+      const right = left + m.w;
+      const row = taken.findIndex((spans) => spans.every(([l, r]) => right + 3 <= l || left >= r + 3));
+      if (row >= 0) {
+        taken[row].push([left, right]);
+        m.row = row;
+        m.x = left + m.w / 2;
+      }
+    }
+    return placed.map((m) => ({ ...m, dotX: frac(m.s.freq_khz) * width }));
   });
+
+  let hiddenLabels = $derived(marks.filter((m) => m.row < 0).length);
 
   let ticks = $derived.by(() => {
     if (!plan) return [];
     const out: { f: number; label: string }[] = [];
-    for (let f = Math.ceil(plan.lo / plan.step) * plan.step; f < plan.hi; f += plan.step) {
-      if (f > plan.lo) out.push({ f, label: plan.lo >= 28000 ? (f / 1000).toFixed(1) : String(f) });
+    const step = zoom ? niceStep((view.hi - view.lo) / 8) : plan.step;
+    for (let f = Math.ceil(view.lo / step) * step; f < view.hi; f += step) {
+      if (f > view.lo) out.push({ f, label: plan.lo >= 28000 && !zoom ? (f / 1000).toFixed(1) : String(+f.toFixed(1)) });
     }
     return out;
   });
 
+  /** 1, 2 or 5 times a power of ten, at least `raw`. */
+  function niceStep(raw: number): number {
+    const p = 10 ** Math.floor(Math.log10(raw));
+    return [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? 10 * p;
+  }
+
   let segments = $derived.by(() => {
     if (!plan) return [];
+    const all = [
+      { id: "CW" as Segment, from: plan.lo, to: plan.cw, label: "CW", cls: "cw" },
+      { id: "DIG" as Segment, from: plan.cw, to: plan.dig, label: "DIGITAL", cls: "dig" },
+      { id: "PH" as Segment, from: plan.dig, to: plan.hi, label: "PHONE", cls: "ph" },
+    ].filter((g) => g.to > g.from);
+    // Zoomed: the one segment across the strip.
+    const shown = zoom ? all.filter((g) => g.id === zoom) : all;
     const span = plan.hi - plan.lo;
-    return [
-      { from: plan.lo, to: plan.cw, label: "CW", cls: "cw" },
-      { from: plan.cw, to: plan.dig, label: "DIGITAL", cls: "dig" },
-      { from: plan.dig, to: plan.hi, label: "PHONE", cls: "ph" },
-    ]
-      .filter((g) => g.to > g.from)
-      .map((g) => ({ ...g, w: ((g.to - g.from) / span) * 100, show: (g.to - g.from) / span > 0.08 }));
+    return shown.map((g) => ({ ...g, w: zoom ? 100 : ((g.to - g.from) / span) * 100 }));
   });
 
   let needed = $derived(onBand.filter((m) => m.kind !== "worked").length);
@@ -147,19 +237,33 @@
 </script>
 
 {#if plan}
-  <div class="strip" bind:clientWidth={width} aria-label="{band} spectrum: cluster spots">
-    <div class="plan" aria-hidden="true">
+  <div
+    class="strip"
+    bind:clientWidth={width}
+    aria-label="{band} spectrum: cluster spots"
+    style:--sp-line={theme.line}
+    style:--sp-rgb={theme.rgb}
+  >
+    <div class="plan">
       {#each segments as g (g.cls)}
-        <span class={g.cls} style:width="{g.w}%">{g.show ? g.label : ""}</span>
+        <button
+          class={g.cls}
+          style:width="{g.w}%"
+          title={zoom ? "Show the whole band" : `Zoom into the ${g.label.toLowerCase()} segment`}
+          aria-label={zoom ? "Show the whole band" : `Zoom into the ${g.label.toLowerCase()} segment`}
+          onclick={() => (zoom = zoom ? null : g.id)}
+        >
+          {g.w > 6 ? (zoom ? `${g.label} · whole band ⤢` : g.label) : ""}
+        </button>
       {/each}
     </div>
     <div class="labels">
-      {#each marks as m (m.s.call)}
+      {#each marks.filter((m) => m.row >= 0) as m (m.s.call)}
         <button
           class="chip {m.kind}"
           class:dxp={!!m.s.dxpedition}
           style:left="{m.x}px"
-          style:top="{m.row * 17}px"
+          style:top="{m.row * 16}px"
           title="{describe(m.s, m.kind)}. Click to tune and fill the call."
           onclick={() => onspot(m.s)}
         >
@@ -167,12 +271,12 @@
         </button>
       {/each}
     </div>
-    <div class="scope">
+    <div class="scope" style:height="{height}px">
       <svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <linearGradient id="spectrum-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="var(--accent)" stop-opacity="0.35" />
-            <stop offset="1" stop-color="var(--accent)" stop-opacity="0" />
+            <stop offset="0" style="stop-color: var(--sp-line); stop-opacity: 0.35" />
+            <stop offset="1" style="stop-color: var(--sp-line); stop-opacity: 0" />
           </linearGradient>
         </defs>
         {#each ticks as t (t.f)}
@@ -182,23 +286,61 @@
         <path d={trace.line} class="line" vector-effect="non-scaling-stroke" />
       </svg>
       {#each marks as m (m.s.call)}
-        <span class="lead {m.kind}" style:left="{m.x}px" style:height="{(m.y / 60) * 100}%"></span>
-        <span class="dot {m.kind}" style:left="{m.x}px" style:top="{(m.y / 60) * 100}%">
+        {#if m.row >= 0}<span class="lead {m.kind}" style:left="{m.dotX}px" style:height="{(m.y / 60) * 100}%"></span>{/if}
+        <button
+          class="dot {m.kind}"
+          style:left="{m.dotX}px"
+          style:top="{(m.y / 60) * 100}%"
+          title="{describe(m.s, m.kind)}. Click to tune and fill the call."
+          aria-label="{m.s.call} on {m.s.freq_khz.toFixed(1)}"
+          onclick={() => onspot(m.s)}
+        >
           {#if m.s.dxpedition}<span class="ring"></span>{/if}
-        </span>
+        </button>
       {/each}
-      {#if freqKhz != null && freqKhz >= plan.lo && freqKhz <= plan.hi}
+      {#if freqKhz != null && freqKhz >= view.lo && freqKhz <= view.hi}
         <span class="vfo" style:left="{frac(freqKhz) * 100}%" title="The radio: {freqKhz.toFixed(2)} kHz"></span>
       {/if}
     </div>
-    <div class="scale" aria-hidden="true">
+    <div class="scale">
       {#each ticks as t (t.f)}
-        <span style:left="{frac(t.f) * 100}%">{t.label}</span>
+        <span class="tick" aria-hidden="true" style:left="{frac(t.f) * 100}%">{t.label}</span>
       {/each}
       <span class="summary">
-        {onBand.length ? `${onBand.length} spots · ${needed} needed` : `No spots on ${band} in the last 30 minutes`}
+        {onBand.length
+          ? `${onBand.length} spots · ${needed} needed${hiddenLabels ? ` · ${hiddenLabels} unlabelled (hover the dots, or zoom)` : ""}`
+          : `No spots ${zoom ? "here" : `on ${band}`} in the last 30 minutes`}
+      </span>
+      <span class="themes" role="radiogroup" aria-label="Spectrum colour">
+        {#each THEMES as t (t.id)}
+          <button
+            role="radio"
+            aria-checked={t.id === theme.id}
+            aria-label={t.name}
+            title="{t.name} trace"
+            class:on={t.id === theme.id}
+            style:background={t.line}
+            onclick={() => pickTheme(t.id)}
+          ></button>
+        {/each}
       </span>
     </div>
+    <!-- A focusable separator is the ARIA pattern for a resize handle. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="resize"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Spectrum height"
+      aria-valuenow={height}
+      aria-valuemin={HEIGHT_MIN}
+      aria-valuemax={HEIGHT_MAX}
+      tabindex="0"
+      title="Drag to make the spectrum taller or shorter; double-click for the usual height"
+      onpointerdown={dragHeight}
+      onkeydown={nudgeHeight}
+      ondblclick={resetHeight}
+    ></div>
   </div>
 {/if}
 
@@ -223,9 +365,17 @@
     line-height: 11px;
     text-align: center;
   }
-  .plan span {
+  .plan button {
+    all: unset;
+    box-sizing: border-box;
     border-right: 1px solid var(--readout-bg);
     overflow: hidden;
+    white-space: nowrap;
+    cursor: zoom-in;
+  }
+  .plan button:hover,
+  .plan button:focus-visible {
+    filter: brightness(1.5);
   }
   .plan .cw {
     background: rgb(95 211 138 / 0.16);
@@ -241,7 +391,7 @@
   }
   .labels {
     position: relative;
-    height: 36px;
+    height: 50px;
     margin-top: 3px;
   }
   .chip {
@@ -253,17 +403,21 @@
     border-radius: 3px;
     background: #16181b;
     font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
-    font-size: 0.68rem;
+    font-size: 0.72rem;
     font-weight: 700;
     line-height: 14px;
     white-space: nowrap;
-    color: #8f877b;
+    color: #b3ab9e;
     cursor: pointer;
   }
   .chip:hover,
   .chip:focus-visible {
     border-color: #ffa630;
     color: #ffd08a;
+  }
+  .chip.new,
+  .chip.band {
+    z-index: 1;
   }
   .chip.new {
     color: #ffa630;
@@ -287,7 +441,6 @@
   }
   .scope {
     position: relative;
-    height: 60px;
   }
   svg {
     position: absolute;
@@ -296,14 +449,14 @@
     height: 100%;
   }
   .grid {
-    stroke: rgb(255 166 48 / 0.08);
+    stroke: rgb(var(--sp-rgb) / 0.08);
     stroke-width: 1;
   }
   .line {
     fill: none;
-    stroke: #ffb347;
+    stroke: var(--sp-line);
     stroke-width: 1.2;
-    filter: drop-shadow(0 0 3px rgb(255 166 48 / 0.8));
+    filter: drop-shadow(0 0 3px rgb(var(--sp-rgb) / 0.8));
   }
   .lead {
     position: absolute;
@@ -317,12 +470,25 @@
     border-color: rgb(240 216 90 / 0.45);
   }
   .dot {
+    all: unset;
     position: absolute;
     width: 6px;
     height: 6px;
     border-radius: 50%;
     transform: translate(-50%, -50%);
-    background: #6f685e;
+    background: #8f877b;
+    cursor: pointer;
+  }
+  /* A bigger target than the dot. */
+  .dot::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+  .dot:hover,
+  .dot:focus-visible {
+    outline: 2px solid #ffd08a;
+    outline-offset: 2px;
   }
   .dot.new {
     width: 8px;
@@ -368,6 +534,42 @@
     border-left: 1.5px solid #ff5c4d;
     box-shadow: 0 0 6px rgb(255 92 77 / 0.8);
   }
+  .themes {
+    position: absolute;
+    right: 6px;
+    top: 2px;
+    display: flex;
+    gap: 3px;
+  }
+  .themes button {
+    all: unset;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    opacity: 0.55;
+    cursor: pointer;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6);
+  }
+  .themes button:hover,
+  .themes button:focus-visible {
+    opacity: 1;
+  }
+  .themes button.on {
+    opacity: 1;
+    box-shadow: 0 0 0 1px var(--readout-bg), 0 0 0 2px currentColor;
+    color: #ffd08a;
+  }
+  .resize {
+    height: 6px;
+    cursor: row-resize;
+    touch-action: none;
+    border-top: 1px solid rgb(255 255 255 / 0.04);
+  }
+  .resize:hover,
+  .resize:focus-visible {
+    background: color-mix(in srgb, var(--accent) 45%, transparent);
+    outline: none;
+  }
   .scale {
     position: relative;
     height: 14px;
@@ -375,15 +577,15 @@
     font-size: 0.6rem;
     color: var(--readout-dim);
   }
-  .scale span {
+  .scale .tick {
     position: absolute;
     top: 1px;
     transform: translateX(-50%);
   }
   .scale .summary {
-    left: auto;
-    right: 6px;
-    transform: none;
+    position: absolute;
+    top: 1px;
+    right: 78px;
     font-family: system-ui, sans-serif;
     color: #8a6a3e;
     background: var(--readout-bg);

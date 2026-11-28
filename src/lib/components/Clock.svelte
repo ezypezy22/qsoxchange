@@ -29,4 +29,10 @@
     color: inherit;
     cursor: pointer;
   }
+  /* It sits on the LCD readout: no button hover or press shading. */
+  .clock:hover:not(:disabled),
+  .clock:active {
+    background: none;
+    box-shadow: none;
+  }
 </style>

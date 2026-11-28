@@ -11,7 +11,7 @@ const APP_TAG: &str = "qsoxchange";
 const OPENVKCL_TAG: &str = "openvkcl";
 /// The error for opening an OpenVKCL log, which the UI recognises to offer converting it.
 pub const IS_OPENVKCL_LOG: &str =
-    "This is an OpenVKCL log: use Convert OpenVKCL log… to make a QSOXchange copy of it";
+    "This is an OpenVKCL log: open it with Open log… to make a QSOXchange copy of it";
 /// Raised only when older versions can't safely use the file. Columns that older
 /// versions can ignore (they read and write only their own, and new ones have
 /// defaults) are added without raising it; see `DETAIL_COLUMNS`.

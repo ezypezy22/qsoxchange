@@ -684,7 +684,8 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
         }
         q.id = log.store.insert(&q)?;
         let clublog = state.settings.lock().unwrap().clublog.clone();
-        if clublog.realtime {
+        // Without an API key Club Log refuses every contact: don't try (Settings says why).
+        if clublog.realtime && clublog.ready() {
             let text = adif::render(&log.def, &log.setup, std::slice::from_ref(&q), &state.cty.lock().unwrap(), VERSION);
             let record = text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string();
             let call = q.call.clone();
@@ -869,7 +870,6 @@ pub fn export_adif(
     Ok(n)
 }
 
-/// Add the contacts in an ADIF file to the open log, skipping ones already in it.
 /// Send the whole log to Club Log.
 #[tauri::command]
 pub async fn clublog_upload(state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<String> {
@@ -886,6 +886,7 @@ pub async fn clublog_sync(state: State<'_, AppState>, config: ClubLogConfig) -> 
     merge_confirmations(&state, &records)
 }
 
+/// Add the contacts in an ADIF file to the open log, skipping ones already in it.
 #[tauri::command]
 pub fn import_adif(
     state: State<AppState>,
@@ -940,12 +941,17 @@ pub fn rig_connect(app: AppHandle, state: State<AppState>, config: RigConfig) ->
     Ok(())
 }
 
-/// Tune the radio to `hz`, where the connection can (TCI). Returns whether it did.
+/// Tune the radio to `hz`, and to `mode` (a general log's mode) if given, where
+/// the connection can (TCI). Returns whether it did.
 #[tauri::command]
-pub fn rig_tune(state: State<AppState>, hz: u64) -> bool {
+pub fn rig_tune(state: State<AppState>, hz: u64, mode: Option<String>) -> bool {
     let kind = state.settings.lock().unwrap().rig.kind.clone();
     match kind {
         RigKind::Tci if state.rig.status().connected => {
+            // Mode first: some servers move the VFO when the mode changes.
+            if let Some(mode) = mode {
+                state.rig.send(format!("modulation:0,{};", tci::modulation(&mode, hz)));
+            }
             state.rig.send(format!("vfo:0,0,{hz};"));
             true
         }

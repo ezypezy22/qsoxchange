@@ -193,19 +193,64 @@
   ]);
 
   let contestColumns = $derived<Column[]>([
-    { key: "n", label: "#", num: true, value: (_, n) => n },
-    { key: "time", label: timeLabel, value: (r) => new Date(r.time).getTime() },
+    { key: "n", label: "#", num: true, width: "4.2rem", value: (_, n) => n },
+    { key: "time", label: timeLabel, width: "10rem", value: (r) => new Date(r.time).getTime() },
     // In the contest's band order (160m before 80m), not alphabetical.
-    { key: "band", label: "Band", value: (r) => bandIndex(r.band) },
-    { key: "mode", label: "Mode", value: (r) => text(r.mode) },
-    { key: "call", label: "Call", value: (r) => text(r.call) },
-    ...(hasRework ? [{ key: "rework", label: "Again in", value: reworkMs }] : []),
+    { key: "band", label: "Band", width: "4.4rem", value: (r) => bandIndex(r.band) },
+    { key: "mode", label: "Mode", width: "4.6rem", value: (r) => text(r.mode) },
+    { key: "call", label: "Call", width: "7rem", value: (r) => text(r.call) },
+    ...(hasRework ? [{ key: "rework", label: "Again in", width: "6.5rem", value: reworkMs }] : []),
     { key: "sent", label: "Sent", value: (r) => exchange(r.sent_rst, r.sent_nr, r.sent_exch, r.sent_locator) },
     { key: "rcvd", label: "Rcvd", value: (r) => exchange(r.rcvd_rst, r.rcvd_nr, r.rcvd_exch, r.rcvd_locator) },
-    ...(hasLoc ? [{ key: "km", label: "km", num: true, value: (r: QsoRow) => r.distance_km }] : []),
-    { key: "pts", label: "Pts", num: true, value: (r) => r.points },
+    ...(hasLoc ? [{ key: "km", label: "km", num: true, width: "4.6rem", value: (r: QsoRow) => r.distance_km }] : []),
+    { key: "pts", label: "Pts", num: true, width: "4rem", value: (r) => r.points },
     { key: "status", label: "Status", value: (r) => text(status(r).text) },
   ]);
+  /** Column widths the user has dragged (px), kept separately for general and contest logs. */
+  let widthsKey = $derived(`qsoxchange.columns.${general ? "general" : "contest"}`);
+  let widths = $state<Record<string, number>>({});
+  $effect(() => {
+    try {
+      widths = JSON.parse(localStorage.getItem(widthsKey) ?? "{}") ?? {};
+    } catch {
+      widths = {};
+    }
+  });
+
+  function saveWidths() {
+    try {
+      localStorage.setItem(widthsKey, JSON.stringify(widths));
+    } catch {
+      // Not stored: the widths last until the app closes.
+    }
+  }
+
+  function startResize(e: PointerEvent, key: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    const grip = e.currentTarget as HTMLElement;
+    const th = grip.parentElement as HTMLElement;
+    grip.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startW = th.getBoundingClientRect().width;
+    const move = (m: PointerEvent) => {
+      widths = { ...widths, [key]: Math.max(36, Math.round(startW + m.clientX - startX)) };
+    };
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      saveWidths();
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+  }
+
+  function resetWidth(key: string) {
+    const { [key]: _, ...rest } = widths;
+    widths = rest;
+    saveWidths();
+  }
+
   // Below this window width the Comment column is left out, so Country and Name keep room.
   const WIDE = 1250;
   let windowWidth = $state(WIDE);
@@ -312,12 +357,10 @@
     {/if}
   </div>
   <div class="wrap" onscroll={closeMenu}>
-    <table class:fit={general}>
-      {#if general}
-        <colgroup>
-          {#each columns as c (c.key)}<col style:width={c.width} />{/each}
-        </colgroup>
-      {/if}
+    <table class="fit">
+      <colgroup>
+        {#each columns as c (c.key)}<col style:width={widths[c.key] ? `${widths[c.key]}px` : c.width} />{/each}
+      </colgroup>
       <thead>
         <tr>
           {#each columns as c (c.key)}
@@ -326,6 +369,13 @@
               <button class="sort" onclick={() => toggleSort(c.key)} title={sortTitle(c)}>
                 {c.label}<span class="arrow">{dir === 1 ? "▲" : dir === -1 ? "▼" : "↕"}</span>
               </button>
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <span
+                class="grip"
+                title="Drag to resize; double-click for the usual width"
+                onpointerdown={(e) => startResize(e, c.key)}
+                ondblclick={() => resetWidth(c.key)}
+              ></span>
             </th>
           {/each}
         </tr>
@@ -498,6 +548,20 @@
     border-collapse: collapse;
     font-size: 0.9rem;
   }
+  .grip {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    width: 7px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 1;
+    touch-action: none;
+  }
+  .grip:hover,
+  .grip:active {
+    background: color-mix(in srgb, var(--accent) 60%, transparent);
+  }
   th {
     position: sticky;
     top: 0;
@@ -519,12 +583,13 @@
   tbody tr:nth-child(even) td {
     background: color-mix(in srgb, var(--panel-2) 45%, transparent);
   }
-  tr:hover td {
+  /* As specific as the striping, so hover and highlights win on even rows too. */
+  tbody tr:hover td {
     background: var(--hover);
     cursor: default;
   }
-  tr.hl td,
-  tr.menu-row td {
+  tbody tr.hl td,
+  tbody tr.menu-row td {
     background: var(--highlight);
   }
   tr.dim td {

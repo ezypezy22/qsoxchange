@@ -223,11 +223,29 @@ impl Client {
 
 /// TCI modulation name for a contest mode, for spots.
 pub fn spot_mode(contest_mode: &str, freq_hz: u64) -> &'static str {
-    match contest_mode {
+    modulation(
+        match contest_mode {
+            "CW" => "CW",
+            "RY" | "DG" => "FT8",
+            _ => "SSB",
+        },
+        freq_hz,
+    )
+}
+
+/// The TCI modulation for a general log's mode at `freq_hz`, e.g. "cw", "usb", "digu".
+pub fn modulation(mode: &str, freq_hz: u64) -> &'static str {
+    // 60m is upper sideband, unlike the other bands below 10 MHz.
+    let lower = freq_hz < 10_000_000 && !(5_250_000..5_450_000).contains(&freq_hz);
+    match mode {
         "CW" => "cw",
-        "RY" | "DG" => "digu",
-        _ if freq_hz < 10_000_000 => "lsb",
-        _ => "usb",
+        "SSB" if lower => "lsb",
+        "SSB" => "usb",
+        "AM" => "am",
+        "FM" => "nfm",
+        // TCI has no RTTY mode: AFSK RTTY is sent on lower sideband.
+        "RTTY" => "digl",
+        _ => "digu",
     }
 }
 
@@ -352,5 +370,17 @@ mod tests {
         let (texts, got) = server.await.unwrap();
         assert_eq!(texts.last().unwrap(), "trx:0,false;");
         assert!(got.is_empty());
+    }
+
+    #[test]
+    fn modulation_for_modes() {
+        assert_eq!(modulation("CW", 7_010_000), "cw");
+        assert_eq!(modulation("SSB", 7_130_000), "lsb");
+        assert_eq!(modulation("SSB", 14_200_000), "usb");
+        assert_eq!(modulation("FT8", 14_074_000), "digu");
+        assert_eq!(modulation("FT4", 7_047_500), "digu");
+        assert_eq!(modulation("SSB", 5_363_000), "usb");
+        assert_eq!(modulation("FM", 29_600_000), "nfm");
+        assert_eq!(modulation("RTTY", 14_085_000), "digl");
     }
 }

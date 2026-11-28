@@ -58,7 +58,8 @@
   const SAVE_FILTER = LOG_FILTER;
   const OPENVKCL_FILTER = [{ name: "OpenVKCL log", extensions: ["ovkcl"] }];
   /** Open log also takes OpenVKCL logs, and offers to convert them. */
-  const OPEN_FILTER = [...LOG_FILTER, ...OPENVKCL_FILTER];
+  // One filter, so Windows and Linux dialogs show both kinds without choosing.
+  const OPEN_FILTER = [{ name: "QSOXchange or OpenVKCL log", extensions: ["qsox", "ovkcl"] }];
   const isOpenvkclLog = (path: string) => path.toLowerCase().endsWith(".ovkcl");
   /** An OpenVKCL log waiting to be converted: the last log OpenVKCL had open. */
   let openvkclLog = $state<string | null>(null);

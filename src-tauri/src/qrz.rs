@@ -250,13 +250,16 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                Ok(b) => {
+            b'%' if i + 2 < bytes.len() => match std::str::from_utf8(&bytes[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
+                Some(b) => {
                     out.push(b);
                     i += 3;
                     continue;
                 }
-                Err(_) => out.push(b'%'),
+                None => out.push(b'%'),
             },
             b'+' => out.push(b' '),
             b => out.push(b),
@@ -304,11 +307,15 @@ pub async fn fetch_confirmed(key: &str, agent: &str) -> Result<Vec<crate::import
             .map_err(|e| format!("QRZ Logbook: {e}"))?;
         if reply_field(&reply, "RESULT").as_deref() != Some("OK") {
             let reason = reply_field(&reply, "REASON").unwrap_or_default();
-            // Asking past the last record is answered with a failure and no records.
-            if !records.is_empty() || reason.is_empty() {
+            // Asking past the last record (after a full page) is answered with a
+            // failure saying there's nothing more; any other failure is an error,
+            // not the end of the log.
+            let lower = reason.to_ascii_lowercase();
+            if !records.is_empty() && (lower.is_empty() || lower.contains("no ") || lower.contains("not found")) {
                 break;
             }
-            return Err(format!("QRZ Logbook: {reason}"));
+            let partial = if records.is_empty() { String::new() } else { format!(" after {} records", records.len()) };
+            return Err(format!("QRZ Logbook{partial}: {}", if reason.is_empty() { "request refused" } else { &reason }));
         }
         let page = crate::import::parse(reply_field(&reply, "ADIF").unwrap_or_default().as_bytes());
         let last = page
@@ -346,5 +353,11 @@ mod logbook_tests {
         let reply = "RESULT=OK&COUNT=1&ADIF=%3Ccall%3A4%3EW1AW%3Ceor%3E";
         let recs = crate::import::parse(reply_field(reply, "ADIF").unwrap().as_bytes());
         assert_eq!(recs[0]["CALL"], "W1AW");
+    }
+
+    #[test]
+    fn percent_decoding_survives_non_ascii() {
+        assert_eq!(percent_decode("5%é"), "5%é");
+        assert_eq!(percent_decode("%3Ccall%3E"), "<call>");
     }
 }

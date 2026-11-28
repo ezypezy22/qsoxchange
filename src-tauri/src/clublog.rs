@@ -24,6 +24,11 @@ pub struct ClubLogConfig {
 }
 
 impl ClubLogConfig {
+    /// Whether everything Club Log needs is filled in.
+    pub fn ready(&self) -> bool {
+        self.check().is_ok()
+    }
+
     fn check(&self) -> Result<(), String> {
         let missing: Vec<&str> = [
             ("email", &self.email),

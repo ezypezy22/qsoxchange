@@ -18,9 +18,9 @@ const SLACK_SECS: i64 = 30 * 60;
 pub struct MergeSummary {
     /// Confirmed records read from the online log.
     pub confirmed: usize,
-    /// Contacts newly marked confirmed.
+    /// Contacts newly confirmed (by LoTW, card or QRZ; eQSL alone doesn't count).
     pub updated: usize,
-    /// Confirmed records already marked as confirmed here.
+    /// Confirmed records for contacts that were already confirmed here.
     pub already: usize,
     /// Confirmed records that match no contact in this log.
     pub unmatched: usize,
@@ -32,11 +32,10 @@ pub fn confirmed(q: &Qso) -> bool {
     d.qsl_rcvd == "Y" || d.lotw_rcvd == "Y" || d.adif.get(QRZ_STATUS).is_some_and(|s| s == "C")
 }
 
-/// Mark confirmed whatever `rec` confirms; true if anything changed. Only ever
-/// sets a status to confirmed, never takes one away.
-fn apply(q: &mut Qso, rec: &Record) -> bool {
+/// Mark confirmed whatever `rec` confirms. Only ever sets a status to
+/// confirmed, never takes one away.
+fn apply(q: &mut Qso, rec: &Record) {
     let yes = |field: &str| rec.get(field).is_some_and(|v| v.eq_ignore_ascii_case("Y"));
-    let mut changed = false;
     let d = &mut q.details;
     for (field, status) in [
         ("QSL_RCVD", &mut d.qsl_rcvd),
@@ -45,16 +44,13 @@ fn apply(q: &mut Qso, rec: &Record) -> bool {
     ] {
         if yes(field) && status != "Y" {
             *status = "Y".into();
-            changed = true;
         }
     }
     if rec.get(QRZ_STATUS).is_some_and(|s| s.eq_ignore_ascii_case("C"))
         && d.adif.get(QRZ_STATUS).is_none_or(|s| s != "C")
     {
         d.adif.insert(QRZ_STATUS.into(), "C".into());
-        changed = true;
     }
-    changed
 }
 
 fn confirms(rec: &Record) -> bool {
@@ -103,13 +99,13 @@ pub fn merge(qsos: &[Qso], records: &[Record]) -> (Vec<Qso>, MergeSummary) {
             summary.unmatched += 1;
             continue;
         };
-        let q = changed.entry(i).or_insert_with(|| qsos[i].clone());
-        if apply(q, rec) {
-            summary.updated += 1;
-        } else {
+        if confirmed(&qsos[i]) {
             summary.already += 1;
         }
+        apply(changed.entry(i).or_insert_with(|| qsos[i].clone()), rec);
     }
+    // Counted by contact, and only for what counts as confirmed (not eQSL alone).
+    summary.updated = changed.iter().filter(|(i, q)| !confirmed(&qsos[**i]) && confirmed(q)).count();
     let mut out: Vec<Qso> = changed.into_iter().filter(|(i, q)| q.details != qsos[*i].details).map(|(_, q)| q).collect();
     out.sort_by_key(|q| q.id);
     (out, summary)
@@ -154,6 +150,19 @@ mod tests {
         assert_eq!(changed[0].id, 2);
         assert!(confirmed(&changed[0]));
         assert_eq!((s.confirmed, s.updated, s.unmatched), (1, 1, 0));
+    }
+
+    #[test]
+    fn counts_contacts_not_records_and_not_eqsl() {
+        let log = [qso(1, "JA1ABC", "20m", (10, 0)), qso(2, "W1AW", "20m", (11, 0))];
+        let records = [
+            rec(&[("CALL", "JA1ABC"), ("QSO_DATE", "20250301"), ("TIME_ON", "1000"), ("BAND", "20m"), ("LOTW_QSL_RCVD", "Y")]),
+            rec(&[("CALL", "JA1ABC"), ("QSO_DATE", "20250301"), ("TIME_ON", "1001"), ("BAND", "20m"), ("APP_QRZLOG_STATUS", "C")]),
+            rec(&[("CALL", "W1AW"), ("QSO_DATE", "20250301"), ("TIME_ON", "1100"), ("BAND", "20m"), ("EQSL_QSL_RCVD", "Y")]),
+        ];
+        let (changed, s) = merge(&log, &records);
+        assert_eq!(changed.len(), 2);
+        assert_eq!((s.confirmed, s.updated, s.already, s.unmatched), (3, 1, 0, 0));
     }
 
     #[test]

@@ -2,7 +2,8 @@
   import { untrack } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import BandGrid from "./BandGrid.svelte";
-  import BandSpectrum, { hasSpectrum } from "./BandSpectrum.svelte";
+  import BandSpectrum from "./BandSpectrum.svelte";
+  import { PLANS, namedMode, spotMode } from "$lib/bandplan";
   import KeyerBar from "./KeyerBar.svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
   import {
@@ -253,12 +254,8 @@
     call = spotCall.toUpperCase();
     if (!rigDriven) {
       if (spotBand && contest.bands.includes(spotBand)) band = spotBand;
-      const named = comment
-        .toUpperCase()
-        .split(/[^A-Z0-9]+/)
-        .map((w) => (w === "USB" || w === "LSB" ? "SSB" : w))
-        .find((w) => contest.general && contest.modes.includes(w));
-      if (named) mode = named;
+      const named = contest.general ? namedMode(comment) : null;
+      if (named && contest.modes.includes(named)) mode = named;
     }
     callInput?.focus();
   }
@@ -266,11 +263,21 @@
   /** A spot clicked on the band spectrum: tune the radio to it (where it can) and work it. */
   export async function workSpot(s: Spot) {
     useSpot(s.call, s.band, s.comment);
+    // The spot's mode, from its comment, frequency or the band plan.
+    const m = general && s.band ? spotMode(s.band, s.freq_khz, s.comment) : null;
+    const wanted = m && contest.modes.includes(m) ? m : null;
+    const following = rigDriven;
+    // Not following a radio: the entry line takes the spot's mode now.
+    if (wanted && !following) mode = wanted;
+    let tuned = false;
     try {
-      await api.rigTune(s.freq_khz * 1000);
+      tuned = await api.rigTune(s.freq_khz * 1000, wanted);
     } catch {
       // Not tuned: the call is filled in all the same.
     }
+    // Following a radio that was tuned: take the mode too, as the radio reports
+    // only "data" for FT8, FT4 and the like. One that can't be tuned keeps its own.
+    if (wanted && following && tuned) mode = wanted;
   }
 
   function clear() {
@@ -398,7 +405,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="entry" class:steady={!!keyer} role="group" aria-label="QSO entry" {onkeydown}>
-  {#if general && hasSpectrum(band)}
+  {#if general && band in PLANS}
     <BandSpectrum {band} freqKhz={rig.connected ? freqKhz : null} {spots} {qsos} onspot={workSpot} />
   {/if}
   <div class="controls">

@@ -20,7 +20,7 @@ Or with Docker:
 
 ```sh
 docker build -t qsoxchange-chat .
-docker run -d --restart unless-stopped -p 8080:8080 qsoxchange-chat
+docker run -d --name qsoxchange-chat --restart unless-stopped -p 127.0.0.1:8080:8080 qsoxchange-chat
 ```
 
 | Setting             | Default        | What it is                     |
