@@ -123,6 +123,32 @@
   }
 
   let strip = $state<HTMLElement>();
+  let dragging = $state(false);
+
+  /** Drag the trace sideways to move along the band while zoomed in. */
+  function startPan(e: PointerEvent) {
+    if (!range || e.button !== 0) return;
+    // Spots, the plan bar, the colour dots and the height bar keep their own clicks.
+    if ((e.target as HTMLElement).closest("button, .resize")) return;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const start = { ...view };
+    dragging = true;
+    const move = (m: PointerEvent) => {
+      const d = ((m.clientX - startX) / el.clientWidth) * (start.hi - start.lo);
+      showRange(start.lo - d, start.hi - d);
+    };
+    const up = () => {
+      dragging = false;
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
 
   // The wheel zooms around the pointer; sideways scrolling (or Shift) pans. Added
   // by hand, as the page must be stopped scrolling and Svelte's wheel handlers can't.
@@ -287,10 +313,15 @@
 </script>
 
 {#if plan}
+  <!-- Dragging is a pointer shortcut; the wheel, keys on the plan bar and the spots cover the same. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="strip"
     bind:this={strip}
     bind:clientWidth={width}
+    class:pannable={!!range}
+    class:dragging
+    onpointerdown={startPan}
     aria-label="{band} spectrum: cluster spots"
     style:--sp-line={appTheme.mode === "light" ? theme.lightLine : theme.line}
     style:--sp-rgb={appTheme.mode === "light" ? theme.lightRgb : theme.rgb}
@@ -326,7 +357,7 @@
     <div
       class="scope"
       style:height="min({height}px, max({HEIGHT_MIN}px, 30vh))"
-      title="Scroll to zoom in or out; scroll sideways (or hold Shift) to move along the band; double-click for the whole band"
+      title="Scroll to zoom in or out; drag, or scroll sideways, to move along the band; double-click for the whole band"
       ondblclick={() => (range = null)}
     >
       <svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">
@@ -470,6 +501,12 @@
     --summary-fg: #7a6a50;
     --core: #fff8ea;
     --glow-strength: 0.6;
+  }
+  .strip.pannable {
+    cursor: grab;
+  }
+  .strip.dragging {
+    cursor: grabbing;
   }
   .plan {
     display: flex;
