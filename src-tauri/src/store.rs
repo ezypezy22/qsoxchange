@@ -4,7 +4,10 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::path::Path;
 
-const APP_TAG: &str = "openvkcl";
+/// Written into new log files.
+const APP_TAG: &str = "qsoxchange";
+/// Log files from OpenVKCL, which QSOXchange was forked from, open as they are.
+const OPENVKCL_TAG: &str = "openvkcl";
 /// Raised only when older versions can't safely use the file. Columns that older
 /// versions can ignore (they read and write only their own, and new ones have
 /// defaults) are added without raising it; see `DETAIL_COLUMNS`.
@@ -193,9 +196,9 @@ impl Store {
         }
         let conn = Connection::open(path).map_err(err)?;
         let mut store = Store { conn, upgraded_from: None };
-        let app = store.meta("app").map_err(|_| "Not an OpenVKCL log file".to_string())?;
-        if app.as_deref() != Some(APP_TAG) {
-            return Err("Not an OpenVKCL log file".into());
+        let app = store.meta("app").map_err(|_| "Not a QSOXchange log file".to_string())?;
+        if app.as_deref() != Some(APP_TAG) && app.as_deref() != Some(OPENVKCL_TAG) {
+            return Err("Not a QSOXchange or OpenVKCL log file".into());
         }
         let mut version: i64 = store
             .meta("schema")?
@@ -206,7 +209,7 @@ impl Store {
             version = SCHEMA_VERSION;
         }
         if version > SCHEMA_VERSION {
-            return Err("This log was created by a newer version of OpenVKCL".into());
+            return Err("This log was created by a newer version of QSOXchange".into());
         }
         if version < 2 {
             store
@@ -384,7 +387,7 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        let dir = std::env::temp_dir().join(format!("openvkcl-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("qsoxchange-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.ovkcl");
         let start = Utc.with_ymd_and_hms(2026, 8, 15, 3, 0, 0).unwrap();

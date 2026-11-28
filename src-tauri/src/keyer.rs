@@ -251,7 +251,7 @@ fn record_blocking(path: &Path, input: &str, stop: &AtomicBool, level: impl Fn(f
     if peak.max(window_peak) < SILENT {
         let _ = std::fs::remove_file(path);
         return Err(if cfg!(target_os = "macos") {
-            "The recording was silent. Allow OpenVKCL to use the microphone in System Settings → \
+            "The recording was silent. Allow QSOXchange to use the microphone in System Settings → \
              Privacy & Security → Microphone, or choose another microphone under Voice keyer…, then record again"
                 .into()
         } else {
@@ -416,7 +416,7 @@ mod tests {
 
     #[test]
     fn decoding_a_recording() {
-        let path = std::env::temp_dir().join(format!("openvkcl-load-{}.wav", std::process::id()));
+        let path = std::env::temp_dir().join(format!("qsoxchange-load-{}.wav", std::process::id()));
         let spec = hound::WavSpec { channels: 2, sample_rate: 24_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
         let mut w = hound::WavWriter::create(&path, spec).unwrap();
         for _ in 0..2400 {

@@ -120,7 +120,7 @@ impl Client {
             ws,
             radio: Radio::default(),
         };
-        client.send("app:OpenVKCL;").await?;
+        client.send("app:QSOXchange;").await?;
         Ok(client)
     }
 
@@ -325,7 +325,7 @@ mod tests {
         c.transmit(&audio, &AtomicBool::new(false)).await.unwrap();
         drop(c);
         let (texts, got) = server.await.unwrap();
-        assert_eq!(texts, ["app:OpenVKCL;", "trx:0,true,tci;", "trx:0,false;"]);
+        assert_eq!(texts, ["app:QSOXchange;", "trx:0,true,tci;", "trx:0,false;"]);
         assert_eq!(got.len(), 2048);
         assert_eq!(&got[..1536], &audio[..]);
         assert!(got[1536..].iter().all(|&s| s == 0.0));

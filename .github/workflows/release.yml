@@ -85,7 +85,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          releaseName: OpenVKCL ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: QSOXchange ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseBody: Installers for Windows, Linux and macOS.
           releaseDraft: true
           prerelease: false

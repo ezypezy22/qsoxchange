@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OpenVKCL",
+  "productName": "QSOXchange",
   "version": "0.6.0",
-  "identifier": "nz.zl.openvkcl",
+  "identifier": "com.qsoxchange.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "OpenVKCL",
+        "title": "QSOXchange",
         "width": 1280,
         "height": 820,
         "minWidth": 1100,
@@ -27,8 +27,8 @@
     "active": true,
     "targets": "all",
     "license": "GPL-3.0-or-later",
-    "copyright": "Copyright © 2026 Simon, ZL2BRG",
-    "homepage": "https://github.com/zl2brg/openvkcl",
+    "copyright": "Copyright © 2026 Simon Eatough (ZL2BRG), VK2YI and contributors",
+    "homepage": "https://github.com/ezypezy22/qsoxchange",
     "macOS": {
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist",
@@ -44,11 +44,11 @@
     "linux": {
       "deb": {
         "recommends": ["libhamlib-utils", "extra-xdg-menus"],
-        "desktopTemplate": "linux/openvkcl.desktop"
+        "desktopTemplate": "linux/qsoxchange.desktop"
       },
       "rpm": {
         "recommends": ["hamlib"],
-        "desktopTemplate": "linux/openvkcl.desktop"
+        "desktopTemplate": "linux/qsoxchange.desktop"
       }
     }
   }

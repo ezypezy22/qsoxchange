@@ -1,6 +1,8 @@
 # Logs and exports written while the app runs must not trigger a rebuild.
 *.ovkcl
+*.qsox
 *.ovkcl-journal
+*.qsox-journal
 *.csv
 *.adi
 *.cbr

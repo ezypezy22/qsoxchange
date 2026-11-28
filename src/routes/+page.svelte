@@ -45,7 +45,9 @@
   import AdifDialog from "$lib/components/AdifDialog.svelte";
   import Clock from "$lib/components/Clock.svelte";
 
-  const LOG_FILTER = [{ name: "OpenVKCL log", extensions: ["ovkcl"] }];
+  /** New logs are .qsox; OpenVKCL's .ovkcl logs open as they are. */
+  const LOG_FILTER = [{ name: "QSOXchange or OpenVKCL log", extensions: ["qsox", "ovkcl"] }];
+  const SAVE_FILTER = [{ name: "QSOXchange log", extensions: ["qsox"] }];
 
   let contests = $state<ContestDef[]>([]);
   let contestErrors = $state<string[]>([]);
@@ -244,13 +246,13 @@
     const path = await save({
       title: "Save new log as",
       defaultPath: isGeneral
-        ? `logbook-${call}.ovkcl`
-        : `${genericName || setup.contest_id}-${year}-${call}.ovkcl`,
-      filters: LOG_FILTER,
+        ? `logbook-${call}.qsox`
+        : `${genericName || setup.contest_id}-${year}-${call}.qsox`,
+      filters: SAVE_FILTER,
     });
     if (!path) return;
     try {
-      setView(await api.newLog(withExt(path, "ovkcl"), setup));
+      setView(await api.newLog(withExt(path, "qsox"), setup));
       setupDialog = null;
       if (settings) {
         settings.station = { ...setup.station };
@@ -449,7 +451,7 @@
 <div class="app">
   <header>
     <div class="title">
-      <strong>OpenVKCL</strong>
+      <strong>QSOXchange</strong>
       {#if view}
         <span>{view.contest.name}</span>
         <span class="mono call">{view.setup.station.callsign}</span>
@@ -559,7 +561,7 @@
     </main>
   {:else}
     <section class="welcome">
-      <h1>OpenVKCL</h1>
+      <h1>QSOXchange</h1>
       <p>A contest logger for Australian and New Zealand contests.</p>
       <div class="actions">
         <button class="primary" onclick={() => (setupDialog = { initial: newLogSetup(), isNew: true })} disabled={!contests.length}>

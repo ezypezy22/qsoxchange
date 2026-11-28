@@ -2864,30 +2864,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
-name = "openvkcl"
-version = "0.6.0"
-dependencies = [
- "chrono",
- "futures-util",
- "hound",
- "libc",
- "reqwest",
- "rodio",
- "rusqlite",
- "serde",
- "serde_json",
- "serialport",
- "socket2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tokio",
- "tokio-tungstenite",
- "toml 1.1.8+spec-1.1.0",
-]
-
-[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3175,6 +3151,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "qsoxchange"
+version = "0.6.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "hound",
+ "libc",
+ "reqwest",
+ "rodio",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serialport",
+ "socket2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tokio",
+ "tokio-tungstenite",
+ "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]

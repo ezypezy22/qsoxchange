@@ -67,7 +67,7 @@ pub fn render(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], score: &Score, v
     header("ADDRESS-POSTALCODE", &st.postcode);
     header("ADDRESS-COUNTRY", &st.country);
     header("EMAIL", &st.email);
-    header("CREATED-BY", &format!("OpenVKCL {version}"));
+    header("CREATED-BY", &format!("QSOXchange {version}"));
     for line in setup.soapbox.lines() {
         header("SOAPBOX", line);
     }
@@ -223,7 +223,7 @@ mod tests {
         assert_eq!(get("ADDRESS-POSTALCODE"), Some("3000"));
         assert_eq!(get("ADDRESS-COUNTRY"), Some("Australia"));
         assert_eq!(get("EMAIL"), Some("op@example.com"));
-        assert_eq!(get("CREATED-BY"), Some("OpenVKCL 0.4.0"));
+        assert_eq!(get("CREATED-BY"), Some("QSOXchange 0.4.0"));
 
         let soap: Vec<_> = parsed.iter().filter(|(t, _)| *t == "SOAPBOX").map(|(_, v)| *v).collect();
         assert_eq!(soap, ["Line one", "Line two"]);
@@ -291,7 +291,7 @@ mod tests {
                 "{absent} should be omitted when blank"
             );
         }
-        assert!(parsed.iter().any(|(t, v)| *t == "CREATED-BY" && *v == "OpenVKCL 1.0.0"));
+        assert!(parsed.iter().any(|(t, v)| *t == "CREATED-BY" && *v == "QSOXchange 1.0.0"));
         assert!(parsed.iter().any(|(t, v)| *t == "CLAIMED-SCORE" && *v == "0"));
     }
 

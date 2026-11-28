@@ -1,9 +1,22 @@
 # Changelog
 
-All notable changes to OpenVKCL are documented in this file.
+All notable changes to QSOXchange are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
+Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
+merged into OpenVKCL before the fork, are OpenVKCL's.
+
 ## Unreleased
+
+### Changed
+
+- **Renamed QSOXchange**, forked from OpenVKCL. New logs are saved as `.qsox`;
+  OpenVKCL's `.ovkcl` logs open as they are. On first run, OpenVKCL's settings,
+  country file, MASTER.SCP, voice keyer recordings and custom contests are
+  copied into QSOXchange's own settings folder, leaving OpenVKCL's untouched.
+  The program now introduces itself to radios and services (FlexRadio, TCI,
+  QRZ.com, ADIF and Cabrillo files) as QSOXchange.
 
 ### Added
 

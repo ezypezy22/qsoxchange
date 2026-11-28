@@ -11,7 +11,9 @@ vite.config.ts.timestamp-*
 
 # Logs and exports saved while testing
 *.ovkcl
+*.qsox
 *.ovkcl-journal
+*.qsox-journal
 *.adi
 *.cbr
 *.csv

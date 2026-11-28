@@ -1,4 +1,4 @@
-const KEY = "openvkcl.theme";
+const KEY = "qsoxchange.theme";
 
 export type Theme = "dark" | "light";
 

@@ -1073,7 +1073,7 @@ pub fn cty_import(state: State<AppState>, path: String) -> CmdResult<CtyStatus> 
 }
 
 pub fn qrz_agent() -> String {
-    format!("OpenVKCL/{VERSION}")
+    format!("QSOXchange/{VERSION}")
 }
 
 /// Log in with `config` (which may not be saved yet) to check it works.
@@ -1229,7 +1229,7 @@ mod tests {
             soapbox: String::new(),
             generic: Default::default(),
         };
-        let dir = std::env::temp_dir().join(format!("openvkcl-cmd-{}-{}", std::process::id(), calls.join("")));
+        let dir = std::env::temp_dir().join(format!("qsoxchange-cmd-{}-{}", std::process::id(), calls.join("")));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("log.ovkcl");
         let mut store = Store::create(&path, &setup).unwrap();

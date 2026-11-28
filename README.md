@@ -1,13 +1,21 @@
-# OpenVKCL
+# QSOXchange
 
-<img width="1410" height="986" alt="image" src="https://github.com/user-attachments/assets/ef4f4795-cfcf-49ec-9b64-44bb9637d1d1" />
+A cross-platform (Windows, Linux, macOS) contest and DX logger for amateur radio.
 
-
-A cross-platform (Windows, Linux, macOS) contest logger for Australian and New
-Zealand contests, in the spirit of VKCL by Mike VK3AVV (SK).
+QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
+Eatough, ZL2BRG, itself in the spirit of VKCL by Mike VK3AVV (SK). It keeps
+OpenVKCL's contests and adds to them on its own release schedule.
 
 Built with [Tauri 2](https://tauri.app) (Rust backend) and Svelte.
 Changes are listed in [CHANGELOG](CHANGELOG.md).
+
+## Moving from OpenVKCL
+
+- **Logs:** OpenVKCL logs (`.ovkcl`) open in QSOXchange as they are. New logs
+  are saved as `.qsox`.
+- **Settings:** the first time QSOXchange runs, it copies OpenVKCL's settings,
+  country file, MASTER.SCP, voice keyer recordings and custom contests into its
+  own settings folder. OpenVKCL's folder is left as it was, so both can be used.
 
 ## Features
 
@@ -82,11 +90,11 @@ Changes are listed in [CHANGELOG](CHANGELOG.md).
   or more than a week old, and the VK Shires list when missing.
 - QRZ.com lookups: name, location and grid for each callsign (needs a QRZ.com
   XML subscription for more than name and country).
-- Opening a log in a newer OpenVKCL adds any new columns without bumping the
+- Opening a log in a newer QSOXchange adds any new columns without bumping the
   file version, so older app versions can still open it.
 - Dark appearance by default, with a light theme one click away (the sun/moon
   icon at the top right).
-- Each log is a single SQLite file (`.ovkcl`); every contact is written to disk
+- Each log is a single SQLite file (`.qsox`; OpenVKCL `.ovkcl` logs open too); every contact is written to disk
   as soon as it's logged.
 
 ## Using it
@@ -139,8 +147,8 @@ your last contact with that station, so you only type it once.
 VK stations send RS(T) and their shire code (e.g. `59 BU4`); stations outside
 VK send RS(T) and their CQ zone (e.g. `59 32`). The codes come from the WIA's
 official list (**Shire.db3**, the same file VKCL uses), which changes from time
-to time, so OpenVKCL reads the WIA's own file rather than keeping a copy. It
-downloads in the background the first time OpenVKCL starts, and is kept with
+to time, so QSOXchange reads the WIA's own file rather than keeping a copy. It
+downloads in the background the first time QSOXchange starts, and is kept with
 MASTER.SCP and the country file. When the WIA publishes a new list, update it
 under **Lookups…**: **Download latest** fetches it from the
 [VK Shires page](https://www.wia.org.au/members/contests/wavks/), and
@@ -165,11 +173,11 @@ also require at least two shires.
 
 ### Radio control
 
-OpenVKCL talks to the radio through one of:
+QSOXchange talks to the radio through one of:
 
 - **A radio on a USB or serial port** - pick the radio model (any radio
   [Hamlib](https://hamlib.github.io) supports), the serial port and baud rate.
-  OpenVKCL runs Hamlib's `rigctld` for you while connected and restarts it if
+  QSOXchange runs Hamlib's `rigctld` for you while connected and restarts it if
   the radio is switched off and on. `rigctld` is included in the Windows
   installer; on Linux the `.deb`/`.rpm` pull in Hamlib (or
   `sudo apt install libhamlib-utils`), and on macOS install it with
@@ -184,11 +192,11 @@ OpenVKCL talks to the radio through one of:
   logged contact is marked on its band display (turn this off in **Radio…**).
 - **FlexRadio** 6000, 8000 and Aurora series, directly over the network with
   the SmartSDR API (port 4992); no SmartSDR CAT or DAX needed, so it works on
-  macOS and Linux too. **Find radios** fills in the radio's address. OpenVKCL
+  macOS and Linux too. **Find radios** fills in the radio's address. QSOXchange
   follows the transmit slice (SmartSDR or another client must have a slice
   open) and can mark logged contacts as spots on the panadapter. With no slice
   open it stays connected and shows that in the header. On a Mac, allow
-  OpenVKCL under System Settings → Privacy & Security → Local Network the
+  QSOXchange under System Settings → Privacy & Security → Local Network the
   first time.
 
 Choose **Radio…** and connect. The connection is remembered and re-established
@@ -212,9 +220,9 @@ contest, put a `.toml` file in the app's `contests` folder; a file with the same
 
 | Platform | Folder |
 | --- | --- |
-| Linux | `~/.config/nz.zl.openvkcl/contests/` |
-| Windows | `%APPDATA%\nz.zl.openvkcl\contests\` |
-| macOS | `~/Library/Application Support/nz.zl.openvkcl/contests/` |
+| Linux | `~/.config/com.qsoxchange.app/contests/` |
+| Windows | `%APPDATA%\com.qsoxchange.app\contests\` |
+| macOS | `~/Library/Application Support/com.qsoxchange.app/contests/` |
 
 Check the current WIA and NZART rules before each contest; they change from
 year to year.
@@ -222,7 +230,7 @@ year to year.
 The NZART contests assume the usual NZ daylight-saving dates: periods start at
 04:00 UTC on the Saturday (17:00 NZDT), and the Low Band contest's Sunday period
 is widened to cover the end of daylight saving overnight. NZART also accepts
-latitude and longitude; OpenVKCL only uses locators, so use 8 characters above
+latitude and longitude; QSOXchange only uses locators, so use 8 characters above
 2.4 GHz, where the rules ask for about 1 km precision.
 
 ## Development
@@ -261,9 +269,10 @@ builds will show a security warning when opened.
 
 ## Licence
 
-Copyright © 2026 Simon, ZL2BRG (simon.eatough@gmail.com).
+Copyright © 2026 Simon Eatough (ZL2BRG), VK2YI and contributors. QSOXchange is a
+fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon Eatough, ZL2BRG.
 
-OpenVKCL is free software: you can redistribute it and/or modify it under the
+QSOXchange is free software: you can redistribute it and/or modify it under the
 terms of the GNU General Public License as published by the Free Software
 Foundation, either version 3 of the License, or (at your option) any later
 version. It is distributed in the hope that it will be useful, but WITHOUT ANY

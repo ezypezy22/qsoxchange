@@ -4,29 +4,32 @@
 
   let { version, onclose }: { version: string; onclose: () => void } = $props();
 
-  const email = "simon.eatough@gmail.com";
-  const github = "https://github.com/zl2brg/openvkcl";
+  const github = "https://github.com/ezypezy22/qsoxchange";
+  const openvkcl = "https://github.com/zl2brg/openvkcl";
   const gpl = "https://www.gnu.org/licenses/gpl-3.0.html";
 </script>
 
-<Modal title="About OpenVKCL" {onclose}>
+<Modal title="About QSOXchange" {onclose}>
   <div class="about">
-    <h3>OpenVKCL</h3>
+    <h3>QSOXchange</h3>
     <p class="muted">Version {version}</p>
-    <p>A contest logger for Australian and New Zealand contests.</p>
+    <p>A contest and DX logger for amateur radio.</p>
     <dl>
-      <dt>Author</dt>
-      <dd>Simon, ZL2BRG</dd>
-      <dt>Email</dt>
-      <dd><a href="mailto:{email}" onclick={(e) => (e.preventDefault(), openUrl(`mailto:${email}`))}>{email}</a></dd>
+      <dt>Maintainer</dt>
+      <dd>VK2YI</dd>
       <dt>Project</dt>
       <dd><a href={github} onclick={(e) => (e.preventDefault(), openUrl(github))}>{github}</a></dd>
+      <dt>Based on</dt>
+      <dd>
+        <a href={openvkcl} onclick={(e) => (e.preventDefault(), openUrl(openvkcl))}>OpenVKCL</a> by Simon Eatough, ZL2BRG
+      </dd>
       <dt>Licence</dt>
       <dd><a href={gpl} onclick={(e) => (e.preventDefault(), openUrl(gpl))}>GNU GPL version 3 or later</a></dd>
     </dl>
     <p class="muted small">
-      Copyright © 2026 Simon, ZL2BRG. OpenVKCL is free software: you can redistribute and modify it under the terms
-      of the GNU General Public License. It comes with ABSOLUTELY NO WARRANTY.
+      Copyright © 2026 Simon Eatough (ZL2BRG), VK2YI and contributors. QSOXchange is free software: you can
+      redistribute and modify it under the terms of the GNU General Public License. It comes with ABSOLUTELY NO
+      WARRANTY.
     </p>
     <p class="muted small">Radio control uses <a href="https://hamlib.github.io" onclick={(e) => (e.preventDefault(), openUrl("https://hamlib.github.io"))}>Hamlib</a>.</p>
   </div>

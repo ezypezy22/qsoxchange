@@ -162,7 +162,7 @@ fn not_found() -> String {
     if cfg!(target_os = "macos") {
         "Hamlib's rigctld isn't installed. Install it with Homebrew: brew install hamlib".into()
     } else if cfg!(windows) {
-        "rigctld.exe is missing; reinstall OpenVKCL".into()
+        "rigctld.exe is missing; reinstall QSOXchange".into()
     } else {
         "Hamlib's rigctld isn't installed. Install it with: sudo apt install libhamlib-utils \
          (Fedora: sudo dnf install hamlib)"

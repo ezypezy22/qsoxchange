@@ -1,4 +1,4 @@
-const KEY = "openvkcl.localTime";
+const KEY = "qsoxchange.localTime";
 
 /** Whether times are shown in the computer's local time zone instead of UTC. Logs and exports are always UTC. */
 export const timeZone = $state({ local: localStorage.getItem(KEY) === "1" });

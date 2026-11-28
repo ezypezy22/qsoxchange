@@ -175,7 +175,7 @@
           <input class="mono" bind:value={config.rigctld_args} placeholder="optional, e.g. --set-conf=civaddr=0xA2" />
         </label>
         <p class="hint">
-          OpenVKCL runs Hamlib's rigctld for you while connected. If the radio doesn't answer, set the baud rate to
+          QSOXchange runs Hamlib's rigctld for you while connected. If the radio doesn't answer, set the baud rate to
           match the radio's CAT or CI-V USB setting.
         </p>
       {/if}
@@ -196,7 +196,7 @@
           <p class="bad">
             No FlexRadio answered. Check it's switched on and on the same network, or enter its IP address.
             {#if isMac}
-              On a Mac, also check OpenVKCL is turned on in System Settings → Privacy &amp; Security → Local Network.
+              On a Mac, also check QSOXchange is turned on in System Settings → Privacy &amp; Security → Local Network.
             {/if}
           </p>
         {:else if radios && radios.length > 1}
@@ -230,7 +230,7 @@
         </p>
       {:else if config.kind === "flex"}
         <p class="hint">
-          OpenVKCL talks to the radio directly over the network (SmartSDR API, port 4992) and follows the transmit
+          QSOXchange talks to the radio directly over the network (SmartSDR API, port 4992) and follows the transmit
           slice. SmartSDR or another client must have a slice open. No SmartSDR CAT or DAX needed.
         </p>
       {:else if config.kind === "rigctld"}
@@ -240,7 +240,7 @@
           Run <code>rigctl -l</code> to find your radio's model number.
         </p>
       {:else}
-        <p class="hint">Start FLRig and configure your radio in it; OpenVKCL reads the frequency and mode over XML-RPC.</p>
+        <p class="hint">Start FLRig and configure your radio in it; QSOXchange reads the frequency and mode over XML-RPC.</p>
       {/if}
     {/if}
     <p class="status">

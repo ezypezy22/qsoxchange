@@ -154,11 +154,11 @@
       {:else if config.ptt && !radioConnected}
         No radio is connected, so PTT can't be sent: the radio's VOX will have to key it.
       {:else if config.ptt}
-        OpenVKCL keys the radio, waits the PTT delay, plays the message on the sound output and unkeys. Esc stops
+        QSOXchange keys the radio, waits the PTT delay, plays the message on the sound output and unkeys. Esc stops
         at once. For a FlexRadio with AetherSDR, connect by TCI under Radio… instead: AetherSDR only takes voice
         messages that way.
       {:else}
-        OpenVKCL only plays the message; the radio's VOX keys it.
+        QSOXchange only plays the message; the radio's VOX keys it.
       {/if}
     </p>
 

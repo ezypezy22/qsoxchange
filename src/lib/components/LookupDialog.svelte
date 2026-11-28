@@ -277,7 +277,7 @@
     {#if testMessage}<p class="status" class:bad={testError} class:ok={!testError}>{testMessage}</p>{/if}
     <p class="hint">
       Name, location and grid need a QRZ.com XML Logbook Data subscription; free accounts get name and country.
-      Your password is stored in OpenVKCL's settings file on this computer.
+      Your password is stored in QSOXchange's settings file on this computer.
     </p>
 
     <h3>DX cluster</h3>

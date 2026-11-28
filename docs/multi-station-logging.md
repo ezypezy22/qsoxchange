@@ -1,13 +1,13 @@
 # Multi-station shared logging (post v1.0)
 
-Design note for running OpenVKCL on several PCs against **one** contest log.
+Design note for running QSOXchange on several PCs against **one** contest log.
 Typical use: multi-op field day or club station, each PC on a **different band**.
 
 Not scheduled for implementation before v1.0.
 
 ## What we have today
 
-- One `.ovkcl` SQLite file, opened by a single process ([`src-tauri/src/store.rs`](../src-tauri/src/store.rs)).
+- One `.qsox` SQLite file, opened by a single process ([`src-tauri/src/store.rs`](../src-tauri/src/store.rs)).
 - QSOs are loaded into memory (`OpenLog.qsos`); scoring and dupes are recomputed in Rust on each change ([`src-tauri/src/contest/engine.rs`](../src-tauri/src/contest/engine.rs)).
 - No multi-writer, no sync, and no station identity beyond the QSO `operator` field.
 
@@ -29,7 +29,7 @@ Design for **multi-op, multi-band first**; same-band is the harder edge case.
 ```mermaid
 flowchart TB
   subgraph bad [Avoid as primary]
-    smb["Shared .ovkcl on SMB/NFS"]
+    smb["Shared .qsox on SMB/NFS"]
   end
   subgraph ok [Viable]
     host["Host PC = log server\nothers = thin clients"]
@@ -44,9 +44,9 @@ flowchart TB
 
 SQLite over SMB/NFS is a known footgun. Possible only as a desperate “export only” path, not for live multi-op.
 
-### 2. Host / clients on the LAN — best fit for OpenVKCL
+### 2. Host / clients on the LAN — best fit for QSOXchange
 
-- One PC **owns** the `.ovkcl` (or runs a small local service).
+- One PC **owns** the `.qsox` (or runs a small local service).
 - Other PCs connect as clients: log QSOs, receive score/dupe updates, keep their own radio link.
 - The host runs the existing contest engine; clients are UI + rig + “submit QSO”.
 
@@ -74,7 +74,7 @@ Each PC writes locally; append-only events merge (by id/time). The engine re-run
 
 ## What not to do early
 
-- Don’t make “shared folder `.ovkcl`” the product promise.
+- Don’t make “shared folder `.qsox`” the product promise.
 - Don’t split into one file per band and merge only at Cabrillo time — live dupes and score suffer.
 - Don’t require cloud or internet for a field-day LAN.
 

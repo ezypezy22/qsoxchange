@@ -16,8 +16,8 @@
   } = $props();
 
   const MAX_SHOWN = 100;
-  const FILTER_KEY = "openvkcl.cluster.filter";
-  const MINUTES_KEY = "openvkcl.cluster.minutes";
+  const FILTER_KEY = "qsoxchange.cluster.filter";
+  const MINUTES_KEY = "qsoxchange.cluster.minutes";
   /** Time frames offered, in minutes; the app keeps two hours of spots. */
   const FRAMES = [10, 15, 30, 60, 120];
 

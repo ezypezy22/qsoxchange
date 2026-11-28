@@ -221,7 +221,7 @@ impl Client {
             bound: None,
             dax_on: false,
         };
-        client.send("client program OpenVKCL").await?;
+        client.send("client program QSOXchange").await?;
         client.send("keepalive enable").await?;
         client.sub_seq = client.seq + 1;
         client.send("sub slice all").await?;
@@ -392,7 +392,7 @@ pub fn spot(call: &str, mode: &str, freq_hz: u64, text: &str) -> String {
     // The API separates fields with spaces; FlexLib sends spaces inside a value as 0x7F.
     let clean = |s: &str| s.replace('=', " ").trim().replace(' ', "\u{7f}");
     format!(
-        "spot add rx_freq={:.6} callsign={} mode={} color=#FFC0C0C0 source=OpenVKCL comment={} lifetime_seconds=3600",
+        "spot add rx_freq={:.6} callsign={} mode={} color=#FFC0C0C0 source=QSOXchange comment={} lifetime_seconds=3600",
         freq_hz as f64 / 1e6,
         clean(call),
         clean(mode),
@@ -514,7 +514,7 @@ mod tests {
     fn spots() {
         assert_eq!(
             spot("ZL2ABC", "CW", 7_025_000, "worked 40m 0812Z"),
-            "spot add rx_freq=7.025000 callsign=ZL2ABC mode=CW color=#FFC0C0C0 source=OpenVKCL \
+            "spot add rx_freq=7.025000 callsign=ZL2ABC mode=CW color=#FFC0C0C0 source=QSOXchange \
              comment=worked\u{7f}40m\u{7f}0812Z lifetime_seconds=3600"
         );
     }
@@ -571,7 +571,7 @@ mod tests {
         let got = radio.await.unwrap();
         assert_eq!(
             got[..5],
-            ["C1|client program OpenVKCL", "C2|keepalive enable", "C3|sub slice all", "C4|sub client all", "C5|sub tx all"]
+            ["C1|client program QSOXchange", "C2|keepalive enable", "C3|sub slice all", "C4|sub client all", "C5|sub tx all"]
         );
         assert!(got[5].starts_with("C6|spot add rx_freq=3.650000 callsign=VK2ABC"));
         assert_eq!(c.poll(Duration::from_secs(1)).await, Err("FlexRadio closed the connection".into()));

@@ -8,6 +8,7 @@ mod export;
 mod geo;
 mod import;
 mod keyer;
+mod migrate;
 mod model;
 mod modes;
 mod qrz;
@@ -26,6 +27,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
+            if migrate::from_openvkcl(&config_dir) {
+                eprintln!("copied settings from OpenVKCL into {}", config_dir.display());
+            }
             let state = AppState::new(&config_dir);
             for e in state.contest_errors.lock().unwrap().iter() {
                 eprintln!("contest definition error: {e}");

@@ -27,9 +27,9 @@ fn header(out: &mut String, name: &str, value: &str) {
 
 pub fn render(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty, version: &str) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "OpenVKCL export: {}", def.name);
+    let _ = writeln!(out, "QSOXchange export: {}", def.name);
     header(&mut out, "ADIF_VER", "3.1.4");
-    header(&mut out, "PROGRAMID", "OpenVKCL");
+    header(&mut out, "PROGRAMID", "QSOXchange");
     header(&mut out, "PROGRAMVERSION", version);
     out.push_str("<EOH>\n");
 
