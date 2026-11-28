@@ -297,6 +297,11 @@
     box-shadow: var(--bevel);
     padding: 10px 12px;
   }
+  /* Docked, panels keep their size and the column scrolls, rather than
+     squashing the lists to nothing in a short window. */
+  aside:not(.alone) > :global(section) {
+    flex-shrink: 0;
+  }
   aside.alone {
     height: 100vh;
     padding: 10px;

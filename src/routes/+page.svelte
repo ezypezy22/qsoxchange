@@ -168,14 +168,15 @@
 
   /** The side column's width, dragged by its edge and remembered. */
   const SIDE_KEY = "qsoxchange.sideWidth";
-  const SIDE_MIN = 220;
+  /** The narrowest the side column goes: room for its panels' words. */
+  const SIDE_MIN = 318;
   const SIDE_MAX = 700;
   function savedSide(): number {
     try {
       const w = Number(localStorage.getItem(SIDE_KEY));
-      return w >= SIDE_MIN && w <= SIDE_MAX ? w : 280;
+      return w >= SIDE_MIN && w <= SIDE_MAX ? w : SIDE_MIN;
     } catch {
-      return 280;
+      return SIDE_MIN;
     }
   }
   let sideWidth = $state(savedSide());
@@ -689,7 +690,7 @@
     {/if}
     <button onclick={() => (aboutDialog = true)}>About</button>
     {#if notice}
-      <span class="notice" class:error={noticeIsError}>{notice}</span>
+      <span class="notice" class:error={noticeIsError} title={notice}>{notice}</span>
     {/if}
   </nav>
 
@@ -901,12 +902,17 @@
   .app {
     display: grid;
     grid-template-rows: auto auto 1fr;
+    /* Never wider than the window, whatever the toolbar holds, so the side
+       column can't be pushed off the right edge. */
+    grid-template-columns: minmax(0, 1fr);
     height: 100vh;
   }
   header {
     display: flex;
     align-items: center;
     gap: 12px;
+    min-width: 0;
+    overflow: hidden;
     padding: 8px 14px;
     background: linear-gradient(var(--panel-2), var(--panel));
     border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
@@ -1007,6 +1013,7 @@
   }
   nav {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     align-items: center;
     padding: 6px 14px;
@@ -1032,6 +1039,8 @@
   }
   .notice {
     margin-left: auto;
+    min-width: 0;
+    flex: 0 1 auto;
     font-size: 0.85rem;
     color: var(--muted);
     white-space: nowrap;
@@ -1043,8 +1052,9 @@
   }
   main {
     display: grid;
+    overflow: hidden;
     /* minmax: a wide log table scrolls instead of pushing the side panel off screen. */
-    grid-template-columns: minmax(0, 1fr) 8px 280px;
+    grid-template-columns: minmax(0, 1fr) 8px 318px;
     column-gap: 4px;
     row-gap: 12px;
     padding: 12px 14px;

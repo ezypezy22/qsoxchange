@@ -456,6 +456,19 @@
         <span class="warn">QSO time is in the future</span>
       {/if}
     {/if}
+    {#if general}
+      <div class="bandgrid">
+        <BandGrid
+          compact
+          bands={contest.bands}
+          {band}
+          {mode}
+          call={callKey}
+          previous={callKey ? (check?.previous ?? []) : []}
+          dx={callKey ? (check?.dx ?? null) : null}
+        />
+      </div>
+    {/if}
   </div>
 
   <div class="fields">
@@ -470,19 +483,6 @@
         spellcheck="false"
       />
     </label>
-    {#if general}
-      <div class="bandgrid">
-        <BandGrid
-          compact
-          bands={contest.bands}
-          {band}
-          {mode}
-          call={callKey}
-          previous={callKey ? (check?.previous ?? []) : []}
-          dx={callKey ? (check?.dx ?? null) : null}
-        />
-      </div>
-    {/if}
     {#if hasRst}
       <label class="rst">
         RST sent
@@ -791,9 +791,10 @@
   .text input {
     width: 16ch;
   }
+  /* Room for a note, but not the whole line in a wide window. */
   .comment {
-    flex: 1;
-    min-width: 10ch;
+    flex: 0 1 34ch;
+    min-width: 12ch;
   }
   .comment input {
     width: 100%;
@@ -801,7 +802,9 @@
   .country {
     font-weight: 700;
   }
+  /* At the end of the band and mode row, clear of the entry fields. */
   .bandgrid {
+    margin-left: auto;
     align-self: end;
   }
   .time {

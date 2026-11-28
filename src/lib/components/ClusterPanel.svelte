@@ -184,7 +184,7 @@
           >
             <span class="mono freq">{s.freq_khz.toFixed(1)}</span>
             <span class="mono call">{s.call}</span>
-            <span class="country"
+            <span class="country" title={s.country}
               >{#if s.dxpedition}<span class="dxp" title="DXpedition">DXP</span>{/if}{s.country}</span
             >
             {#if s.need}
@@ -264,6 +264,7 @@
     margin: 0;
     padding: 0;
     overflow: auto;
+    max-height: 20em;
   }
   li button {
     all: unset;
@@ -290,7 +291,9 @@
     font-weight: 700;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
+  /* One line per spot: a long name is cut short, and shown whole on hover. */
   .country {
     overflow: hidden;
     text-overflow: ellipsis;

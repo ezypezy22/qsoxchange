@@ -1,6 +1,7 @@
 <script lang="ts">
   import { hhmm, type QsoRow, type Spot } from "$lib/api";
   import { PLANS, type Segment } from "$lib/bandplan";
+  import { theme as appTheme } from "$lib/theme.svelte";
 
   let {
     band,
@@ -27,12 +28,13 @@
   let width = $state(800);
 
   /** Trace colours: the line and, as "r g b", its glow and fill. */
+  // Each with a darker line for the light theme, where a bright one would vanish.
   const THEMES = [
-    { id: "amber", name: "Amber", line: "#ffb347", rgb: "255 166 48" },
-    { id: "green", name: "Green", line: "#6dff9a", rgb: "60 255 120" },
-    { id: "cyan", name: "Cyan", line: "#5ee9ff", rgb: "40 220 255" },
-    { id: "blue", name: "Blue", line: "#7fa8ff", rgb: "80 140 255" },
-    { id: "white", name: "White", line: "#eeeeee", rgb: "225 225 225" },
+    { id: "amber", name: "Amber", line: "#ffb347", rgb: "255 166 48", lightLine: "#c76a00", lightRgb: "199 106 0" },
+    { id: "green", name: "Green", line: "#6dff9a", rgb: "60 255 120", lightLine: "#1c8a45", lightRgb: "28 138 69" },
+    { id: "cyan", name: "Cyan", line: "#5ee9ff", rgb: "40 220 255", lightLine: "#08839c", lightRgb: "8 131 156" },
+    { id: "blue", name: "Blue", line: "#7fa8ff", rgb: "80 140 255", lightLine: "#2f5fcc", lightRgb: "47 95 204" },
+    { id: "white", name: "White", lightName: "Ink", line: "#eeeeee", rgb: "225 225 225", lightLine: "#3a3631", lightRgb: "58 54 49" },
   ];
   const THEME_KEY = "qsoxchange.spectrum.theme";
   const HEIGHT_KEY = "qsoxchange.spectrum.height";
@@ -241,8 +243,8 @@
     class="strip"
     bind:clientWidth={width}
     aria-label="{band} spectrum: cluster spots"
-    style:--sp-line={theme.line}
-    style:--sp-rgb={theme.rgb}
+    style:--sp-line={appTheme.mode === "light" ? theme.lightLine : theme.line}
+    style:--sp-rgb={appTheme.mode === "light" ? theme.lightRgb : theme.rgb}
   >
     <div class="plan">
       {#each segments as g (g.cls)}
@@ -271,7 +273,7 @@
         </button>
       {/each}
     </div>
-    <div class="scope" style:height="{height}px">
+    <div class="scope" style:height="min({height}px, max({HEIGHT_MIN}px, 30vh))">
       <svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <linearGradient id="spectrum-fill" x1="0" y1="0" x2="0" y2="1">
@@ -287,6 +289,11 @@
       </svg>
       {#each marks as m (m.s.call)}
         {#if m.row >= 0}<span class="lead {m.kind}" style:left="{m.dotX}px" style:height="{(m.y / 60) * 100}%"></span>{/if}
+        {#if m.kind !== "worked"}
+          <!-- A beam of light down to the baseline and a halo, so needed spots stand out. -->
+          <span class="beam {m.kind}" style:left="{m.dotX}px" style:top="{(m.y / 60) * 100}%"></span>
+          <span class="halo {m.kind}" style:left="{m.dotX}px" style:top="{(m.y / 60) * 100}%"></span>
+        {/if}
         <button
           class="dot {m.kind}"
           style:left="{m.dotX}px"
@@ -316,10 +323,10 @@
           <button
             role="radio"
             aria-checked={t.id === theme.id}
-            aria-label={t.name}
-            title="{t.name} trace"
+            aria-label={appTheme.mode === "light" ? (t.lightName ?? t.name) : t.name}
+            title="{appTheme.mode === 'light' ? (t.lightName ?? t.name) : t.name} trace"
             class:on={t.id === theme.id}
-            style:background={t.line}
+            style:background={appTheme.mode === "light" ? t.lightLine : t.line}
             onclick={() => pickTheme(t.id)}
           ></button>
         {/each}
@@ -345,16 +352,68 @@
 {/if}
 
 <style>
+  /* Colours, dark by default; the light theme below swaps them all. */
   .strip {
+    --sp-bg: var(--readout-bg);
+    --sp-edge: var(--readout-border);
+    --sp-inset: inset 0 2px 6px rgb(0 0 0 / 0.6);
+    --chip-bg: #16181b;
+    --chip-edge: #2d3137;
+    --chip-fg: #b3ab9e;
+    --chip-hover: #ffd08a;
+    --new: #ffa630;
+    --new-text: #ffb347;
+    --new-rgb: 255 166 48;
+    --band: #f0d85a;
+    --band-text: #f6e07a;
+    --band-rgb: 240 216 90;
+    --worked-dot: #8f877b;
+    --lead: #3a3a36;
+    --vfo: #ff5c4d;
+    --vfo-rgb: 255 92 77;
+    --cw: #5fd38a;
+    --dig: #8fb4ff;
+    --ph: #ffa630;
+    --scale-fg: var(--readout-dim);
+    --summary-fg: #8a6a3e;
+    --core: #fff3d6;
+    --glow-strength: 1;
+
     position: relative;
     display: flex;
     flex-direction: column;
-    background: var(--readout-bg);
-    border: 1px solid var(--readout-border);
+    background: var(--sp-bg);
+    border: 1px solid var(--sp-edge);
     border-radius: var(--radius);
-    box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.6);
+    box-shadow: var(--sp-inset);
     overflow: hidden;
     user-select: none;
+  }
+  :global(:root[data-theme="light"]) .strip {
+    --sp-bg: #fbf9f4;
+    --sp-edge: var(--border);
+    --sp-inset: inset 0 1px 3px rgb(0 0 0 / 0.12);
+    --chip-bg: #ffffff;
+    --chip-edge: #c9c1b3;
+    --chip-fg: #5b5348;
+    --chip-hover: #9a5200;
+    --new: #d27300;
+    --new-text: #a85a00;
+    --new-rgb: 230 130 0;
+    --band: #b38f00;
+    --band-text: #7d6500;
+    --band-rgb: 200 160 0;
+    --worked-dot: #9c9488;
+    --lead: #d6cfc2;
+    --vfo: #d33a2c;
+    --vfo-rgb: 211 58 44;
+    --cw: #1d7f43;
+    --dig: #2d5fb8;
+    --ph: #a85a00;
+    --scale-fg: #8a7a60;
+    --summary-fg: #7a6a50;
+    --core: #fff8ea;
+    --glow-strength: 0.6;
   }
   .plan {
     display: flex;
@@ -368,26 +427,26 @@
   .plan button {
     all: unset;
     box-sizing: border-box;
-    border-right: 1px solid var(--readout-bg);
+    border-right: 1px solid var(--sp-bg);
     overflow: hidden;
     white-space: nowrap;
     cursor: zoom-in;
   }
   .plan button:hover,
   .plan button:focus-visible {
-    filter: brightness(1.5);
+    filter: brightness(1.3);
   }
   .plan .cw {
-    background: rgb(95 211 138 / 0.16);
-    color: #5fd38a;
+    background: color-mix(in srgb, var(--cw) 16%, transparent);
+    color: var(--cw);
   }
   .plan .dig {
-    background: rgb(120 170 255 / 0.16);
-    color: #8fb4ff;
+    background: color-mix(in srgb, var(--dig) 16%, transparent);
+    color: var(--dig);
   }
   .plan .ph {
-    background: rgb(255 166 48 / 0.13);
-    color: #ffa630;
+    background: color-mix(in srgb, var(--ph) 13%, transparent);
+    color: var(--ph);
   }
   .labels {
     position: relative;
@@ -399,42 +458,44 @@
     position: absolute;
     transform: translateX(-50%);
     padding: 0 4px;
-    border: 1px solid #2d3137;
+    border: 1px solid var(--chip-edge);
     border-radius: 3px;
-    background: #16181b;
+    background: var(--chip-bg);
     font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
     font-size: 0.72rem;
     font-weight: 700;
     line-height: 14px;
     white-space: nowrap;
-    color: #b3ab9e;
+    color: var(--chip-fg);
     cursor: pointer;
   }
   .chip:hover,
   .chip:focus-visible {
-    border-color: #ffa630;
-    color: #ffd08a;
+    border-color: var(--new);
+    color: var(--chip-hover);
   }
   .chip.new,
   .chip.band {
     z-index: 1;
   }
   .chip.new {
-    color: #ffa630;
-    border-color: #ffa630;
-    text-shadow: 0 0 6px rgb(255 166 48 / 0.8);
+    color: var(--new-text);
+    border-color: var(--new);
+    text-shadow: 0 0 6px rgb(var(--new-rgb) / calc(0.9 * var(--glow-strength)));
+    box-shadow: 0 0 8px rgb(var(--new-rgb) / calc(0.45 * var(--glow-strength)));
   }
   .chip.band {
-    color: #f0d85a;
-    border-color: #f0d85a;
-    text-shadow: 0 0 6px rgb(240 216 90 / 0.7);
+    color: var(--band-text);
+    border-color: var(--band);
+    text-shadow: 0 0 6px rgb(var(--band-rgb) / calc(0.8 * var(--glow-strength)));
+    box-shadow: 0 0 8px rgb(var(--band-rgb) / calc(0.35 * var(--glow-strength)));
   }
   .chip i {
     margin-left: 3px;
     padding: 0 2px;
     border-radius: 2px;
-    background: #ffa630;
-    color: #16181b;
+    background: var(--new);
+    color: var(--chip-bg);
     font-size: 0.55rem;
     font-style: normal;
     text-shadow: none;
@@ -449,25 +510,25 @@
     height: 100%;
   }
   .grid {
-    stroke: rgb(var(--sp-rgb) / 0.08);
+    stroke: rgb(var(--sp-rgb) / 0.1);
     stroke-width: 1;
   }
   .line {
     fill: none;
     stroke: var(--sp-line);
     stroke-width: 1.2;
-    filter: drop-shadow(0 0 3px rgb(var(--sp-rgb) / 0.8));
+    filter: drop-shadow(0 0 3px rgb(var(--sp-rgb) / calc(0.8 * var(--glow-strength))));
   }
   .lead {
     position: absolute;
     top: -4px;
-    border-left: 1px dashed #3a3a36;
+    border-left: 1px dashed var(--lead);
   }
   .lead.new {
-    border-color: rgb(255 166 48 / 0.5);
+    border-color: rgb(var(--new-rgb) / 0.5);
   }
   .lead.band {
-    border-color: rgb(240 216 90 / 0.45);
+    border-color: rgb(var(--band-rgb) / 0.45);
   }
   .dot {
     all: unset;
@@ -476,7 +537,7 @@
     height: 6px;
     border-radius: 50%;
     transform: translate(-50%, -50%);
-    background: #8f877b;
+    background: var(--worked-dot);
     cursor: pointer;
   }
   /* A bigger target than the dot. */
@@ -487,20 +548,53 @@
   }
   .dot:hover,
   .dot:focus-visible {
-    outline: 2px solid #ffd08a;
+    outline: 2px solid var(--chip-hover);
     outline-offset: 2px;
   }
   .dot.new {
-    width: 8px;
-    height: 8px;
-    background: #ffa630;
-    box-shadow: 0 0 6px #ffa630, 0 0 14px #ffa630;
+    width: 10px;
+    height: 10px;
+    background: radial-gradient(circle, var(--core) 0 25%, var(--new) 60%);
+    box-shadow: 0 0 4px var(--new), 0 0 10px var(--new), 0 0 22px rgb(var(--new-rgb) / calc(0.9 * var(--glow-strength)));
   }
   .dot.band {
+    width: 10px;
+    height: 10px;
+    background: radial-gradient(circle, var(--core) 0 25%, var(--band) 60%);
+    box-shadow: 0 0 4px var(--band), 0 0 10px var(--band), 0 0 22px rgb(var(--band-rgb) / calc(0.85 * var(--glow-strength)));
+  }
+  .halo {
+    position: absolute;
+    width: 46px;
+    height: 46px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    pointer-events: none;
+    animation: breathe 2.4s ease-in-out infinite;
+  }
+  .halo.new {
+    background: radial-gradient(circle, rgb(var(--new-rgb) / calc(0.55 * var(--glow-strength))), rgb(var(--new-rgb) / 0) 65%);
+  }
+  .halo.band {
+    background: radial-gradient(circle, rgb(var(--band-rgb) / calc(0.45 * var(--glow-strength))), rgb(var(--band-rgb) / 0) 65%);
+  }
+  @keyframes breathe {
+    50% {
+      opacity: 0.55;
+    }
+  }
+  .beam {
+    position: absolute;
+    bottom: 0;
     width: 8px;
-    height: 8px;
-    background: #f0d85a;
-    box-shadow: 0 0 6px #f0d85a, 0 0 14px #f0d85a;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .beam.new {
+    background: linear-gradient(to bottom, rgb(var(--new-rgb) / calc(0.5 * var(--glow-strength))), rgb(var(--new-rgb) / 0));
+  }
+  .beam.band {
+    background: linear-gradient(to bottom, rgb(var(--band-rgb) / calc(0.4 * var(--glow-strength))), rgb(var(--band-rgb) / 0));
   }
   .ring {
     position: absolute;
@@ -508,7 +602,7 @@
     top: 50%;
     width: 10px;
     height: 10px;
-    border: 1.5px solid #ffa630;
+    border: 1.5px solid var(--new);
     border-radius: 50%;
     animation: ring 1.6s ease-out infinite;
   }
@@ -523,7 +617,8 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .ring {
+    .ring,
+    .halo {
       animation: none;
     }
   }
@@ -531,8 +626,8 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    border-left: 1.5px solid #ff5c4d;
-    box-shadow: 0 0 6px rgb(255 92 77 / 0.8);
+    border-left: 1.5px solid var(--vfo);
+    box-shadow: 0 0 6px rgb(var(--vfo-rgb) / calc(0.8 * var(--glow-strength)));
   }
   .themes {
     position: absolute;
@@ -548,7 +643,7 @@
     border-radius: 50%;
     opacity: 0.55;
     cursor: pointer;
-    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
   }
   .themes button:hover,
   .themes button:focus-visible {
@@ -556,14 +651,14 @@
   }
   .themes button.on {
     opacity: 1;
-    box-shadow: 0 0 0 1px var(--readout-bg), 0 0 0 2px currentColor;
-    color: #ffd08a;
+    box-shadow: 0 0 0 1px var(--sp-bg), 0 0 0 2px currentColor;
+    color: var(--chip-hover);
   }
   .resize {
     height: 6px;
     cursor: row-resize;
     touch-action: none;
-    border-top: 1px solid rgb(255 255 255 / 0.04);
+    border-top: 1px solid color-mix(in srgb, var(--chip-fg) 12%, transparent);
   }
   .resize:hover,
   .resize:focus-visible {
@@ -575,7 +670,7 @@
     height: 14px;
     font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
     font-size: 0.6rem;
-    color: var(--readout-dim);
+    color: var(--scale-fg);
   }
   .scale .tick {
     position: absolute;
@@ -587,8 +682,8 @@
     top: 1px;
     right: 78px;
     font-family: system-ui, sans-serif;
-    color: #8a6a3e;
-    background: var(--readout-bg);
+    color: var(--summary-fg);
+    background: var(--sp-bg);
     padding-left: 6px;
   }
 </style>

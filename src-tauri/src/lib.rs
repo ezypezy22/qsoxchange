@@ -38,6 +38,8 @@ pub fn run() {
     }));
     builder
         .plugin(tauri_plugin_opener::init())
+        // Reopen the window at the size and place it was closed at.
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;

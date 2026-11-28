@@ -98,7 +98,7 @@
           : ''}{s ? `\nSpotted on ${s.freq_khz.toFixed(1)} at ${hhmm(s.time)}. Click to log.` : ''}"
       >
         <span class="mono call">{d.call}</span>
-        <span class="entity">{d.entity}</span>
+        <span class="entity" title={d.entity}>{d.entity}</span>
         {#if s}
           <span class="mono spot">{s.freq_khz.toFixed(1)}</span>
         {:else}
@@ -208,11 +208,13 @@
     font-weight: 700;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .spotted .call,
   .spot {
     color: var(--accent);
   }
+  /* One line per spot: a long name is cut short, and shown whole on hover. */
   .entity {
     overflow: hidden;
     text-overflow: ellipsis;

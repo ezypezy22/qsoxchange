@@ -70,9 +70,12 @@ async fn checked(resp: reqwest::Response) -> Result<String, String> {
     if status.is_success() {
         return Ok(text);
     }
+    // Club Log's errors are often a whole HTML page: keep only short plain text.
     let detail = text.trim();
+    let detail = if detail.contains('<') || detail.len() > 120 { "" } else { detail };
     Err(match status.as_u16() {
-        403 => format!("Club Log refused the login: check the email, application password and API key ({detail})"),
+        403 => "Club Log refused the login: it needs an API key issued to QSOXchange, plus your email and application password".into(),
+        _ if detail.is_empty() => format!("Club Log: {status}"),
         _ => format!("Club Log: {status} {detail}"),
     })
 }
