@@ -232,43 +232,50 @@
         const h = kind === "worked" ? 26 : 44;
         level += h * Math.exp(-((f - frac(s.freq_khz)) ** 2) / (2 * w * w));
       }
-      ys.push(60 - Math.min(level, 56));
+      // Peaks stop short of the top, leaving room above them for their labels.
+      ys.push(60 - Math.min(level * 0.75, 42));
     }
     const pts = ys.map((y, i) => `${((i / N) * 1000).toFixed(1)},${y.toFixed(1)}`);
     return { line: `M${pts.join("L")}`, fill: `M0,60L${pts.join("L")}L1000,60Z`, ys };
   });
 
-  /** Rows of labels above the trace. */
-  const ROWS = 3;
+  /** Height of a label, and the gap kept between labels and above a dot. */
+  const LABEL_H = 16;
+  const GAP = 3;
+  let scopeH = $state(100);
 
   /**
-   * Each spot's dot, and a label where one fits: needed spots are placed
-   * first, then worked ones, each in the first row with room. A spot whose
-   * label doesn't fit keeps its dot, which still shows it and works it.
+   * Each spot's dot, and a label sitting just above its peak: needed spots are
+   * placed first, then worked ones. A label that would overlap another moves
+   * up until it's clear; one with no room keeps its dot, which still shows
+   * and works the spot.
    */
   let marks = $derived.by(() => {
     const placed = onBand.map(({ s, kind }) => {
       const x = frac(s.freq_khz) * width;
       const w = s.call.length * 6.8 + 10 + (s.dxpedition ? 22 : 0);
-      const y = trace.ys[Math.round(frac(s.freq_khz) * N)] ?? 60;
-      return { s, kind, x, y, w, row: -1 };
+      const dotY = ((trace.ys[Math.round(frac(s.freq_khz) * N)] ?? 60) / 60) * scopeH;
+      return { s, kind, x, w, dotY, ly: -1 };
     });
-    const taken: [number, number][][] = Array.from({ length: ROWS }, () => []);
+    const taken: { l: number; r: number; t: number }[] = [];
     const order = [...placed].sort((a, b) => Number(a.kind === "worked") - Number(b.kind === "worked"));
     for (const m of order) {
-      const left = Math.max(0, Math.min(width - m.w, m.x - m.w / 2));
-      const right = left + m.w;
-      const row = taken.findIndex((spans) => spans.every(([l, r]) => right + 3 <= l || left >= r + 3));
-      if (row >= 0) {
-        taken[row].push([left, right]);
-        m.row = row;
-        m.x = left + m.w / 2;
+      const l = Math.max(0, Math.min(width - m.w, m.x - m.w / 2));
+      const r = l + m.w;
+      const clash = (t: number) =>
+        taken.some((o) => r + GAP > o.l && l < o.r + GAP && t < o.t + LABEL_H + GAP && t + LABEL_H + GAP > o.t);
+      let t = Math.max(1, m.dotY - LABEL_H - 6);
+      while (t >= 1 && clash(t)) t -= LABEL_H + GAP;
+      if (t >= 1) {
+        taken.push({ l, r, t });
+        m.ly = t;
+        m.x = l + m.w / 2;
       }
     }
     return placed.map((m) => ({ ...m, dotX: frac(m.s.freq_khz) * width }));
   });
 
-  let hiddenLabels = $derived(marks.filter((m) => m.row < 0).length);
+  let hiddenLabels = $derived(marks.filter((m) => m.ly < 0).length);
 
   let ticks = $derived.by(() => {
     if (!plan) return [];
@@ -348,24 +355,10 @@
         </button>
       {/each}
     </div>
-    <div class="labels">
-      {#each marks.filter((m) => m.row >= 0) as m (m.s.call)}
-        <button
-          class="chip {m.kind}"
-          class:picked={m.s.call === picked}
-          class:dxp={!!m.s.dxpedition}
-          style:left="{m.x}px"
-          style:top="{m.row * 16}px"
-          title="{describe(m.s, m.kind)}. Click to tune and fill the call."
-          onclick={() => onspot(m.s)}
-        >
-          {m.s.call}{#if m.s.dxpedition}<i>DXP</i>{/if}
-        </button>
-      {/each}
-    </div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="scope"
+      bind:clientHeight={scopeH}
       style:height="min({height}px, max({HEIGHT_MIN}px, 30vh))"
       title="Scroll to zoom in or out; drag, or scroll sideways, to move along the band; double-click for the whole band"
       ondblclick={() => (range = null)}
@@ -384,17 +377,32 @@
         <path d={trace.line} class="line" vector-effect="non-scaling-stroke" />
       </svg>
       {#each marks as m (m.s.call)}
-        {#if m.row >= 0}<span class="lead {m.kind}" style:left="{m.dotX}px" style:height="{(m.y / 60) * 100}%"></span>{/if}
+        {#if m.ly >= 0}
+          {#if m.dotY - (m.ly + LABEL_H) > 3}
+            <span class="lead {m.kind}" style:left="{m.dotX}px" style:top="{m.ly + LABEL_H}px" style:height="{m.dotY - (m.ly + LABEL_H)}px"></span>
+          {/if}
+          <button
+            class="chip {m.kind}"
+            class:picked={m.s.call === picked}
+            class:dxp={!!m.s.dxpedition}
+            style:left="{m.x}px"
+            style:top="{m.ly}px"
+            title="{describe(m.s, m.kind)}. Click to tune and fill the call."
+            onclick={() => onspot(m.s)}
+          >
+            {m.s.call}{#if m.s.dxpedition}<i>DXP</i>{/if}
+          </button>
+        {/if}
         {#if m.kind !== "worked"}
           <!-- A beam of light down to the baseline and a halo, so needed spots stand out. -->
-          <span class="beam {m.kind}" style:left="{m.dotX}px" style:top="{(m.y / 60) * 100}%"></span>
-          <span class="halo {m.kind}" style:left="{m.dotX}px" style:top="{(m.y / 60) * 100}%"></span>
+          <span class="beam {m.kind}" style:left="{m.dotX}px" style:top="{m.dotY}px"></span>
+          <span class="halo {m.kind}" style:left="{m.dotX}px" style:top="{m.dotY}px"></span>
         {/if}
         <button
           class="dot {m.kind}"
           class:picked={m.s.call === picked}
           style:left="{m.dotX}px"
-          style:top="{(m.y / 60) * 100}%"
+          style:top="{m.dotY}px"
           title="{describe(m.s, m.kind)}. Click to tune and fill the call."
           aria-label="{m.s.call} on {m.s.freq_khz.toFixed(1)}"
           onclick={() => onspot(m.s)}
@@ -557,11 +565,6 @@
     background: color-mix(in srgb, var(--ph) 13%, transparent);
     color: var(--ph);
   }
-  .labels {
-    position: relative;
-    height: 50px;
-    margin-top: 3px;
-  }
   .chip {
     all: unset;
     position: absolute;
@@ -630,7 +633,6 @@
   }
   .lead {
     position: absolute;
-    top: -4px;
     border-left: 1px dashed var(--lead);
   }
   .lead.new {
