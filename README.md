@@ -271,8 +271,8 @@ builds will show a security warning when opened.
 
 ## Licence
 
-Copyright © 2026 Simon Eatough (ZL2BRG), VK2YI and contributors. QSOXchange is a
-fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon Eatough, ZL2BRG.
+© 2026 VK2YI and contributors. Based on [OpenVKCL](https://github.com/zl2brg/openvkcl),
+by Simon Eatough (ZL2BRG).
 
 QSOXchange is free software: you can redistribute it and/or modify it under the
 terms of the GNU General Public License as published by the Free Software

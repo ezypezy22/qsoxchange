@@ -27,7 +27,7 @@
     "active": true,
     "targets": "all",
     "license": "GPL-3.0-or-later",
-    "copyright": "Copyright © 2026 Simon Eatough (ZL2BRG), VK2YI and contributors",
+    "copyright": "© 2026 VK2YI and contributors. Based on OpenVKCL, by Simon Eatough (ZL2BRG).",
     "homepage": "https://github.com/ezypezy22/qsoxchange",
     "fileAssociations": [
       {

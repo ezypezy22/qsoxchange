@@ -42,6 +42,10 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // The title bar shows which version is running.
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.set_title(&format!("QSOXchange {}", app.package_info().version));
+            }
             let config_dir = app.path().app_config_dir()?;
             if migrate::from_openvkcl(&config_dir) {
                 eprintln!("copied settings from OpenVKCL into {}", config_dir.display());

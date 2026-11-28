@@ -22,13 +22,13 @@
       <dd><a href={github} onclick={(e) => (e.preventDefault(), openUrl(github))}>{github}</a></dd>
       <dt>Based on</dt>
       <dd>
-        <a href={openvkcl} onclick={(e) => (e.preventDefault(), openUrl(openvkcl))}>OpenVKCL</a> by Simon Eatough, ZL2BRG
+        <a href={openvkcl} onclick={(e) => (e.preventDefault(), openUrl(openvkcl))}>OpenVKCL</a>, by Simon Eatough (ZL2BRG)
       </dd>
       <dt>Licence</dt>
       <dd><a href={gpl} onclick={(e) => (e.preventDefault(), openUrl(gpl))}>GNU GPL version 3 or later</a></dd>
     </dl>
     <p class="muted small">
-      Copyright © 2026 Simon Eatough (ZL2BRG), VK2YI and contributors. QSOXchange is free software: you can
+      © 2026 VK2YI and contributors. Based on OpenVKCL, by Simon Eatough (ZL2BRG). QSOXchange is free software: you can
       redistribute and modify it under the terms of the GNU General Public License. It comes with ABSOLUTELY NO
       WARRANTY.
     </p>
