@@ -41,6 +41,7 @@
     onlog,
     onmove,
     check = $bindable(null),
+    call = $bindable(""),
   }: {
     contest: ContestDef;
     setup: LogSetup;
@@ -57,9 +58,9 @@
     /** A rover has moved: choose the code it sends from now on. */
     onmove: () => void;
     check?: CheckResult | null;
+    /** The callsign being typed. */
+    call?: string;
   } = $props();
-
-  let call = $state("");
   let sentRst = $state("");
   let rcvdRst = $state("");
   let rcvdNr = $state("");

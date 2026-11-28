@@ -18,7 +18,11 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+use crate::clublog::{self, ClubLogConfig};
+
+/// A contact couldn't be sent to Club Log as it was logged.
+pub const CLUBLOG_ERROR_EVENT: &str = "clublog-error";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -180,6 +184,9 @@ pub struct QsoRow {
     /// In general logs: the first contact with this country.
     #[serde(skip_serializing_if = "engine::is_false")]
     new_dxcc: bool,
+    /// Confirmed by LoTW, a QSL card or QRZ Logbook.
+    #[serde(skip_serializing_if = "engine::is_false")]
+    confirmed: bool,
 }
 
 /// What logging a contact changed: in a general log, usually just the new row
@@ -280,6 +287,12 @@ pub struct ImportResult {
 }
 
 #[derive(Serialize)]
+pub struct SyncResult {
+    summary: crate::confirm::MergeSummary,
+    view: LogView,
+}
+
+#[derive(Serialize)]
 pub struct CheckResult {
     result: QsoResult,
     /// Sent serial this contact would use.
@@ -314,6 +327,7 @@ fn first_of_country(log: &OpenLog, cty: &Cty) -> std::collections::HashSet<i64> 
 fn general_row(cty: &Cty, q: &Qso, new_dxcc: bool) -> QsoRow {
     QsoRow {
         country: country_of(cty, q),
+        confirmed: confirmed(q),
         qso: q.clone(),
         result: QsoResult::default(),
         new_dxcc,
@@ -335,9 +349,7 @@ fn country_of(cty: &Cty, q: &Qso) -> Option<Country> {
     }
 }
 
-fn confirmed(q: &Qso) -> bool {
-    q.details.qsl_rcvd == "Y" || q.details.lotw_rcvd == "Y"
-}
+use crate::confirm::confirmed;
 
 /// Rows for the log, with countries in general logs.
 fn rows(log: &OpenLog, cty: &Cty, results: &[QsoResult]) -> Vec<QsoRow> {
@@ -350,6 +362,7 @@ fn rows(log: &OpenLog, cty: &Cty, results: &[QsoResult]) -> Vec<QsoRow> {
             let country = if log.def.general { country_of(cty, &qso) } else { None };
             let new_dxcc = country.as_ref().is_some_and(|c| seen.insert(c.dxcc));
             QsoRow {
+                confirmed: confirmed(&qso),
                 qso,
                 result,
                 country,
@@ -624,6 +637,7 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
             .filter(|(q, _)| !call.is_empty() && q.call == call)
             .map(|(qso, result)| QsoRow {
                 country: log.def.general.then(|| country_of(&cty, qso)).flatten(),
+                confirmed: confirmed(qso),
                 qso: qso.clone(),
                 result,
                 new_dxcc: false,
@@ -642,7 +656,7 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
 }
 
 #[tauri::command]
-pub fn log_qso(state: State<AppState>, input: QsoInput) -> CmdResult<Logged> {
+pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdResult<Logged> {
     with_log(&state, |log| {
         if !callsign::is_plausible(&input.call) {
             return Err(format!("'{}' is not a valid callsign", input.call.trim()));
@@ -660,6 +674,17 @@ pub fn log_qso(state: State<AppState>, input: QsoInput) -> CmdResult<Logged> {
             q.details.dxcc = state.cty.lock().unwrap().lookup(&q.call).map(|c| c.dxcc);
         }
         q.id = log.store.insert(&q)?;
+        let clublog = state.settings.lock().unwrap().clublog.clone();
+        if clublog.realtime {
+            let text = adif::render(&log.def, &log.setup, std::slice::from_ref(&q), &state.cty.lock().unwrap(), VERSION);
+            let record = text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string();
+            let call = q.call.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = clublog::send_qso(&clublog, &record).await {
+                    let _ = app.emit(CLUBLOG_ERROR_EVENT, format!("{call} not sent to Club Log: {e}"));
+                }
+            });
+        }
         let rig = state.settings.lock().unwrap().rig.clone();
         if rig.spots
             && let Some(khz) = q.freq_khz
@@ -686,6 +711,7 @@ pub fn log_qso(state: State<AppState>, input: QsoInput) -> CmdResult<Logged> {
             log.changed();
             return Ok(Logged::Row {
                 row: Box::new(QsoRow {
+                    confirmed: confirmed(&q),
                     qso: q,
                     result: QsoResult::default(),
                     country,
@@ -835,6 +861,22 @@ pub fn export_adif(
 }
 
 /// Add the contacts in an ADIF file to the open log, skipping ones already in it.
+/// Send the whole log to Club Log.
+#[tauri::command]
+pub async fn clublog_upload(state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<String> {
+    let text = with_log(&state, |log| {
+        Ok(adif::render(&log.def, &log.setup, &log.qsos, &state.cty.lock().unwrap(), VERSION))
+    })?;
+    clublog::send_log(&config, text).await
+}
+
+/// Mark the contacts Club Log has as confirmed (LoTW or card) as confirmed.
+#[tauri::command]
+pub async fn clublog_sync(state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<SyncResult> {
+    let records = clublog::fetch_log(&config).await?;
+    merge_confirmations(&state, &records)
+}
+
 #[tauri::command]
 pub fn import_adif(
     state: State<AppState>,
@@ -1097,6 +1139,43 @@ pub fn qrz_agent() -> String {
 #[tauri::command]
 pub async fn qrz_test(state: State<'_, AppState>, config: QrzConfig) -> CmdResult<String> {
     state.qrz.test(&config, &qrz_agent()).await
+}
+
+/// Mark the contacts the QRZ Logbook confirms (QRZ, LoTW or card) as confirmed.
+#[tauri::command]
+pub async fn qrz_sync(state: State<'_, AppState>, key: String) -> CmdResult<SyncResult> {
+    let records = crate::qrz::fetch_confirmed(&key, &qrz_agent()).await?;
+    merge_confirmations(&state, &records)
+}
+
+/// Mark the contacts an ADIF file confirms (e.g. lotwreport.adi, or a log
+/// downloaded from Club Log or QRZ) as confirmed. Nothing is added.
+#[tauri::command]
+pub fn import_confirmations(state: State<AppState>, path: String) -> CmdResult<SyncResult> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    let records = import::parse(&bytes);
+    if records.is_empty() {
+        return Err("No contacts found: is this an ADIF (.adi) file?".into());
+    }
+    merge_confirmations(&state, &records)
+}
+
+fn merge_confirmations(state: &AppState, records: &[import::Record]) -> CmdResult<SyncResult> {
+    with_log(state, |log| {
+        let (changed, summary) = crate::confirm::merge(&log.qsos, records);
+        log.store.update_all(&changed)?;
+        let by_id: std::collections::HashMap<i64, Qso> = changed.into_iter().map(|q| (q.id, q)).collect();
+        for q in log.qsos.iter_mut() {
+            if let Some(new) = by_id.get(&q.id) {
+                *q = new.clone();
+            }
+        }
+        log.changed();
+        Ok(SyncResult {
+            summary,
+            view: view(log, &state.cty.lock().unwrap()),
+        })
+    })
 }
 
 #[tauri::command]

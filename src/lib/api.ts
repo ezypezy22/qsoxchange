@@ -216,7 +216,13 @@ export interface QsoResult {
 }
 
 /** In general logs, rows carry the station's country and whether it's the first contact with it. */
-export type QsoRow = Qso & QsoResult & Partial<Country> & { new_dxcc: boolean };
+export type QsoRow = Qso &
+  QsoResult &
+  Partial<Country> & {
+    new_dxcc: boolean;
+    /** Confirmed by LoTW, a QSL card or QRZ Logbook (worked out by the backend). */
+    confirmed: boolean;
+  };
 
 /**
  * Values the backend leaves out of a row when they're empty or default, to keep
@@ -241,6 +247,7 @@ const ROW_DEFAULTS = {
   eqsl_sent: "",
   eqsl_rcvd: "",
   new_dxcc: false,
+  confirmed: false,
 } as const;
 
 const RESULT_DEFAULTS: QsoResult = {
@@ -469,6 +476,8 @@ export interface QrzConfig {
   enabled: boolean;
   username: string;
   password: string;
+  /** From the QRZ Logbook's settings page, for fetching confirmations. */
+  logbook_key: string;
 }
 
 export interface QrzInfo {
@@ -495,12 +504,38 @@ export interface ScpMatches {
   near: string[];
 }
 
+export interface ClubLogConfig {
+  /** Send each contact to Club Log as it's logged. */
+  realtime: boolean;
+  email: string;
+  /** An application password from Club Log's settings. */
+  password: string;
+  callsign: string;
+  api_key: string;
+}
+
+export interface MergeSummary {
+  confirmed: number;
+  updated: number;
+  already: number;
+  unmatched: number;
+}
+
+export interface SyncResult {
+  summary: MergeSummary;
+  view: LogView;
+}
+
+/** A contact couldn't be sent to Club Log as it was logged. */
+export const CLUBLOG_ERROR_EVENT = "clublog-error";
+
 export interface Settings {
   station: Station;
   rig: RigConfig;
   keyer: KeyerConfig;
   qrz: QrzConfig;
   cluster: ClusterConfig;
+  clublog: ClubLogConfig;
   last_log: string | null;
 }
 
@@ -598,6 +633,13 @@ export const api = {
   scpLookup: (partial: string) => invoke<ScpMatches>("scp_lookup", { partial }),
   qrzTest: (config: QrzConfig) => invoke<string>("qrz_test", { config }),
   qrzLookup: (call: string) => invoke<QrzInfo | null>("qrz_lookup", { call }),
+  qrzSync: (key: string) =>
+    invoke<SyncResult>("qrz_sync", { key }).then((r) => ({ ...r, view: fillView(r.view) })),
+  importConfirmations: (path: string) =>
+    invoke<SyncResult>("import_confirmations", { path }).then((r) => ({ ...r, view: fillView(r.view) })),
+  clublogUpload: (config: ClubLogConfig) => invoke<string>("clublog_upload", { config }),
+  clublogSync: (config: ClubLogConfig) =>
+    invoke<SyncResult>("clublog_sync", { config }).then((r) => ({ ...r, view: fillView(r.view) })),
   /** Save the cluster settings and reconnect. */
   clusterConnect: (config: ClusterConfig) => invoke<ClusterStatus>("cluster_connect", { config }),
   clusterStatus: () => invoke<ClusterStatus>("cluster_status"),
@@ -787,9 +829,9 @@ export function generalMode(rigMode: string, current: string): string | null {
   return null;
 }
 
-/** QSL confirmations that count for DXCC: a paper card or LoTW. */
-export function isConfirmed(q: Qso): boolean {
-  return q.qsl_rcvd === "Y" || q.lotw_rcvd === "Y";
+/** Confirmed by LoTW, a QSL card or QRZ Logbook. */
+export function isConfirmed(r: QsoRow): boolean {
+  return r.confirmed;
 }
 
 /** Minute-precision entry can sit slightly ahead of wall clock; only warn past this slack. */

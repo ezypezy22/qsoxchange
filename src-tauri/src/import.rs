@@ -80,7 +80,7 @@ enum Skip {
     NotInContest,
 }
 
-fn time_of(rec: &Record) -> Option<DateTime<Utc>> {
+pub fn time_of(rec: &Record) -> Option<DateTime<Utc>> {
     let date = NaiveDate::parse_from_str(rec.get("QSO_DATE")?, "%Y%m%d").ok()?;
     let t = rec.get("TIME_ON")?;
     let time = match t.len() {

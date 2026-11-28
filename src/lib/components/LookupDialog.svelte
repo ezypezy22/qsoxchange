@@ -3,13 +3,16 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Modal from "./Modal.svelte";
-  import { api, dateTimeText, errorText, zoneLabel, type ClusterConfig, type CodeListStatus, type CtyStatus, type QrzConfig, type ScpStatus } from "$lib/api";
+  import { api, dateTimeText, errorText, zoneLabel, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type LogView, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus } from "$lib/api";
 
   let {
     initial,
     initialCluster,
+    initialClubLog,
     stationCall,
+    logOpen,
     onsave,
+    onlogchange,
     onctychange,
     oncodeschange,
     onclose,
@@ -17,8 +20,13 @@
     initial: QrzConfig;
     initialCluster: ClusterConfig;
     /** Logs in to the cluster when no cluster callsign is set. */
+    initialClubLog: ClubLogConfig;
     stationCall: string;
-    onsave: (qrz: QrzConfig, cluster: ClusterConfig) => void;
+    /** Confirmations can only be fetched into an open log. */
+    logOpen: boolean;
+    onsave: (qrz: QrzConfig, cluster: ClusterConfig, clublog: ClubLogConfig) => void;
+    /** Confirmations were fetched into the log. */
+    onlogchange: (view: LogView) => void;
     /** A new country file was loaded. */
     onctychange?: () => void;
     /** A new code list (e.g. Shire.db3) was loaded. */
@@ -28,6 +36,10 @@
 
   let qrz = $state<QrzConfig>(untrack(() => $state.snapshot(initial)) as QrzConfig);
   let cluster = $state<ClusterConfig>(untrack(() => $state.snapshot(initialCluster)) as ClusterConfig);
+  let clublog = $state<ClubLogConfig>(untrack(() => $state.snapshot(initialClubLog)) as ClubLogConfig);
+  /** Which online-log action is running, and what the last one said. */
+  let syncBusy = $state("");
+  let syncMessage = $state<Record<string, { text: string; bad: boolean }>>({});
   let scp = $state<ScpStatus | null>(null);
   let scpBusy = $state(false);
   let scpMessage = $state("");
@@ -163,13 +175,46 @@
     }
   }
 
+  function confirmedText(s: MergeSummary): string {
+    if (!s.confirmed) return "No confirmed contacts found.";
+    const parts = [`${s.updated.toLocaleString()} contacts newly confirmed`];
+    if (s.already) parts.push(`${s.already.toLocaleString()} already confirmed`);
+    if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log`);
+    return `${s.confirmed.toLocaleString()} confirmations: ${parts.join(", ")}.`;
+  }
+
+  async function sync(which: string, action: () => Promise<string>) {
+    syncBusy = which;
+    syncMessage[which] = { text: "", bad: false };
+    try {
+      syncMessage[which] = { text: await action(), bad: false };
+    } catch (e) {
+      syncMessage[which] = { text: errorText(e), bad: true };
+    } finally {
+      syncBusy = "";
+    }
+  }
+
+  /** The Club Log settings, with the station's callsign when none is given. */
+  const clublogConfig = (): ClubLogConfig => ({
+    ...($state.snapshot(clublog) as ClubLogConfig),
+    callsign: clublog.callsign.trim() || stationCall,
+  });
+
+  const fetchConfirmations = (which: string, fetch: () => Promise<{ summary: MergeSummary; view: LogView }>) =>
+    sync(which, async () => {
+      const r = await fetch();
+      onlogchange(r.view);
+      return confirmedText(r.summary);
+    });
+
   function link(e: MouseEvent, url: string) {
     e.preventDefault();
     openUrl(url);
   }
 </script>
 
-<Modal title="Callsign lookups" {onclose}>
+<Modal title="Lookups and online logs" {onclose}>
   <div class="form">
     <h3>Super Check Partial</h3>
     <p class="hint">
@@ -279,6 +324,100 @@
       Name, location and grid need a QRZ.com XML Logbook Data subscription; free accounts get name and country.
       Your password is stored in QSOXchange's settings file on this computer.
     </p>
+    <div class="row">
+      <label>
+        QRZ Logbook API key
+        <input class="mono" bind:value={qrz.logbook_key} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" />
+      </label>
+      <button
+        onclick={() => fetchConfirmations("qrz", () => api.qrzSync(qrz.logbook_key))}
+        disabled={!!syncBusy || !logOpen || !qrz.logbook_key.trim()}
+        title={logOpen ? "Mark contacts QRZ Logbook confirms as confirmed" : "Open a log first"}
+      >
+        {syncBusy === "qrz" ? "Fetching…" : "Fetch confirmations"}
+      </button>
+    </div>
+    {#if syncMessage.qrz?.text}<p class="status" class:bad={syncMessage.qrz.bad} class:ok={!syncMessage.qrz.bad}>{syncMessage.qrz.text}</p>{/if}
+    <p class="hint">
+      The key is on the <a href="https://logbook.qrz.com/logbook" onclick={(e) => link(e, "https://logbook.qrz.com/logbook")}>QRZ Logbook</a>
+      page under Settings. Contacts confirmed on QRZ, by LoTW or by card are matched by callsign, band and time
+      (within 30 minutes) and counted as confirmed. Nothing is added to the log.
+    </p>
+
+    <h3>Club Log</h3>
+    <div class="row">
+      <label>Email <input bind:value={clublog.email} autocomplete="off" spellcheck="false" /></label>
+      <label>Application password <input type="password" bind:value={clublog.password} autocomplete="off" /></label>
+    </div>
+    <div class="row">
+      <label>
+        Callsign
+        <input
+          class="mono"
+          bind:value={clublog.callsign}
+          oninput={() => (clublog.callsign = clublog.callsign.toUpperCase())}
+          placeholder={stationCall}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </label>
+      <label>API key <input class="mono" bind:value={clublog.api_key} autocomplete="off" spellcheck="false" /></label>
+    </div>
+    <label class="check">
+      <input type="checkbox" bind:checked={clublog.realtime} />
+      Send each contact to Club Log as it's logged
+    </label>
+    <div class="row">
+      <button
+        onclick={() => sync("clublog-up", () => api.clublogUpload(clublogConfig()))}
+        disabled={!!syncBusy || !logOpen}
+        title={logOpen ? "Send every contact in this log to Club Log" : "Open a log first"}
+      >
+        {syncBusy === "clublog-up" ? "Uploading…" : "Upload whole log"}
+      </button>
+      <button
+        onclick={() => fetchConfirmations("clublog", () => api.clublogSync(clublogConfig()))}
+        disabled={!!syncBusy || !logOpen}
+        title={logOpen ? "Mark contacts Club Log has as confirmed as confirmed" : "Open a log first"}
+      >
+        {syncBusy === "clublog" ? "Fetching…" : "Fetch confirmations"}
+      </button>
+    </div>
+    {#each ["clublog-up", "clublog"] as k (k)}
+      {#if syncMessage[k]?.text}<p class="status" class:bad={syncMessage[k].bad} class:ok={!syncMessage[k].bad}>{syncMessage[k].text}</p>{/if}
+    {/each}
+    <p class="hint">
+      Use an application password from Club Log's Settings page, not your account password. Club Log issues API keys
+      to programs rather than users, and QSOXchange doesn't have one yet: until it does, leave the key blank and use
+      Import confirmations file… below with a log downloaded from clublog.org. Club Log adds an uploaded log to the
+      one it has, skipping contacts it already holds.
+    </p>
+
+    <h3>Confirmations from a file</h3>
+    <div class="row">
+      <button
+        onclick={() =>
+          fetchConfirmations("file", async () => {
+            const path = await open({
+              title: "Import confirmations",
+              filters: [{ name: "ADIF", extensions: ["adi", "adif", "ADI", "txt"] }],
+              multiple: false,
+              directory: false,
+            });
+            if (!path) throw new Error("No file chosen");
+            return api.importConfirmations(path);
+          })}
+        disabled={!!syncBusy || !logOpen}
+        title={logOpen ? "Mark contacts an ADIF file confirms as confirmed" : "Open a log first"}
+      >
+        {syncBusy === "file" ? "Reading…" : "Import confirmations file…"}
+      </button>
+    </div>
+    {#if syncMessage.file?.text}<p class="status" class:bad={syncMessage.file.bad} class:ok={!syncMessage.file.bad}>{syncMessage.file.text}</p>{/if}
+    <p class="hint">
+      An ADIF file from LoTW (lotwreport.adi, with "include QSL details"), Club Log or QRZ Logbook. Contacts it
+      confirms are matched as above and marked confirmed; nothing is added to the log.
+    </p>
 
     <h3>DX cluster</h3>
     <label class="check">
@@ -311,7 +450,12 @@
     <button onclick={onclose}>Cancel</button>
     <button
       class="primary"
-      onclick={() => onsave($state.snapshot(qrz) as QrzConfig, $state.snapshot(cluster) as ClusterConfig)}>Save</button
+      onclick={() =>
+        onsave(
+          $state.snapshot(qrz) as QrzConfig,
+          $state.snapshot(cluster) as ClusterConfig,
+          clublogConfig(),
+        )}>Save</button
     >
   {/snippet}
 </Modal>

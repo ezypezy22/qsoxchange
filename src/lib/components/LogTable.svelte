@@ -14,6 +14,7 @@
     rows,
     contest,
     highlight = "",
+    callFilter = "",
     range = $bindable({ from: "", to: "" }),
     onedit,
     ondelete,
@@ -23,6 +24,8 @@
     contest: ContestDef;
     /** Rows with this call are highlighted. */
     highlight?: string;
+    /** The callsign being typed: only its contacts are shown. */
+    callFilter?: string;
     /** Dates to show the log between, in general logs. */
     range?: DateRange;
     onedit: (row: QsoRow) => void;
@@ -56,6 +59,7 @@
   let search = $state("");
   let searchBox: HTMLInputElement;
   let query = $derived(search.trim().toUpperCase());
+  let typed = $derived(callFilter.trim().toUpperCase());
   let dated = $derived(general && !!(range.from || range.to));
 
   /** A general log also finds countries and names, e.g. "japan". */
@@ -68,7 +72,8 @@
   let matching = $derived.by(() => {
     const inRange = dated ? rangeTest(range) : null;
     return newestFirst.filter(
-      ({ r }) => (!query || matches(r)) && (!inRange || inRange(r.time)),
+      ({ r }) =>
+        (!typed || r.call.toUpperCase().includes(typed)) && (!query || matches(r)) && (!inRange || inRange(r.time)),
     );
   });
 
@@ -77,6 +82,7 @@
   let limit = $state(PAGE);
   $effect(() => {
     query;
+    typed;
     range.from;
     range.to;
     sort;
@@ -301,7 +307,7 @@
         <button class="clear" onclick={() => (range = { from: "", to: "" })} title="Show all dates">Clear dates</button>
       {/if}
     {/if}
-    {#if query || dated}
+    {#if query || dated || typed}
       <span class="count">{matching.length.toLocaleString()} of {rows.length.toLocaleString()}</span>
     {/if}
   </div>
@@ -378,7 +384,9 @@
         {:else}
           <tr>
             <td colspan={columns.length} class="empty">
-              {#if query && rows.length}
+              {#if typed && rows.length}
+                No previous contacts with {typed}.
+              {:else if query && rows.length}
                 No contacts match “{query}”{dated ? " between those dates" : ""}.
               {:else if dated && rows.length}
                 No contacts between those dates.

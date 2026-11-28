@@ -1,7 +1,9 @@
 mod bands;
 mod callsign;
 mod cluster;
+mod clublog;
 mod commands;
+mod confirm;
 mod contest;
 mod dxcc;
 mod export;
@@ -107,6 +109,10 @@ pub fn run() {
             commands::code_list_import,
             commands::qrz_test,
             commands::qrz_lookup,
+            commands::qrz_sync,
+            commands::clublog_upload,
+            commands::clublog_sync,
+            commands::import_confirmations,
             commands::cluster_connect,
             commands::cluster_status,
             commands::cluster_spots,

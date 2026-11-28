@@ -1,4 +1,5 @@
 use crate::cluster::ClusterConfig;
+use crate::clublog::ClubLogConfig;
 use crate::model::Station;
 use crate::qrz::QrzConfig;
 use crate::rig::RigConfig;
@@ -16,6 +17,7 @@ pub struct Settings {
     pub keyer: KeyerConfig,
     pub qrz: QrzConfig,
     pub cluster: ClusterConfig,
+    pub clublog: ClubLogConfig,
     pub last_log: Option<String>,
 }
 

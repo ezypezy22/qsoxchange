@@ -180,6 +180,52 @@ fn insert_with(conn: &Connection, q: &Qso) -> rusqlite::Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+fn update_with(conn: &Connection, q: &Qso) -> Result<(), String> {
+    let n = conn
+        .execute(
+            "UPDATE qso SET time = ?2, call = ?3, band = ?4, mode = ?5, freq_khz = ?6,
+                 sent_rst = ?7, sent_nr = ?8, sent_locator = ?9, rcvd_rst = ?10,
+                 rcvd_nr = ?11, rcvd_locator = ?12, operator = ?13,
+                 sent_exch = ?14, rcvd_exch = ?15, name = ?16, qth = ?17, comment = ?18,
+                 dxcc = ?19, qsl_sent = ?20, qsl_rcvd = ?21, lotw_sent = ?22,
+                 lotw_rcvd = ?23, eqsl_sent = ?24, eqsl_rcvd = ?25, adif = ?26
+             WHERE id = ?1 AND deleted = 0",
+            params![
+                q.id,
+                time_str(&q.time),
+                q.call,
+                bands::canonical(&q.band),
+                q.mode,
+                q.freq_khz,
+                q.sent_rst,
+                q.sent_nr,
+                q.sent_locator,
+                q.rcvd_rst,
+                q.rcvd_nr,
+                q.rcvd_locator,
+                q.operator,
+                q.sent_exch,
+                q.rcvd_exch,
+                q.details.name,
+                q.details.qth,
+                q.details.comment,
+                q.details.dxcc,
+                q.details.qsl_sent,
+                q.details.qsl_rcvd,
+                q.details.lotw_sent,
+                q.details.lotw_rcvd,
+                q.details.eqsl_sent,
+                q.details.eqsl_rcvd,
+                adif_json(&q.details)
+            ],
+        )
+        .map_err(err)?;
+    if n == 0 {
+        return Err(format!("QSO {} not found", q.id));
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn create(path: &Path, setup: &LogSetup) -> Result<Self, String> {
         if path.exists() {
@@ -351,50 +397,16 @@ impl Store {
     }
 
     pub fn update(&self, q: &Qso) -> Result<(), String> {
-        let n = self
-            .conn
-            .execute(
-                "UPDATE qso SET time = ?2, call = ?3, band = ?4, mode = ?5, freq_khz = ?6,
-                     sent_rst = ?7, sent_nr = ?8, sent_locator = ?9, rcvd_rst = ?10,
-                     rcvd_nr = ?11, rcvd_locator = ?12, operator = ?13,
-                     sent_exch = ?14, rcvd_exch = ?15, name = ?16, qth = ?17, comment = ?18,
-                     dxcc = ?19, qsl_sent = ?20, qsl_rcvd = ?21, lotw_sent = ?22,
-                     lotw_rcvd = ?23, eqsl_sent = ?24, eqsl_rcvd = ?25, adif = ?26
-                 WHERE id = ?1 AND deleted = 0",
-                params![
-                    q.id,
-                    time_str(&q.time),
-                    q.call,
-                    bands::canonical(&q.band),
-                    q.mode,
-                    q.freq_khz,
-                    q.sent_rst,
-                    q.sent_nr,
-                    q.sent_locator,
-                    q.rcvd_rst,
-                    q.rcvd_nr,
-                    q.rcvd_locator,
-                    q.operator,
-                    q.sent_exch,
-                    q.rcvd_exch,
-                    q.details.name,
-                    q.details.qth,
-                    q.details.comment,
-                    q.details.dxcc,
-                    q.details.qsl_sent,
-                    q.details.qsl_rcvd,
-                    q.details.lotw_sent,
-                    q.details.lotw_rcvd,
-                    q.details.eqsl_sent,
-                    q.details.eqsl_rcvd,
-                    adif_json(&q.details)
-                ],
-            )
-            .map_err(err)?;
-        if n == 0 {
-            return Err(format!("QSO {} not found", q.id));
+        update_with(&self.conn, q)
+    }
+
+    /// Save changes to many contacts in one transaction.
+    pub fn update_all(&mut self, qsos: &[Qso]) -> Result<(), String> {
+        let tx = self.conn.transaction().map_err(err)?;
+        for q in qsos {
+            update_with(&tx, q)?;
         }
-        Ok(())
+        tx.commit().map_err(err)
     }
 
     /// Store DXCC numbers worked out for existing contacts, in one transaction.

@@ -13,6 +13,7 @@
     rangeTest,
     RIG_STATUS_EVENT,
     OPEN_FILE_EVENT,
+    CLUBLOG_ERROR_EVENT,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
     type CheckResult,
@@ -28,6 +29,7 @@
     type RigStatus,
     type Settings,
     type ClusterConfig,
+    type ClubLogConfig,
     type ClusterStatus,
     type Spot,
   } from "$lib/api";
@@ -74,6 +76,7 @@
   let notice = $state("");
   let noticeIsError = $state(false);
   let check = $state<CheckResult | null>(null);
+  let typedCall = $state("");
 
   let setupDialog = $state<{ initial: LogSetup; isNew: boolean } | null>(null);
   let moveDialog = $state(false);
@@ -134,6 +137,7 @@
       spots = [...kept.slice(-(KEEP_SPOTS - 1)), e.payload];
     });
     const unlistenCluster = listen<ClusterStatus>(CLUSTER_STATUS_EVENT, (e) => (clusterStatus = e.payload));
+    const unlistenClubLog = listen<string>(CLUBLOG_ERROR_EVENT, (e) => say(e.payload, true));
     (async () => {
       try {
         const list = await api.listContests();
@@ -172,6 +176,7 @@
       unlistenOpen.then((f) => f());
       unlistenSpots.then((f) => f());
       unlistenCluster.then((f) => f());
+      unlistenClubLog.then((f) => f());
     };
   });
 
@@ -468,11 +473,12 @@
     }
   }
 
-  async function saveLookups(qrz: QrzConfig, cluster: ClusterConfig) {
+  async function saveLookups(qrz: QrzConfig, cluster: ClusterConfig, clublog: ClubLogConfig) {
     if (!settings) return;
     try {
       settings.qrz = qrz;
       settings.cluster = cluster;
+      settings.clublog = clublog;
       await api.saveSettings($state.snapshot(settings) as Settings);
       clusterStatus = await api.clusterConnect(cluster);
       lookupDialog = false;
@@ -584,6 +590,7 @@
         <EntryLine
           bind:this={entry}
           bind:check
+          bind:call={typedCall}
           contest={view.contest}
           setup={view.setup}
           {rig}
@@ -600,6 +607,7 @@
             rows={view.qsos}
             contest={view.contest}
             highlight={check?.previous[0]?.call ?? ""}
+            callFilter={typedCall}
             bind:range
             onedit={(r) => (editRow = r)}
             ondelete={(r) => deleteQso(r.id)}
@@ -711,8 +719,11 @@
   <LookupDialog
     initial={settings.qrz}
     initialCluster={settings.cluster}
+    initialClubLog={settings.clublog}
     stationCall={settings.station.callsign}
+    logOpen={!!view}
     onsave={saveLookups}
+    onlogchange={setView}
     onctychange={async () => {
       const v = await api.getLog();
       if (v) setView(v);
