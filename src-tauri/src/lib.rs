@@ -102,6 +102,7 @@ pub fn run() {
             commands::export_score_sheet,
             commands::rig_connect,
             commands::rig_disconnect,
+            commands::rig_tune,
             commands::rig_status,
             commands::keyer_info,
             commands::keyer_play,

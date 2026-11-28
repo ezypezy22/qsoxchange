@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PopOutButton from "./PopOutButton.svelte";
   import { onMount } from "svelte";
   import { api, errorText, hhmm, type DxpedRow, type QsoRow, type Spot } from "$lib/api";
 
@@ -6,12 +7,15 @@
     spots,
     qsos,
     onspot,
+    onpopout,
   }: {
     /** Recent cluster spots, oldest first. */
     spots: Spot[];
     /** The whole log, to tell which DXpeditions are to needed countries. */
     qsos: QsoRow[];
     onspot: (spot: Spot) => void;
+    /** Pop this panel out into its own window; none when it already is. */
+    onpopout?: () => void;
   } = $props();
 
   let list = $state<DxpedRow[]>([]);
@@ -73,6 +77,7 @@
     <button class="link" onclick={() => load(api.dxpedDownload)} disabled={busy} title="Download NG3K's list again">
       {busy ? "…" : "↻"}
     </button>
+    {#if onpopout}<PopOutButton onclick={onpopout} />{/if}
   </div>
   {#if error}
     <p class="bad">{error}</p>

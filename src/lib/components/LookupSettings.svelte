@@ -1,22 +1,41 @@
+<script lang="ts" module>
+  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat";
+  export const SECTIONS: [SettingsSection, string][] = [
+    ["qrz", "QRZ.com"],
+    ["clublog", "Club Log"],
+    ["confirm", "Confirmations"],
+    ["cluster", "DX cluster"],
+    ["chat", "Chat"],
+    ["country", "Country file"],
+    ["scp", "Check partial"],
+    ["lists", "Code lists"],
+  ];
+</script>
+
 <script lang="ts">
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, dateTimeText, errorText, zoneLabel, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type LogView, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus } from "$lib/api";
+  import { api, dateTimeText, errorText, zoneLabel, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type LogView, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus } from "$lib/api";
 
   let {
+    section,
     qrz = $bindable(),
     cluster = $bindable(),
     clublog = $bindable(),
+    chat = $bindable(),
     stationCall,
     logOpen,
     onlogchange,
     onctychange,
     oncodeschange,
   }: {
+    /** Which settings to show. */
+    section: SettingsSection;
     qrz: QrzConfig;
     cluster: ClusterConfig;
     clublog: ClubLogConfig;
+    chat: ChatConfig;
     /** Logs in to the cluster when no cluster callsign is set. */
     stationCall: string;
     /** Confirmations can only be fetched into an open log. */
@@ -207,6 +226,7 @@
 </script>
 
   <div class="form">
+    {#if section === "scp"}
     <h3>Super Check Partial</h3>
     <p class="hint">
       As you type a callsign, matching calls from MASTER.SCP and your log are shown under the entry line, with calls
@@ -233,7 +253,8 @@
         >supercheckpartial.com</a
       >. Update it before each contest.
     </p>
-
+    {/if}
+    {#if section === "country"}
     <h3>Country file</h3>
     <p class="hint">
       In general logs, shows each station's DXCC country, continent and zones, and whether it's a new one for you.
@@ -259,7 +280,9 @@
         >country-files.com</a
       >, updated every few weeks as DXpeditions come and go.
     </p>
-
+    {/if}
+    {#if section === "lists"}
+    {#if !lists.length}<p class="hint">No contest uses a downloadable code list.</p>{/if}
     {#each lists as l (l.file)}
       <h3>{l.contests.join(", ")} list</h3>
       <p class="hint">
@@ -295,7 +318,8 @@
         {/if}
       </p>
     {/each}
-
+    {/if}
+    {#if section === "qrz"}
     <h3>QRZ.com</h3>
     <label class="check">
       <input type="checkbox" bind:checked={qrz.enabled} />
@@ -334,7 +358,8 @@
       page under Settings. Contacts confirmed on QRZ, by LoTW or by card are matched by callsign, band and time
       (within 30 minutes) and counted as confirmed. Nothing is added to the log.
     </p>
-
+    {/if}
+    {#if section === "clublog"}
     <h3>Club Log</h3>
     <div class="row">
       <label>Email <input bind:value={clublog.email} autocomplete="off" spellcheck="false" /></label>
@@ -380,10 +405,11 @@
     <p class="hint">
       Use an application password from Club Log's Settings page, not your account password. Club Log issues API keys
       to programs rather than users, and QSOXchange doesn't have one yet: until it does, leave the key blank and use
-      Import confirmations file… below with a log downloaded from clublog.org. Club Log adds an uploaded log to the
+      the Confirmations tab with a log downloaded from clublog.org. Club Log adds an uploaded log to the
       one it has, skipping contacts it already holds.
     </p>
-
+    {/if}
+    {#if section === "confirm"}
     <h3>Confirmations from a file</h3>
     <div class="row">
       <button
@@ -407,9 +433,10 @@
     {#if syncMessage.file?.text}<p class="status" class:bad={syncMessage.file.bad} class:ok={!syncMessage.file.bad}>{syncMessage.file.text}</p>{/if}
     <p class="hint">
       An ADIF file from LoTW (lotwreport.adi, with "include QSL details"), Club Log or QRZ Logbook. Contacts it
-      confirms are matched as above and marked confirmed; nothing is added to the log.
+      confirms are matched by callsign, band and time (within 30 minutes) and marked confirmed; nothing is added to the log.
     </p>
-
+    {/if}
+    {#if section === "cluster"}
     <h3>DX cluster</h3>
     <label class="check">
       <input type="checkbox" bind:checked={cluster.enabled} />
@@ -435,6 +462,22 @@
       add a number, e.g. {stationCall ? `${stationCall}-1` : "VK2ABC-1"}. The default is the WA9PIE network
       (hrd.wa9pie.net, port 8000).
     </p>
+    {/if}
+    {#if section === "chat"}
+    <h3>Chat</h3>
+    <label class="check">
+      <input type="checkbox" bind:checked={chat.enabled} />
+      Chat with other QSOXchange stations
+    </label>
+    <label>
+      Server
+      <input class="mono" bind:value={chat.server} placeholder="wss://chat.example.org/ws" autocomplete="off" spellcheck="false" />
+    </label>
+    <p class="hint">
+      You chat as {stationCall || "the callsign in your log setup"}. The chat shows in the side panels and can be popped
+      out into its own window; click a callsign in it to put it on the entry line.
+    </p>
+    {/if}
   </div>
 
 

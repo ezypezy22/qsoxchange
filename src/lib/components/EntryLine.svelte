@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import BandGrid from "./BandGrid.svelte";
+  import BandSpectrum, { hasSpectrum } from "./BandSpectrum.svelte";
   import KeyerBar from "./KeyerBar.svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
   import {
@@ -24,8 +25,10 @@
     type LogSetup,
     type QrzInfo,
     type QsoInput,
+    type QsoRow,
     type RigStatus,
     type ScpMatches,
+    type Spot,
   } from "$lib/api";
   import Countdown from "./Countdown.svelte";
 
@@ -42,6 +45,8 @@
     onmove,
     check = $bindable(null),
     call = $bindable(""),
+    spots = [],
+    qsos = [],
   }: {
     contest: ContestDef;
     setup: LogSetup;
@@ -60,6 +65,9 @@
     check?: CheckResult | null;
     /** The callsign being typed. */
     call?: string;
+    /** Recent cluster spots and the log, for the band spectrum in general logs. */
+    spots?: Spot[];
+    qsos?: QsoRow[];
   } = $props();
   let sentRst = $state("");
   let rcvdRst = $state("");
@@ -255,6 +263,16 @@
     callInput?.focus();
   }
 
+  /** A spot clicked on the band spectrum: tune the radio to it (where it can) and work it. */
+  export async function workSpot(s: Spot) {
+    useSpot(s.call, s.band, s.comment);
+    try {
+      await api.rigTune(s.freq_khz * 1000);
+    } catch {
+      // Not tuned: the call is filled in all the same.
+    }
+  }
+
   function clear() {
     call = "";
     scp = null;
@@ -380,6 +398,9 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="entry" class:steady={!!keyer} role="group" aria-label="QSO entry" {onkeydown}>
+  {#if general && hasSpectrum(band)}
+    <BandSpectrum {band} freqKhz={rig.connected ? freqKhz : null} {spots} {qsos} onspot={workSpot} />
+  {/if}
   <div class="controls">
     <label>
       Band
@@ -428,18 +449,6 @@
         <span class="warn">QSO time is in the future</span>
       {/if}
     {/if}
-    {#if general}
-      <div class="bandgrid">
-        <BandGrid
-          bands={contest.bands}
-          {band}
-          {mode}
-          call={callKey}
-          previous={callKey ? (check?.previous ?? []) : []}
-          dx={callKey ? (check?.dx ?? null) : null}
-        />
-      </div>
-    {/if}
   </div>
 
   <div class="fields">
@@ -454,6 +463,19 @@
         spellcheck="false"
       />
     </label>
+    {#if general}
+      <div class="bandgrid">
+        <BandGrid
+          compact
+          bands={contest.bands}
+          {band}
+          {mode}
+          call={callKey}
+          previous={callKey ? (check?.previous ?? []) : []}
+          dx={callKey ? (check?.dx ?? null) : null}
+        />
+      </div>
+    {/if}
     {#if hasRst}
       <label class="rst">
         RST sent
@@ -773,7 +795,7 @@
     font-weight: 700;
   }
   .bandgrid {
-    margin-left: auto;
+    align-self: end;
   }
   .time {
     width: 19ch;

@@ -2,11 +2,11 @@
   import { untrack } from "svelte";
   import Modal from "./Modal.svelte";
   import LogSetupForm from "./LogSetupForm.svelte";
-  import LookupSettings from "./LookupSettings.svelte";
-  import type { ClubLogConfig, ClusterConfig, ContestDef, LogSetup, LogView, QrzConfig, Settings } from "$lib/api";
+  import LookupSettings, { SECTIONS, type SettingsSection } from "./LookupSettings.svelte";
+  import type { ChatConfig, ClubLogConfig, ClusterConfig, ContestDef, LogSetup, LogView, QrzConfig, Settings } from "$lib/api";
 
   /** App-wide settings on the Lookups tab. */
-  export type Lookups = { qrz: QrzConfig; cluster: ClusterConfig; clublog: ClubLogConfig };
+  export type Lookups = { qrz: QrzConfig; cluster: ClusterConfig; clublog: ClubLogConfig; chat: ChatConfig };
 
   let {
     contests,
@@ -23,7 +23,7 @@
     /** The log's setup, or a new log's; none when no log is open, for the Lookups tab alone. */
     log: { initial: LogSetup; isNew: boolean } | null;
     settings: Settings;
-    tab?: "log" | "lookups";
+    tab?: "log" | SettingsSection;
     /** The log's checked setup (none without a log), and the lookup settings (none for a new log). */
     onsave: (setup: LogSetup | null, lookups: Lookups | null) => void;
     onlogchange: (view: LogView) => void;
@@ -35,12 +35,19 @@
   // A new log is set up on its own; lookups are for the logs you have.
   const hasLog = untrack(() => !!log);
   const hasLookups = untrack(() => !log?.isNew);
-  let tab = $state(untrack(() => (hasLog && (firstTab === "log" || !hasLookups) ? "log" : "lookups")));
+  let tab = $state<"log" | SettingsSection>(
+    untrack(() => (!hasLookups ? "log" : firstTab === "log" && !hasLog ? "qrz" : firstTab)),
+  );
+  let tabs = $derived<["log" | SettingsSection, string][]>([
+    ...(hasLog ? [["log", "Log setup"] as ["log", string]] : []),
+    ...(hasLookups ? SECTIONS : []),
+  ]);
 
   let form = $state<LogSetupForm>();
   let qrz = $state(untrack(() => $state.snapshot(settings.qrz)) as QrzConfig);
   let cluster = $state(untrack(() => $state.snapshot(settings.cluster)) as ClusterConfig);
   let clublog = $state(untrack(() => $state.snapshot(settings.clublog)) as ClubLogConfig);
+  let chat = $state(untrack(() => $state.snapshot(settings.chat)) as ChatConfig);
 
   function save() {
     let setup: LogSetup | null = null;
@@ -57,41 +64,46 @@
           qrz: $state.snapshot(qrz) as QrzConfig,
           cluster: $state.snapshot(cluster) as ClusterConfig,
           clublog: { ...($state.snapshot(clublog) as ClubLogConfig), callsign: clublog.callsign.trim() || settings.station.callsign },
+          chat: { ...($state.snapshot(chat) as ChatConfig), server: chat.server.trim() },
         }
       : null;
     onsave(setup, lookups);
   }
 </script>
 
-<Modal title={log?.isNew ? "New log" : !hasLog ? "Settings" : "Setup"} {onclose} wide>
-  {#if hasLog && hasLookups}
+<Modal title={log?.isNew ? "New log" : "Settings"} {onclose} wide>
+  {#if tabs.length > 1}
     <div class="tabs" role="tablist">
-      <button role="tab" aria-selected={tab === "log"} class:on={tab === "log"} onclick={() => (tab = "log")}>Log setup</button>
-      <button role="tab" aria-selected={tab === "lookups"} class:on={tab === "lookups"} onclick={() => (tab = "lookups")}
-        >Settings</button
-      >
+      {#each tabs as [id, label] (id)}
+        <button role="tab" aria-selected={tab === id} class:on={tab === id} onclick={() => (tab = id)}>{label}</button>
+      {/each}
     </div>
   {/if}
-  <!-- Both stay mounted, so switching tabs keeps what's been typed. -->
-  {#if log}
-    <div hidden={tab !== "log"}>
-      <LogSetupForm bind:this={form} {contests} initial={log.initial} isNew={log.isNew} />
-    </div>
-  {/if}
-  {#if hasLookups}
-    <div hidden={tab !== "lookups"}>
-      <LookupSettings
-        bind:qrz
-        bind:cluster
-        bind:clublog
-        stationCall={settings.station.callsign}
-        logOpen={hasLog}
-        {onlogchange}
-        {onctychange}
-        {oncodeschange}
-      />
-    </div>
-  {/if}
+  <!-- Every tab the same size, so switching doesn't make the window jump.
+       The log form stays mounted, so switching keeps what's been typed. -->
+  <div class="pane">
+    {#if log}
+      <div hidden={tab !== "log"}>
+        <LogSetupForm bind:this={form} {contests} initial={log.initial} isNew={log.isNew} />
+      </div>
+    {/if}
+    {#if hasLookups}
+      <div hidden={tab === "log"}>
+        <LookupSettings
+          section={tab === "log" ? "qrz" : tab}
+          bind:qrz
+          bind:cluster
+          bind:clublog
+          bind:chat
+          stationCall={settings.station.callsign}
+          logOpen={hasLog}
+          {onlogchange}
+          {onctychange}
+          {oncodeschange}
+        />
+      </div>
+    {/if}
+  </div>
 
   {#snippet footer()}
     <button onclick={onclose}>Cancel</button>
@@ -108,12 +120,16 @@
     background: var(--readout-bg);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    width: fit-content;
+    flex-wrap: wrap;
+  }
+  .pane {
+    height: min(560px, 62vh);
+    overflow: auto;
   }
   .tabs button {
     all: unset;
     cursor: pointer;
-    padding: 6px 18px;
+    padding: 5px 12px;
     font-size: 0.9rem;
     font-weight: 600;
     color: var(--muted);

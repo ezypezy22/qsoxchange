@@ -940,6 +940,19 @@ pub fn rig_connect(app: AppHandle, state: State<AppState>, config: RigConfig) ->
     Ok(())
 }
 
+/// Tune the radio to `hz`, where the connection can (TCI). Returns whether it did.
+#[tauri::command]
+pub fn rig_tune(state: State<AppState>, hz: u64) -> bool {
+    let kind = state.settings.lock().unwrap().rig.kind.clone();
+    match kind {
+        RigKind::Tci if state.rig.status().connected => {
+            state.rig.send(format!("vfo:0,0,{hz};"));
+            true
+        }
+        _ => false,
+    }
+}
+
 #[tauri::command]
 pub fn rig_disconnect(app: AppHandle, state: State<AppState>) {
     state.rig.stop(&app);

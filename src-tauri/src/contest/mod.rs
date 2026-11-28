@@ -650,7 +650,7 @@ mod tests {
         assert!(errors.is_empty(), "a missing list isn't a load error: {errors:?}");
         let d = defs.into_iter().find(|d| d.id == "wia-vkshires").unwrap();
         let why = d.number_list_error.clone().unwrap();
-        assert!(why.contains("Shire.db3 not found") && why.contains("Lookups"), "{why}");
+        assert!(why.contains("Shire.db3 not found") && why.contains("Settings"), "{why}");
         // Without the list, codes can't be checked: any code counts, nothing is warned.
         let start = Utc.with_ymd_and_hms(2026, 6, 6, 0, 0, 0).unwrap();
         let s = setup("wia-vkshires", start);

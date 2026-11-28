@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PopOutButton from "./PopOutButton.svelte";
   import { hhmm, type ClusterStatus, type QsoRow, type Spot } from "$lib/api";
 
   let {
@@ -6,6 +7,7 @@
     status,
     qsos,
     onspot,
+    onpopout,
   }: {
     /** Recent spots, oldest first. */
     spots: Spot[];
@@ -13,6 +15,8 @@
     /** The whole log, to tell which countries are still needed. */
     qsos: QsoRow[];
     onspot: (spot: Spot) => void;
+    /** Pop this panel out into its own window; none when it already is. */
+    onpopout?: () => void;
   } = $props();
 
   const MAX_SHOWN = 100;
@@ -124,6 +128,7 @@
         >{shown.length}{shown.length === MAX_SHOWN ? "+" : ""}</span
       >
     {/if}
+    {#if onpopout}<PopOutButton onclick={onpopout} />{/if}
   </div>
   <div class="options">
     <select bind:value={filter} aria-label="Which spots to show">

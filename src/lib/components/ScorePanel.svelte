@@ -1,3 +1,15 @@
+<script lang="ts" module>
+  /** The general-log panels that can be popped out into windows of their own. */
+  export type PanelId = "dxcc" | "bands" | "cluster" | "dxped" | "chat";
+  export const PANEL_TITLES: Record<PanelId, string> = {
+    dxcc: "DXCC countries",
+    bands: "By band",
+    cluster: "DX cluster",
+    dxped: "DXpeditions",
+    chat: "Chat",
+  };
+</script>
+
 <script lang="ts">
   import {
     dateText,
@@ -7,6 +19,7 @@
     modeClass,
     zoneLabel,
     type CheckResult,
+    type ChatConfig,
     type ClusterStatus,
     type DateRange,
     type LogView,
@@ -15,6 +28,8 @@
   } from "$lib/api";
   import ClusterPanel from "./ClusterPanel.svelte";
   import DxpeditionPanel from "./DxpeditionPanel.svelte";
+  import PopOutButton from "./PopOutButton.svelte";
+  import ChatPanel from "./ChatPanel.svelte";
   import ContestTiming from "./ContestTiming.svelte";
 
   let {
@@ -25,6 +40,12 @@
     spots,
     clusterStatus,
     onspot,
+    only,
+    hidden = [],
+    onpopout,
+    chat = null,
+    stationCall = "",
+    oncall,
   }: {
     view: LogView;
     check: CheckResult | null;
@@ -35,7 +56,20 @@
     spots: Spot[];
     clusterStatus: ClusterStatus;
     onspot: (spot: Spot) => void;
+    /** Show just this panel, in a window of its own. */
+    only?: PanelId;
+    /** Panels popped out into windows of their own. */
+    hidden?: PanelId[];
+    onpopout?: (panel: PanelId) => void;
+    /** The chat settings; no chat panel without them. */
+    chat?: ChatConfig | null;
+    stationCall?: string;
+    /** A callsign clicked in the chat. */
+    oncall?: (call: string) => void;
   } = $props();
+
+  const shows = (p: PanelId) => (only ? only === p : !hidden.includes(p));
+  const pop = (p: PanelId) => (onpopout && !only ? () => onpopout(p) : undefined);
 
   let general = $derived(view.contest.general);
 
@@ -103,10 +137,11 @@
   }
 </script>
 
-<aside>
+<aside class:alone={!!only}>
   {#if general}
+    {#if shows("dxcc")}
     <section>
-      <h3>DXCC countries</h3>
+      <div class="head"><h3>DXCC countries</h3>{#if pop("dxcc")}<PopOutButton onclick={pop("dxcc")!} />{/if}</div>
       <div class="total">{dx.all.worked.size}</div>
       <p>
         <span class="ok">{dx.all.confirmed.size} confirmed</span>
@@ -126,9 +161,10 @@
         </table>
       {/if}
     </section>
-    {#if dx.bands.length}
+    {/if}
+    {#if dx.bands.length && shows("bands")}
       <section>
-        <h3>By band</h3>
+        <div class="head"><h3>By band</h3>{#if pop("bands")}<PopOutButton onclick={pop("bands")!} />{/if}</div>
         <table>
           <thead>
             <tr><th></th><th>QSOs</th><th>Worked</th><th>Cfmd</th></tr>
@@ -141,9 +177,13 @@
         </table>
       </section>
     {/if}
-    <ClusterPanel {spots} status={clusterStatus} qsos={view.qsos} {onspot} />
-    <DxpeditionPanel {spots} qsos={view.qsos} {onspot} />
-  {:else}
+    {#if shows("cluster")}
+      <ClusterPanel {spots} status={clusterStatus} qsos={view.qsos} {onspot} onpopout={pop("cluster")} />
+    {/if}
+    {#if shows("dxped")}
+      <DxpeditionPanel {spots} qsos={view.qsos} {onspot} onpopout={pop("dxped")} />
+    {/if}
+  {:else if !only}
     {#if view.contest.generic}
       <section>
         <h3>Contacts</h3>
@@ -213,7 +253,11 @@
     {/if}
   {/if}
 
-  {#if check?.previous.length}
+  {#if chat?.enabled && shows("chat")}
+    <ChatPanel config={chat} call={stationCall} {oncall} onpopout={pop("chat")} />
+  {/if}
+
+  {#if !only && check?.previous.length}
     <section>
       <h3>Worked before</h3>
       <table>
@@ -252,6 +296,26 @@
     border-radius: var(--radius);
     box-shadow: var(--bevel);
     padding: 10px 12px;
+  }
+  aside.alone {
+    height: 100vh;
+    padding: 10px;
+  }
+  aside.alone > :global(section) {
+    flex: 1;
+    min-height: 0;
+  }
+  aside.alone :global(ul) {
+    max-height: none;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 6px;
+  }
+  .head h3 {
+    margin: 0;
   }
   h3 {
     margin: 0 0 6px;

@@ -13,6 +13,8 @@
     rangeTest,
     RIG_STATUS_EVENT,
     OPEN_FILE_EVENT,
+    LOG_CHANGED_EVENT,
+    USE_SPOT_EVENT,
     CLUBLOG_ERROR_EVENT,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
@@ -35,8 +37,11 @@
   } from "$lib/api";
   import EntryLine from "$lib/components/EntryLine.svelte";
   import LogTable from "$lib/components/LogTable.svelte";
-  import ScorePanel from "$lib/components/ScorePanel.svelte";
+  import ScorePanel, { PANEL_TITLES, type PanelId } from "$lib/components/ScorePanel.svelte";
+  import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+  import { emit } from "@tauri-apps/api/event";
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
+  import type { SettingsSection } from "$lib/components/LookupSettings.svelte";
   import MoveDialog from "$lib/components/MoveDialog.svelte";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
@@ -78,7 +83,7 @@
   let typedCall = $state("");
 
   /** Setup: the log's (or a new log's) setup, or none for the Lookups tab alone. */
-  let setupDialog = $state<{ log: { initial: LogSetup; isNew: boolean } | null; tab?: "log" | "lookups" } | null>(null);
+  let setupDialog = $state<{ log: { initial: LogSetup; isNew: boolean } | null; tab?: "log" | SettingsSection } | null>(null);
   let moveDialog = $state(false);
   let rigDialog = $state(false);
   let keyerDialog = $state(false);
@@ -135,6 +140,77 @@
     if (v.path !== view?.path) range = { from: "", to: "" };
     view = v;
     logVersion++;
+    if (popped.length) emit(LOG_CHANGED_EVENT);
+  }
+
+  /** Panels in windows of their own, so the side column leaves them out. */
+  let popped = $state<PanelId[]>([]);
+
+  async function popOut(id: PanelId) {
+    const label = `panel-${id}`;
+    const open = await WebviewWindow.getByLabel(label);
+    if (open) return open.setFocus();
+    const win = new WebviewWindow(label, {
+      url: `index.html?panel=${id}`,
+      title: `QSOXchange · ${PANEL_TITLES[id]}`,
+      width: id === "cluster" || id === "dxped" || id === "chat" ? 380 : 320,
+      height: id === "bands" ? 420 : 560,
+    });
+    popped = [...popped, id];
+    const back = () => (popped = popped.filter((p) => p !== id));
+    win.once("tauri://destroyed", back);
+    win.once("tauri://error", (e) => {
+      back();
+      say(`Couldn't open the ${PANEL_TITLES[id]} window: ${e.payload}`, true);
+    });
+  }
+
+  /** The side column's width, dragged by its edge and remembered. */
+  const SIDE_KEY = "qsoxchange.sideWidth";
+  const SIDE_MIN = 220;
+  const SIDE_MAX = 700;
+  function savedSide(): number {
+    try {
+      const w = Number(localStorage.getItem(SIDE_KEY));
+      return w >= SIDE_MIN && w <= SIDE_MAX ? w : 280;
+    } catch {
+      return 280;
+    }
+  }
+  let sideWidth = $state(savedSide());
+
+  function dragSide(e: PointerEvent) {
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startW = sideWidth;
+    const move = (m: PointerEvent) => {
+      sideWidth = Math.round(Math.min(SIDE_MAX, Math.max(SIDE_MIN, startW + startX - m.clientX)));
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      try {
+        localStorage.setItem(SIDE_KEY, String(sideWidth));
+      } catch {
+        // Not stored: the width lasts until the app closes.
+      }
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+  }
+
+  function nudgeSide(e: KeyboardEvent) {
+    const step = e.shiftKey ? 40 : 10;
+    if (e.key === "ArrowLeft") sideWidth = Math.min(SIDE_MAX, sideWidth + step);
+    else if (e.key === "ArrowRight") sideWidth = Math.max(SIDE_MIN, sideWidth - step);
+    else return;
+    e.preventDefault();
+    try {
+      localStorage.setItem(SIDE_KEY, String(sideWidth));
+    } catch {
+      // Not stored.
+    }
   }
 
   async function refocus() {
@@ -159,6 +235,7 @@
     });
     const unlistenCluster = listen<ClusterStatus>(CLUSTER_STATUS_EVENT, (e) => (clusterStatus = e.payload));
     const unlistenClubLog = listen<string>(CLUBLOG_ERROR_EVENT, (e) => say(e.payload, true));
+    const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
     (async () => {
       try {
         const list = await api.listContests();
@@ -198,6 +275,7 @@
       unlistenSpots.then((f) => f());
       unlistenCluster.then((f) => f());
       unlistenClubLog.then((f) => f());
+      unlistenUseSpot.then((f) => f());
     };
   });
 
@@ -501,6 +579,7 @@
         settings.qrz = lookups.qrz;
         settings.cluster = lookups.cluster;
         settings.clublog = lookups.clublog;
+        settings.chat = lookups.chat;
         await api.saveSettings($state.snapshot(settings) as Settings);
         clusterStatus = await api.clusterConnect(lookups.cluster);
       } catch (e) {
@@ -583,13 +662,7 @@
     <button
       onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null })}
       disabled={!settings}
-      title="The log's setup: station, contest and exchange"
-      >Setup</button
-    >
-    <button
-      onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null, tab: "lookups" })}
-      disabled={!settings}
-      title="Country file, Super Check Partial, QRZ.com, Club Log and DX cluster"
+      title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial"
       >Settings</button
     >
     <span class="sep"></span>
@@ -620,12 +693,14 @@
   </nav>
 
   {#if view}
-    <main>
+    <main style:grid-template-columns="minmax(0, 1fr) 8px {sideWidth}px">
       <div class="left">
         <EntryLine
           bind:this={entry}
           bind:check
           bind:call={typedCall}
+          {spots}
+          qsos={view.qsos}
           contest={view.contest}
           setup={view.setup}
           {rig}
@@ -650,6 +725,21 @@
           />
         </div>
       </div>
+      <!-- A focusable separator is the ARIA pattern for a resize handle. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div
+        class="splitter"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Side panel width"
+        aria-valuenow={sideWidth}
+        aria-valuemin={SIDE_MIN}
+        aria-valuemax={SIDE_MAX}
+        tabindex="0"
+        title="Drag to resize the side panels"
+        onpointerdown={dragSide}
+        onkeydown={nudgeSide}
+      ></div>
       <ScorePanel
         {view}
         {check}
@@ -657,7 +747,12 @@
         {range}
         {spots}
         {clusterStatus}
-        onspot={(s) => entry?.useSpot(s.call, s.band, s.comment)}
+        hidden={popped}
+        onpopout={popOut}
+        chat={settings?.chat ?? null}
+        stationCall={view.setup.station.callsign}
+        oncall={(c) => entry?.useSpot(c, null)}
+        onspot={(s) => entry?.workSpot(s)}
       />
     </main>
   {:else}
@@ -948,10 +1043,34 @@
   main {
     display: grid;
     /* minmax: a wide log table scrolls instead of pushing the side panel off screen. */
-    grid-template-columns: minmax(0, 1fr) 280px;
-    gap: 12px;
+    grid-template-columns: minmax(0, 1fr) 8px 280px;
+    column-gap: 4px;
+    row-gap: 12px;
     padding: 12px 14px;
     min-height: 0;
+  }
+  .splitter {
+    cursor: col-resize;
+    border-radius: 4px;
+    touch-action: none;
+  }
+  .splitter::after {
+    content: "";
+    display: block;
+    width: 2px;
+    height: 40px;
+    margin: 40vh auto 0;
+    border-radius: 1px;
+    background: var(--border);
+  }
+  .splitter:hover,
+  .splitter:focus-visible {
+    background: var(--hover);
+    outline: none;
+  }
+  .splitter:hover::after,
+  .splitter:focus-visible::after {
+    background: var(--accent);
   }
   .left {
     display: flex;

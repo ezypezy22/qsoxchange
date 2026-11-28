@@ -7,6 +7,15 @@ use crate::keyer::KeyerConfig;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// The QSOXchange chat server to talk on.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatConfig {
+    pub enabled: bool,
+    /// The server's WebSocket address, e.g. wss://chat.example.org/ws.
+    pub server: String,
+}
+
 /// App-wide preferences, kept separately from any one log.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -18,6 +27,7 @@ pub struct Settings {
     pub qrz: QrzConfig,
     pub cluster: ClusterConfig,
     pub clublog: ClubLogConfig,
+    pub chat: ChatConfig,
     pub last_log: Option<String>,
 }
 

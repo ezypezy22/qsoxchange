@@ -8,6 +8,7 @@
     call,
     previous,
     dx,
+    compact = false,
   }: {
     /** Every band the log offers, in order. */
     bands: string[];
@@ -18,6 +19,8 @@
     /** Earlier contacts with this station. */
     previous: QsoRow[];
     dx: DxCheck | null;
+    /** Small cells and no legend, beside the call. */
+    compact?: boolean;
   } = $props();
 
   // The HF bands and 6m always show; others only once worked or in use.
@@ -59,7 +62,12 @@
   }
 </script>
 
-<div class="grid" aria-label="Bands and modes worked">
+<div
+  class="grid"
+  class:compact
+  aria-label="Bands and modes worked"
+  title={compact ? "W worked · C confirmed · shaded: the country on that band and mode (green confirmed)" : undefined}
+>
   <table>
     <thead>
       <tr>
@@ -90,11 +98,13 @@
       {/each}
     </tbody>
   </table>
+  {#if !compact}
   <div class="legend">
     <span><i class="st-w">W</i> worked</span>
     <span><i class="st-c">C</i> confirmed</span>
     <span><i class="ct-w"></i><i class="ct-c"></i> country</span>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -149,6 +159,17 @@
   }
   .ct-c {
     background: color-mix(in srgb, var(--ok) 25%, transparent);
+  }
+  .compact table {
+    border-spacing: 1px;
+    font-size: 0.6rem;
+  }
+  .compact td {
+    width: 15px;
+    height: 10px;
+    line-height: 10px;
+    font-size: 0.55rem;
+    border-radius: 2px;
   }
   .legend {
     display: flex;

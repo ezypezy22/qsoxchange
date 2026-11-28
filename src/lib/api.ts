@@ -529,6 +529,22 @@ export interface SyncResult {
 /** A contact couldn't be sent to Club Log as it was logged. */
 export const CLUBLOG_ERROR_EVENT = "clublog-error";
 
+export interface ChatConfig {
+  enabled: boolean;
+  /** The chat server's WebSocket address, e.g. wss://chat.example.org/ws. */
+  server: string;
+}
+
+/** A message on the chat server. */
+export interface ChatMessage {
+  id: number;
+  room: string;
+  call: string;
+  text: string;
+  /** Unix time, milliseconds. */
+  time: number;
+}
+
 export interface Settings {
   station: Station;
   rig: RigConfig;
@@ -536,6 +552,7 @@ export interface Settings {
   qrz: QrzConfig;
   cluster: ClusterConfig;
   clublog: ClubLogConfig;
+  chat: ChatConfig;
   last_log: string | null;
 }
 
@@ -668,6 +685,8 @@ export const api = {
   clusterConnect: (config: ClusterConfig) => invoke<ClusterStatus>("cluster_connect", { config }),
   clusterStatus: () => invoke<ClusterStatus>("cluster_status"),
   clusterSpots: () => invoke<Spot[]>("cluster_spots"),
+  /** Tune the radio, where its connection allows (TCI); false if it couldn't. */
+  rigTune: (hz: number) => invoke<boolean>("rig_tune", { hz: Math.round(hz) }),
   dxpedStatus: () => invoke<DxpedStatus>("dxped_status"),
   dxpedDownload: () => invoke<DxpedStatus>("dxped_download"),
 };
@@ -677,6 +696,10 @@ export const RIG_STATUS_EVENT = "rig-status";
 export const OPEN_FILE_EVENT = "open-file";
 export const CLUSTER_SPOT_EVENT = "cluster-spot";
 export const CLUSTER_STATUS_EVENT = "cluster-status";
+/** The main window's log changed: popped-out panels fetch it again. */
+export const LOG_CHANGED_EVENT = "log-changed";
+/** A spot clicked in a popped-out panel, for the main window's entry line to work. */
+export const USE_SPOT_EVENT = "use-spot";
 
 export function emptyStation(): Station {
   return {
