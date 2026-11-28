@@ -1,19 +1,32 @@
 :root {
-  --bg: #12161c;
-  --panel: #1a2029;
-  --panel-2: #212833;
-  --border: #2e3846;
-  --fg: #e3e8ef;
-  --muted: #a8b4c4;
-  --accent: #5cb8ff;
-  --ok: #4cd07d;
-  --bad: #ff6b6b;
-  --warn: #f2c14e;
-  --hover: #243041;
-  --highlight: #2a3a52;
-  --primary: #1f6fb2;
-  --primary-border: #2b82cc;
-  --primary-hover: #2680cc;
+  /* Radio console: warm charcoal panels, amber dial glow. */
+  --bg: #0d0e10;
+  --panel: #16181b;
+  --panel-2: #1f2226;
+  --border: #2d3137;
+  --fg: #ece6dc;
+  --muted: #a59d90;
+  --label: #d39a4c;
+  --accent: #ffa630;
+  --ok: #5fd38a;
+  --bad: #ff5c4d;
+  --warn: #f0d85a;
+  --hover: #272a2f;
+  --highlight: #3a2b16;
+  --primary: #e8891a;
+  --primary-border: #ffa630;
+  --primary-hover: #f79a2c;
+  --primary-fg: #1a1206;
+  /* The recessed LCD readouts stay dark in both themes. */
+  --readout-bg: #0a0a08;
+  --readout-border: #000;
+  --readout-fg: #ffb347;
+  --readout-dim: #8a6a3e;
+  --glow: 0 0 8px rgb(255 166 48 / 0.45);
+  --key-top: #2a2e33;
+  --key-bottom: #1c1f23;
+  --bevel: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.5);
+  --radius: 3px;
 
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
   font-size: 15px;
@@ -23,21 +36,31 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #eef1f5;
-  --panel: #ffffff;
-  --panel-2: #e4e9ef;
-  --border: #c5ced9;
-  --fg: #1a2330;
-  --muted: #3d4f63;
-  --accent: #0b6bcb;
-  --ok: #1a8f4a;
-  --bad: #c62828;
-  --warn: #9a7200;
-  --hover: #d7dee8;
-  --highlight: #d0e2f7;
-  --primary: #0b6bcb;
-  --primary-border: #0a5fb0;
-  --primary-hover: #0956a0;
+  --bg: #e9e5dd;
+  --panel: #faf8f4;
+  --panel-2: #e1dcd2;
+  --border: #c2baac;
+  --fg: #22201c;
+  --muted: #5b5348;
+  --label: #9a5200;
+  --accent: #b85c00;
+  --ok: #1d7f43;
+  --bad: #c0392b;
+  --warn: #866a00;
+  --hover: #ddd6ca;
+  --highlight: #f6dfbd;
+  --primary: #c46a00;
+  --primary-border: #a85a00;
+  --primary-hover: #ad5d00;
+  --primary-fg: #fff;
+  --readout-bg: #1b1a17;
+  --readout-border: #8f877a;
+  --readout-fg: #ffb347;
+  --readout-dim: #9c7c50;
+  --glow: 0 0 6px rgb(255 166 48 / 0.35);
+  --key-top: #fdfcf9;
+  --key-bottom: #e7e2d8;
+  --bevel: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 1px 1px rgb(0 0 0 / 0.12);
   color-scheme: light;
 }
 
@@ -76,8 +99,9 @@ select,
 textarea {
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius);
   padding: 5px 7px;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.25);
 }
 
 input:focus,
@@ -92,15 +116,21 @@ input[type="checkbox"] {
 }
 
 button {
-  background: var(--panel-2);
+  background: linear-gradient(var(--key-top), var(--key-bottom));
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius);
+  box-shadow: var(--bevel);
   padding: 5px 12px;
   cursor: pointer;
 }
 
 button:hover:not(:disabled) {
   background: var(--hover);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+button:active:not(:disabled) {
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.4);
 }
 
 button:disabled {
@@ -111,7 +141,8 @@ button:disabled {
 button.primary {
   background: var(--primary);
   border-color: var(--primary-border);
-  color: white;
+  color: var(--primary-fg);
+  font-weight: 600;
 }
 
 button.primary:hover:not(:disabled) {
@@ -126,6 +157,7 @@ button.danger {
 button.icon {
   background: none;
   border: none;
+  box-shadow: none;
   font-size: 1.3rem;
   padding: 0 6px;
   line-height: 1;
@@ -133,4 +165,19 @@ button.icon {
 
 .error {
   color: var(--bad);
+}
+
+/* Scrollbars that sit back in the console. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
 }

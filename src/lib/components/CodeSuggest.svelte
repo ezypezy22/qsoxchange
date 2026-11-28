@@ -103,6 +103,7 @@
     border: 0;
     border-radius: 3px;
     background: none;
+    box-shadow: none;
     color: inherit;
     text-align: left;
     font-size: 0.9rem;

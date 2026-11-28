@@ -1,5 +1,6 @@
 <script lang="ts">
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import Brand from "./Brand.svelte";
   import Modal from "./Modal.svelte";
 
   let { version, onclose }: { version: string; onclose: () => void } = $props();
@@ -11,7 +12,7 @@
 
 <Modal title="About QSOXchange" {onclose}>
   <div class="about">
-    <h3>QSOXchange</h3>
+    <h3><Brand size={30} /></h3>
     <p class="muted">Version {version}</p>
     <p>A contest and DX logger for amateur radio.</p>
     <dl>

@@ -691,7 +691,9 @@
     padding: 12px;
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-top: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    border-radius: var(--radius);
+    box-shadow: var(--bevel);
   }
   .controls {
     display: flex;

@@ -44,12 +44,15 @@
   import { setTheme, theme } from "$lib/theme.svelte";
   import LookupDialog from "$lib/components/LookupDialog.svelte";
   import AdifDialog from "$lib/components/AdifDialog.svelte";
+  import Brand from "$lib/components/Brand.svelte";
   import Clock from "$lib/components/Clock.svelte";
 
   /** QSOXchange logs are .qsox; OpenVKCL's .ovkcl logs are converted, not opened. */
   const LOG_FILTER = [{ name: "QSOXchange log", extensions: ["qsox"] }];
   const SAVE_FILTER = LOG_FILTER;
   const OPENVKCL_FILTER = [{ name: "OpenVKCL log", extensions: ["ovkcl"] }];
+  /** Open log also takes OpenVKCL logs, and offers to convert them. */
+  const OPEN_FILTER = [...LOG_FILTER, ...OPENVKCL_FILTER];
   const isOpenvkclLog = (path: string) => path.toLowerCase().endsWith(".ovkcl");
   /** An OpenVKCL log waiting to be converted: the last log OpenVKCL had open. */
   let openvkclLog = $state<string | null>(null);
@@ -324,24 +327,21 @@
   }
 
   async function openLog() {
-    const path = await open({ title: "Open log", filters: LOG_FILTER, multiple: false, directory: false });
+    const path = await open({ title: "Open log", filters: OPEN_FILTER, multiple: false, directory: false });
     if (!path) return;
+    if (isOpenvkclLog(path)) return convertOpenvkcl(path);
     try {
       setView(await api.openLog(path));
       say("Log opened");
       refocus();
     } catch (e) {
-      if (errorText(e).startsWith("This is an OpenVKCL log")) openvkclLog = path;
+      if (errorText(e).startsWith("This is an OpenVKCL log")) return convertOpenvkcl(path);
       say(errorText(e), true);
     }
   }
 
   /** Copy an OpenVKCL log into a new .qsox log beside it (or where chosen), and open it. */
-  async function convertOpenvkcl(from?: string) {
-    const source =
-      from ??
-      (await open({ title: "Convert an OpenVKCL log", filters: OPENVKCL_FILTER, multiple: false, directory: false }));
-    if (!source) return;
+  async function convertOpenvkcl(source: string) {
     const to = await save({
       title: "Save the QSOXchange copy as",
       defaultPath: source.replace(/\.ovkcl$/i, ".qsox"),
@@ -508,26 +508,27 @@
 <div class="app">
   <header>
     <div class="title">
-      <strong>QSOXchange</strong>
+      <Brand />
       {#if view}
-        <span>{view.contest.name}</span>
+        <span class="contest">{view.contest.name}</span>
         <span class="mono call">{view.setup.station.callsign}</span>
       {/if}
     </div>
-    <div class="rig" class:on={rig.connected}>
-      <span class="dot"></span>
+    <div class="readout rig" class:on={rig.connected}>
+      <span class="led" title={rig.connected ? "Radio connected" : "No radio"}></span>
       {#if rig.connected && rig.freq_hz == null}
-        <span>Connected</span>
-        <span class="muted" title="Open a slice in SmartSDR to follow it">no slice active</span>
+        <span class="lcd-text">CONNECTED</span>
+        <span class="lcd-dim" title="Open a slice in SmartSDR to follow it">no slice</span>
       {:else if rig.connected}
-        <span class="mono">{formatFreq(rig.freq_hz)} kHz</span>
-        <span>{rig.rig_mode ?? ""}</span>
-        <span class="muted">{rig.band ?? "out of band"}</span>
+        <span class="mono freq">{formatFreq(rig.freq_hz)}</span>
+        <span class="lcd-dim">kHz</span>
+        {#if rig.rig_mode}<span class="mode">{rig.rig_mode}</span>{/if}
+        <span class="lcd-dim">{rig.band ?? "out of band"}</span>
       {:else}
-        <span class="muted" title={rig.error ?? ""}>{rig.error ? "Radio not responding" : "No radio"}</span>
+        <span class="lcd-dim" title={rig.error ?? ""}>{rig.error ? "RADIO NOT RESPONDING" : "NO RADIO"}</span>
       {/if}
     </div>
-    <Clock />
+    <div class="readout clock"><Clock /></div>
     <button
       class="theme-toggle"
       onclick={() => setTheme(theme.mode === "dark" ? "light" : "dark")}
@@ -548,7 +549,6 @@
   <nav>
     <button onclick={() => (setupDialog = { initial: newLogSetup(), isNew: true })} disabled={!contests.length}>New log</button>
     <button onclick={openLog}>Open log</button>
-    <button onclick={() => convertOpenvkcl()} title="Make a QSOXchange copy of a log from OpenVKCL">Convert OpenVKCL log…</button>
     <button onclick={() => view && (setupDialog = { initial: view.setup, isNew: false })} disabled={!view}>Setup</button>
     <span class="sep"></span>
     {#if !general}
@@ -619,8 +619,8 @@
     </main>
   {:else}
     <section class="welcome">
-      <h1>QSOXchange</h1>
-      <p>A contest and DX logger for amateur radio.</p>
+      <h1><Brand size={52} /></h1>
+      <p class="tagline">Contest and DX logging for amateur radio</p>
       {#if openvkclLog}
         <div class="convert">
           <p>
@@ -635,7 +635,6 @@
           Start a new log
         </button>
         <button onclick={openLog}>Open an existing log</button>
-        <button onclick={() => convertOpenvkcl()}>Convert an OpenVKCL log…</button>
       </div>
       {#if contests.length}
         <p class="muted">Contests: {contests.map((c) => c.name).join(" · ")}</p>
@@ -779,37 +778,90 @@
   header {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 12px;
     padding: 8px 14px;
-    background: var(--panel-2);
-    border-bottom: 1px solid var(--border);
+    background: linear-gradient(var(--panel-2), var(--panel));
+    border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.3);
   }
   .title {
     display: flex;
-    gap: 12px;
-    align-items: baseline;
+    gap: 14px;
+    align-items: center;
     flex: 1;
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
   }
+  .title .contest {
+    padding-left: 14px;
+    border-left: 1px solid var(--border);
+    color: var(--muted);
+  }
   .title .call {
     font-weight: 700;
     color: var(--accent);
   }
-  .rig {
+  /* Recessed LCD windows, like a transceiver's display. */
+  .readout {
     display: flex;
     gap: 8px;
-    align-items: center;
+    align-items: baseline;
+    padding: 3px 12px;
+    min-height: 32px;
+    background: var(--readout-bg);
+    border: 1px solid var(--readout-border);
+    border-radius: var(--radius);
+    box-shadow:
+      inset 0 2px 6px rgb(0 0 0 / 0.7),
+      0 1px 0 rgb(255 255 255 / 0.05);
+    color: var(--readout-fg);
+    white-space: nowrap;
   }
-  .dot {
+  .readout :global(.clock) {
+    color: var(--readout-fg);
+    text-shadow: var(--glow);
+  }
+  .rig {
+    align-items: center;
+    min-width: 15rem;
+  }
+  .led {
+    align-self: center;
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    background: var(--muted);
+    background: #3a2a1a;
+    box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.6);
   }
-  .rig.on .dot {
-    background: var(--ok);
+  .rig.on .led {
+    background: #6dff9b;
+    box-shadow: 0 0 6px #3ddc75;
+  }
+  .freq {
+    font-size: 1.35rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.03em;
+    text-shadow: var(--glow);
+  }
+  .lcd-text {
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-shadow: var(--glow);
+  }
+  .lcd-dim {
+    color: var(--readout-dim);
+    font-size: 0.8rem;
+    letter-spacing: 0.05em;
+  }
+  .mode {
+    padding: 0 5px;
+    border: 1px solid var(--readout-dim);
+    border-radius: 2px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
   }
   .theme-toggle {
     display: flex;
@@ -818,17 +870,24 @@
     padding: 4px;
     background: none;
     border-color: transparent;
+    box-shadow: none;
     color: var(--muted);
   }
   .theme-toggle:hover:not(:disabled) {
-    color: var(--fg);
+    color: var(--accent);
+    background: none;
   }
   nav {
     display: flex;
     gap: 6px;
     align-items: center;
     padding: 6px 14px;
+    background: var(--panel);
     border-bottom: 1px solid var(--border);
+  }
+  nav > button {
+    font-size: 0.88rem;
+    padding: 4px 11px;
   }
   .sep {
     width: 1px;
@@ -883,14 +942,21 @@
     padding: 24px;
   }
   .welcome h1 {
-    margin: 0;
-    font-size: 2.2rem;
+    margin: 0 0 4px;
+    font-size: inherit;
+  }
+  .tagline {
+    margin: 0 0 8px;
+    color: var(--label);
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    font-size: 0.85rem;
   }
   .convert {
     max-width: 34rem;
     padding: 12px 16px;
     border: 1px solid var(--accent);
-    border-radius: 6px;
+    border-radius: var(--radius);
     background: var(--panel);
   }
   .convert p {

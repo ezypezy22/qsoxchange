@@ -185,7 +185,9 @@
   section {
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-top: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    border-radius: var(--radius);
+    box-shadow: var(--bevel);
     padding: 10px 12px;
     display: flex;
     flex-direction: column;
@@ -203,7 +205,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--muted);
+    color: var(--label);
   }
   .dot {
     width: 8px;

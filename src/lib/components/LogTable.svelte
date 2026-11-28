@@ -481,7 +481,8 @@
     flex: 1;
     min-height: 0;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--radius);
+    box-shadow: var(--bevel);
     background: var(--panel);
   }
   table {
@@ -494,17 +495,21 @@
     top: 0;
     background: var(--panel-2);
     text-align: left;
-    font-weight: 600;
-    font-size: 0.8rem;
+    font-size: 0.75rem;
     font-weight: 600;
     text-transform: uppercase;
-    color: var(--muted);
+    letter-spacing: 0.06em;
+    color: var(--label);
     padding: 6px 8px;
+    box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 55%, var(--border));
   }
   td {
     padding: 3px 8px;
     border-top: 1px solid var(--border);
     white-space: nowrap;
+  }
+  tbody tr:nth-child(even) td {
+    background: color-mix(in srgb, var(--panel-2) 45%, transparent);
   }
   tr:hover td {
     background: var(--hover);
@@ -573,7 +578,7 @@
     padding: 4px;
     background: var(--panel-2);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--radius);
     box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
   }
   .menu button {

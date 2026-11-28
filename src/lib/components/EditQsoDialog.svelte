@@ -207,7 +207,7 @@
     margin: 6px 0 0;
     font-size: 0.8rem;
     text-transform: uppercase;
-    color: var(--muted);
+    color: var(--label);
   }
   .spacer {
     flex: 1;

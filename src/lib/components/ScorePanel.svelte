@@ -246,7 +246,9 @@
   section {
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-top: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    border-radius: var(--radius);
+    box-shadow: var(--bevel);
     padding: 10px 12px;
   }
   h3 {
@@ -255,16 +257,27 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--muted);
+    color: var(--label);
   }
   p {
     margin: 2px 0;
   }
+  /* The headline number, on a small LCD readout. */
   .total {
-    font-size: 2rem;
+    font-family: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.9rem;
     font-weight: 700;
-    color: var(--accent);
-    margin-bottom: 4px;
+    line-height: 1.2;
+    color: var(--readout-fg);
+    text-shadow: var(--glow);
+    text-align: right;
+    background: var(--readout-bg);
+    border: 1px solid var(--readout-border);
+    border-radius: var(--radius);
+    box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.6);
+    padding: 2px 10px;
+    margin-bottom: 6px;
   }
   table {
     width: 100%;

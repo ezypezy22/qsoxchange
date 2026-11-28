@@ -19,9 +19,14 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Changed
 
+- **A new look**: a radio-console theme with warm charcoal panels and an amber
+  accent, the frequency and clock in recessed LCD-style readouts with a
+  connection LED, console-style buttons, and the QSOXchange mark in the
+  header, start screen, About box and app icon. The light theme follows the
+  same style. The layout is unchanged.
 - **Renamed QSOXchange**, forked from OpenVKCL. Logs are `.qsox` files.
-  OpenVKCL's `.ovkcl` logs aren't opened directly: **Convert OpenVKCL log…**
-  saves a `.qsox` copy and opens it, leaving the original untouched, and the
+  OpenVKCL's `.ovkcl` logs aren't opened directly: choosing one with **Open
+  log** saves a `.qsox` copy and opens it, leaving the original untouched, and the
   start screen offers it for the last log OpenVKCL had open. On first run,
   OpenVKCL's settings, country file, MASTER.SCP, voice keyer recordings and
   custom contests are copied into QSOXchange's own settings folder, leaving

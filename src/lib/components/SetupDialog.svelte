@@ -487,7 +487,7 @@
     font-size: 0.85rem;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--muted);
+    color: var(--label);
   }
   h3:first-child {
     margin-top: 0;

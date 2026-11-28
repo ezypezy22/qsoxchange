@@ -12,8 +12,8 @@ Changes are listed in [CHANGELOG](CHANGELOG.md).
 ## Moving from OpenVKCL
 
 - **Logs:** QSOXchange logs are `.qsox` files. To keep using an OpenVKCL log
-  (`.ovkcl`), use **Convert OpenVKCL log…**: it saves a `.qsox` copy and opens
-  it, leaving the OpenVKCL log as it is. If the last log OpenVKCL had open was an
+  (`.ovkcl`), choose it with **Open log** (or double-click it): QSOXchange saves
+  a `.qsox` copy and opens that, leaving the OpenVKCL log as it is. If the last log OpenVKCL had open was an
   `.ovkcl`, the start screen offers to convert it.
 - **Settings:** the first time QSOXchange runs, it copies OpenVKCL's settings,
   country file, MASTER.SCP, voice keyer recordings and custom contests into its

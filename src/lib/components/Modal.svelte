@@ -53,7 +53,7 @@
   .modal {
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius);
     width: min(560px, 94vw);
     max-height: 90vh;
     display: flex;
@@ -68,11 +68,15 @@
     align-items: center;
     justify-content: space-between;
     padding: 10px 16px;
-    border-bottom: 1px solid var(--border);
+    background: var(--panel-2);
+    border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
   }
   h2 {
     margin: 0;
-    font-size: 1.05rem;
+    font-size: 0.95rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--label);
   }
   .body {
     padding: 16px;

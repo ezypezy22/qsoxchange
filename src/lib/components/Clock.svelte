@@ -23,6 +23,7 @@
   .clock {
     font-size: 1.05rem;
     background: none;
+    box-shadow: none;
     border: none;
     padding: 0;
     color: inherit;
