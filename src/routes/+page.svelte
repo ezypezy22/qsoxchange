@@ -12,6 +12,7 @@
     dayBound,
     rangeTest,
     RIG_STATUS_EVENT,
+    OPEN_FILE_EVENT,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
     type CheckResult,
@@ -117,6 +118,11 @@
 
   onMount(() => {
     const unlisten = listen<RigStatus>(RIG_STATUS_EVENT, (e) => (rig = e.payload));
+    // A log double-clicked while QSOXchange is open.
+    const unlistenOpen = listen(OPEN_FILE_EVENT, async () => {
+      const path = await api.takePendingOpen();
+      if (path) await openPath(path);
+    });
     const unlistenSpots = listen<Spot>(CLUSTER_SPOT_EVENT, (e) => {
       const cutoff = Date.now() - KEEP_SPOTS_MS;
       const kept = spots.length && new Date(spots[0].time).getTime() < cutoff
@@ -136,7 +142,11 @@
         clusterStatus = await api.clusterStatus();
         spots = await api.clusterSpots();
         const current = await api.getLog();
-        if (current) {
+        const handed = await api.takePendingOpen();
+        if (handed) {
+          // A log double-clicked to start QSOXchange comes before the last one.
+          await openPath(handed);
+        } else if (current) {
           setView(current);
         } else if (settings.last_log && isOpenvkclLog(settings.last_log)) {
           // Settings brought across from OpenVKCL: offer to convert its log.
@@ -156,6 +166,7 @@
     })();
     return () => {
       unlisten.then((f) => f());
+      unlistenOpen.then((f) => f());
       unlistenSpots.then((f) => f());
       unlistenCluster.then((f) => f());
     };
@@ -290,6 +301,22 @@
       setView(await api.updateSetup({ ...view.setup, sent_number: code }));
       moveDialog = false;
       say(`Now sending ${code}`);
+      refocus();
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  /** Open a log the system handed over: a .qsox, or an OpenVKCL log to convert. */
+  async function openPath(path: string) {
+    if (isOpenvkclLog(path)) {
+      openvkclLog = path;
+      if (view) await convertOpenvkcl(path);
+      return;
+    }
+    try {
+      setView(await api.openLog(path));
+      say("Log opened");
       refocus();
     } catch (e) {
       say(errorText(e), true);

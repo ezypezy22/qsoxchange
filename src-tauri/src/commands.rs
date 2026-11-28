@@ -93,6 +93,8 @@ pub enum Changed {
 
 pub struct AppState {
     pub log: Mutex<Option<OpenLog>>,
+    /// A log the system asked to open (a double-clicked .qsox), until the page takes it.
+    pub pending_open: Mutex<Option<String>>,
     pub contests: Mutex<Vec<ContestDef>>,
     pub contest_errors: Mutex<Vec<String>>,
     pub contest_dir: PathBuf,
@@ -135,6 +137,7 @@ impl AppState {
             cty: Mutex::new(Cty::load(&cty_path)),
             cty_path,
             qrz: Qrz::default(),
+            pending_open: Mutex::new(None),
             cluster: Cluster::default(),
         }
     }
@@ -533,6 +536,12 @@ pub fn open_log(state: State<AppState>, path: String) -> CmdResult<LogView> {
     *state.log.lock().unwrap() = Some(log);
     state.remember_log(&path);
     Ok(v)
+}
+
+/// The log the system asked QSOXchange to open, if any, once.
+#[tauri::command]
+pub fn take_pending_open(state: State<AppState>) -> Option<String> {
+    state.pending_open.lock().unwrap().take()
 }
 
 /// Make a QSOXchange copy of an OpenVKCL log at `to`, and open it. The

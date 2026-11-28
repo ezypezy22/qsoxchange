@@ -29,6 +29,20 @@
     "license": "GPL-3.0-or-later",
     "copyright": "Copyright © 2026 Simon Eatough (ZL2BRG), VK2YI and contributors",
     "homepage": "https://github.com/ezypezy22/qsoxchange",
+    "fileAssociations": [
+      {
+        "ext": ["qsox"],
+        "name": "QSOXchange log",
+        "description": "QSOXchange log",
+        "role": "Editor",
+        "rank": "Owner",
+        "mimeType": "application/x-qsoxchange-log",
+        "exportedType": {
+          "identifier": "com.qsoxchange.log",
+          "conformsTo": ["public.database", "public.data"]
+        }
+      }
+    ],
     "macOS": {
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist",
@@ -44,11 +58,13 @@
     "linux": {
       "deb": {
         "recommends": ["libhamlib-utils", "extra-xdg-menus"],
-        "desktopTemplate": "linux/qsoxchange.desktop"
+        "desktopTemplate": "linux/qsoxchange.desktop",
+        "files": { "/usr/share/mime/packages/qsoxchange.xml": "linux/qsoxchange-mime.xml" }
       },
       "rpm": {
         "recommends": ["hamlib"],
-        "desktopTemplate": "linux/qsoxchange.desktop"
+        "desktopTemplate": "linux/qsoxchange.desktop",
+        "files": { "/usr/share/mime/packages/qsoxchange.xml": "linux/qsoxchange-mime.xml" }
       }
     }
   }

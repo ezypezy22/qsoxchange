@@ -543,6 +543,8 @@ export const api = {
   newLog: (path: string, setup: LogSetup) =>
     invoke<LogView>("new_log", { path, setup }).then(fillView),
   openLog: (path: string) => invoke<LogView>("open_log", { path }).then(fillView),
+  /** A log the system asked to open (a double-clicked .qsox), once. */
+  takePendingOpen: () => invoke<string | null>("take_pending_open"),
   /** Make a QSOXchange copy of an OpenVKCL log at `to`, and open it. */
   convertOpenvkclLog: (from: string, to: string) =>
     invoke<LogView>("convert_openvkcl_log", { from, to }).then(fillView),
@@ -603,6 +605,8 @@ export const api = {
 };
 
 export const RIG_STATUS_EVENT = "rig-status";
+/** A log is waiting to be opened: fetch it with `takePendingOpen`. */
+export const OPEN_FILE_EVENT = "open-file";
 export const CLUSTER_SPOT_EVENT = "cluster-spot";
 export const CLUSTER_STATUS_EVENT = "cluster-status";
 

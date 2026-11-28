@@ -9,6 +9,14 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- `.qsox` logs are registered with the system: double-clicking one opens it in
+  QSOXchange, which shows them with its icon. On Windows and Linux, a second
+  log double-clicked while QSOXchange is open goes to the running app rather
+  than starting another copy. The Linux `.deb` and `.rpm` packages install a
+  MIME type for `.qsox` files.
+
 ### Changed
 
 - **Renamed QSOXchange**, forked from OpenVKCL. Logs are `.qsox` files.

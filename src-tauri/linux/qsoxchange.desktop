@@ -3,11 +3,14 @@ Categories=Network;HamRadio;
 {{#if comment}}
 Comment={{comment}}
 {{/if}}
-Exec={{exec}}
+Exec={{exec}} %F
 StartupWMClass={{exec}}
 Icon={{icon}}
 Name={{name}}
-GenericName=Contest Logger
+GenericName=Contest and DX Logger
 Keywords=contest;logger;log;ham;amateur radio;cabrillo;adif;
 Terminal=false
 Type=Application
+{{#if mime_type}}
+MimeType={{mime_type}}
+{{/if}}

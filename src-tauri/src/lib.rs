@@ -11,6 +11,7 @@ mod keyer;
 mod migrate;
 mod model;
 mod modes;
+mod open_file;
 mod qrz;
 mod rig;
 mod scp;
@@ -22,7 +23,17 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Must come first: a second launch (e.g. double-clicking a log while
+    // QSOXchange is open) hands its arguments here and exits.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        match open_file::log_path_in(argv.into_iter().skip(1)) {
+            Some(path) => open_file::deliver(app, path),
+            None => open_file::focus(app),
+        }
+    }));
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -35,6 +46,8 @@ pub fn run() {
                 eprintln!("contest definition error: {e}");
             }
             let rig = state.settings.lock().unwrap().rig.clone();
+            // Windows and Linux pass a double-clicked log as an argument.
+            *state.pending_open.lock().unwrap() = open_file::log_path_in(std::env::args().skip(1));
             app.manage(state);
             app.state::<AppState>().rig.start(app.handle().clone(), rig);
             // Log in to QRZ.com now, so the first call typed only waits for its lookup.
@@ -58,6 +71,7 @@ pub fn run() {
             commands::new_log,
             commands::open_log,
             commands::convert_openvkcl_log,
+            commands::take_pending_open,
             commands::close_log,
             commands::get_log,
             commands::update_setup,
@@ -100,6 +114,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            // macOS hands over double-clicked logs as an event, at launch or later.
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                let paths = urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.display().to_string());
+                if let Some(path) = open_file::log_path_in(paths) {
+                    open_file::deliver(app, path);
+                }
+            }
             if let tauri::RunEvent::Exit = event {
                 let state = app.state::<AppState>();
                 state.keyer.stop();
