@@ -543,6 +543,9 @@ export const api = {
   newLog: (path: string, setup: LogSetup) =>
     invoke<LogView>("new_log", { path, setup }).then(fillView),
   openLog: (path: string) => invoke<LogView>("open_log", { path }).then(fillView),
+  /** Make a QSOXchange copy of an OpenVKCL log at `to`, and open it. */
+  convertOpenvkclLog: (from: string, to: string) =>
+    invoke<LogView>("convert_openvkcl_log", { from, to }).then(fillView),
   closeLog: () => invoke<void>("close_log"),
   getLog: () => invoke<LogView | null>("get_log").then((v) => v && fillView(v)),
   updateSetup: (setup: LogSetup) => invoke<LogView>("update_setup", { setup }).then(fillView),

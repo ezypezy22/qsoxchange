@@ -6,8 +6,12 @@ use std::path::Path;
 
 /// Written into new log files.
 const APP_TAG: &str = "qsoxchange";
-/// Log files from OpenVKCL, which QSOXchange was forked from, open as they are.
+/// Log files from OpenVKCL, which QSOXchange was forked from. They aren't opened
+/// directly but converted into a QSOXchange copy (`convert_openvkcl`).
 const OPENVKCL_TAG: &str = "openvkcl";
+/// The error for opening an OpenVKCL log, which the UI recognises to offer converting it.
+pub const IS_OPENVKCL_LOG: &str =
+    "This is an OpenVKCL log: use Convert OpenVKCL log… to make a QSOXchange copy of it";
 /// Raised only when older versions can't safely use the file. Columns that older
 /// versions can ignore (they read and write only their own, and new ones have
 /// defaults) are added without raising it; see `DETAIL_COLUMNS`.
@@ -197,8 +201,11 @@ impl Store {
         let conn = Connection::open(path).map_err(err)?;
         let mut store = Store { conn, upgraded_from: None };
         let app = store.meta("app").map_err(|_| "Not a QSOXchange log file".to_string())?;
-        if app.as_deref() != Some(APP_TAG) && app.as_deref() != Some(OPENVKCL_TAG) {
-            return Err("Not a QSOXchange or OpenVKCL log file".into());
+        if app.as_deref() == Some(OPENVKCL_TAG) {
+            return Err(IS_OPENVKCL_LOG.into());
+        }
+        if app.as_deref() != Some(APP_TAG) {
+            return Err("Not a QSOXchange log file".into());
         }
         let mut version: i64 = store
             .meta("schema")?
@@ -251,6 +258,36 @@ impl Store {
                     .map_err(err)?;
             }
         }
+        Ok(())
+    }
+
+    /// Copy an OpenVKCL log to `to` as a QSOXchange log, leaving the original as
+    /// it was. Anything already at `to` is replaced (the save dialog has asked).
+    pub fn convert_openvkcl(from: &Path, to: &Path) -> Result<(), String> {
+        if from == to {
+            return Err("Save the QSOXchange copy under a new name: the OpenVKCL log is kept as it is".into());
+        }
+        let conn = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| format!("{}: {e}", from.display()))?;
+        let tag: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = 'app'", [], |r| r.get(0))
+            .optional()
+            .map_err(|_| "Not an OpenVKCL log file".to_string())?;
+        match tag.as_deref() {
+            Some(OPENVKCL_TAG) => {}
+            Some(APP_TAG) => return Err("That's already a QSOXchange log: open it with Open log".into()),
+            _ => return Err("Not an OpenVKCL log file".into()),
+        }
+        if to.exists() {
+            std::fs::remove_file(to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+        // A consistent copy of the whole database, whatever state its journal is in.
+        conn.execute("VACUUM INTO ?1", [to.to_string_lossy()])
+            .map_err(|e| format!("Copying {}: {e}", from.display()))?;
+        drop(conn);
+        let copy = Connection::open(to).map_err(err)?;
+        copy.execute("UPDATE meta SET value = ?1 WHERE key = 'app'", [APP_TAG])
+            .map_err(err)?;
         Ok(())
     }
 
@@ -382,6 +419,34 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openvkcl_logs_are_converted_not_opened() {
+        let dir = std::env::temp_dir().join(format!("qsoxchange-convert-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("logbook.ovkcl");
+        let new = dir.join("logbook.qsox");
+        let setup: LogSetup = serde_json::from_str(
+            r#"{"contest_id":"wia-rd","start":"2026-08-15T03:00:00Z","station":{"callsign":"VK2YI"}}"#,
+        )
+        .unwrap();
+        // An OpenVKCL log, as OpenVKCL writes it.
+        let store = Store::create(&old, &setup).unwrap();
+        store.set_meta("app", OPENVKCL_TAG).unwrap();
+        drop(store);
+
+        assert_eq!(Store::open(&old).err().as_deref(), Some(IS_OPENVKCL_LOG));
+        assert!(Store::convert_openvkcl(&old, &old).is_err());
+        Store::convert_openvkcl(&old, &new).unwrap();
+        let (_, loaded) = Store::open(&new).unwrap();
+        assert_eq!(loaded.station.callsign, "VK2YI");
+        // The OpenVKCL log is left as it was.
+        assert_eq!(Store::open(&old).err().as_deref(), Some(IS_OPENVKCL_LOG));
+        // Converting it again replaces the copy; a QSOXchange log isn't converted.
+        Store::convert_openvkcl(&old, &new).unwrap();
+        assert!(Store::convert_openvkcl(&new, &dir.join("again.qsox")).is_err());
+        std::fs::remove_dir_all(dir).ok();
+    }
     use crate::model::Station;
     use chrono::TimeZone;
 

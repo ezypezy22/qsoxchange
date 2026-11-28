@@ -535,6 +535,14 @@ pub fn open_log(state: State<AppState>, path: String) -> CmdResult<LogView> {
     Ok(v)
 }
 
+/// Make a QSOXchange copy of an OpenVKCL log at `to`, and open it. The
+/// OpenVKCL log is left as it was.
+#[tauri::command]
+pub fn convert_openvkcl_log(state: State<AppState>, from: String, to: String) -> CmdResult<LogView> {
+    Store::convert_openvkcl(Path::new(&from), Path::new(&to))?;
+    open_log(state, to)
+}
+
 #[tauri::command]
 pub fn close_log(state: State<AppState>) {
     *state.log.lock().unwrap() = None;

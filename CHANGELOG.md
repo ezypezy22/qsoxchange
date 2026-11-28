@@ -11,10 +11,13 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Changed
 
-- **Renamed QSOXchange**, forked from OpenVKCL. New logs are saved as `.qsox`;
-  OpenVKCL's `.ovkcl` logs open as they are. On first run, OpenVKCL's settings,
-  country file, MASTER.SCP, voice keyer recordings and custom contests are
-  copied into QSOXchange's own settings folder, leaving OpenVKCL's untouched.
+- **Renamed QSOXchange**, forked from OpenVKCL. Logs are `.qsox` files.
+  OpenVKCL's `.ovkcl` logs aren't opened directly: **Convert OpenVKCL log…**
+  saves a `.qsox` copy and opens it, leaving the original untouched, and the
+  start screen offers it for the last log OpenVKCL had open. On first run,
+  OpenVKCL's settings, country file, MASTER.SCP, voice keyer recordings and
+  custom contests are copied into QSOXchange's own settings folder, leaving
+  OpenVKCL's untouched.
   The program now introduces itself to radios and services (FlexRadio, TCI,
   QRZ.com, ADIF and Cabrillo files) as QSOXchange.
 

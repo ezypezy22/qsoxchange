@@ -45,9 +45,13 @@
   import AdifDialog from "$lib/components/AdifDialog.svelte";
   import Clock from "$lib/components/Clock.svelte";
 
-  /** New logs are .qsox; OpenVKCL's .ovkcl logs open as they are. */
-  const LOG_FILTER = [{ name: "QSOXchange or OpenVKCL log", extensions: ["qsox", "ovkcl"] }];
-  const SAVE_FILTER = [{ name: "QSOXchange log", extensions: ["qsox"] }];
+  /** QSOXchange logs are .qsox; OpenVKCL's .ovkcl logs are converted, not opened. */
+  const LOG_FILTER = [{ name: "QSOXchange log", extensions: ["qsox"] }];
+  const SAVE_FILTER = LOG_FILTER;
+  const OPENVKCL_FILTER = [{ name: "OpenVKCL log", extensions: ["ovkcl"] }];
+  const isOpenvkclLog = (path: string) => path.toLowerCase().endsWith(".ovkcl");
+  /** An OpenVKCL log waiting to be converted: the last log OpenVKCL had open. */
+  let openvkclLog = $state<string | null>(null);
 
   let contests = $state<ContestDef[]>([]);
   let contestErrors = $state<string[]>([]);
@@ -134,6 +138,9 @@
         const current = await api.getLog();
         if (current) {
           setView(current);
+        } else if (settings.last_log && isOpenvkclLog(settings.last_log)) {
+          // Settings brought across from OpenVKCL: offer to convert its log.
+          openvkclLog = settings.last_log;
         } else if (settings.last_log) {
           try {
             setView(await api.openLog(settings.last_log));
@@ -295,6 +302,29 @@
     try {
       setView(await api.openLog(path));
       say("Log opened");
+      refocus();
+    } catch (e) {
+      if (errorText(e).startsWith("This is an OpenVKCL log")) openvkclLog = path;
+      say(errorText(e), true);
+    }
+  }
+
+  /** Copy an OpenVKCL log into a new .qsox log beside it (or where chosen), and open it. */
+  async function convertOpenvkcl(from?: string) {
+    const source =
+      from ??
+      (await open({ title: "Convert an OpenVKCL log", filters: OPENVKCL_FILTER, multiple: false, directory: false }));
+    if (!source) return;
+    const to = await save({
+      title: "Save the QSOXchange copy as",
+      defaultPath: source.replace(/\.ovkcl$/i, ".qsox"),
+      filters: SAVE_FILTER,
+    });
+    if (!to) return;
+    try {
+      setView(await api.convertOpenvkclLog(source, withExt(to, "qsox")));
+      openvkclLog = null;
+      say(`Converted to ${withExt(to, "qsox").split(/[\\/]/).pop()}; the OpenVKCL log is unchanged`);
       refocus();
     } catch (e) {
       say(errorText(e), true);
@@ -491,6 +521,7 @@
   <nav>
     <button onclick={() => (setupDialog = { initial: newLogSetup(), isNew: true })} disabled={!contests.length}>New log</button>
     <button onclick={openLog}>Open log</button>
+    <button onclick={() => convertOpenvkcl()} title="Make a QSOXchange copy of a log from OpenVKCL">Convert OpenVKCL log…</button>
     <button onclick={() => view && (setupDialog = { initial: view.setup, isNew: false })} disabled={!view}>Setup</button>
     <span class="sep"></span>
     {#if !general}
@@ -562,12 +593,22 @@
   {:else}
     <section class="welcome">
       <h1>QSOXchange</h1>
-      <p>A contest logger for Australian and New Zealand contests.</p>
+      <p>A contest and DX logger for amateur radio.</p>
+      {#if openvkclLog}
+        <div class="convert">
+          <p>
+            Your last log was from OpenVKCL: <strong>{openvkclLog.split(/[\\/]/).pop()}</strong>. QSOXchange makes its
+            own copy to keep using it; the OpenVKCL log stays as it is.
+          </p>
+          <button class="primary" onclick={() => convertOpenvkcl(openvkclLog!)}>Convert to a QSOXchange log…</button>
+        </div>
+      {/if}
       <div class="actions">
         <button class="primary" onclick={() => (setupDialog = { initial: newLogSetup(), isNew: true })} disabled={!contests.length}>
           Start a new log
         </button>
         <button onclick={openLog}>Open an existing log</button>
+        <button onclick={() => convertOpenvkcl()}>Convert an OpenVKCL log…</button>
       </div>
       {#if contests.length}
         <p class="muted">Contests: {contests.map((c) => c.name).join(" · ")}</p>
@@ -817,6 +858,16 @@
   .welcome h1 {
     margin: 0;
     font-size: 2.2rem;
+  }
+  .convert {
+    max-width: 34rem;
+    padding: 12px 16px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--panel);
+  }
+  .convert p {
+    margin: 0 0 10px;
   }
   .actions {
     display: flex;

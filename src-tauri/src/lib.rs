@@ -57,6 +57,7 @@ pub fn run() {
             commands::save_settings,
             commands::new_log,
             commands::open_log,
+            commands::convert_openvkcl_log,
             commands::close_log,
             commands::get_log,
             commands::update_setup,

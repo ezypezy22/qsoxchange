@@ -11,8 +11,10 @@ Changes are listed in [CHANGELOG](CHANGELOG.md).
 
 ## Moving from OpenVKCL
 
-- **Logs:** OpenVKCL logs (`.ovkcl`) open in QSOXchange as they are. New logs
-  are saved as `.qsox`.
+- **Logs:** QSOXchange logs are `.qsox` files. To keep using an OpenVKCL log
+  (`.ovkcl`), use **Convert OpenVKCL log…**: it saves a `.qsox` copy and opens
+  it, leaving the OpenVKCL log as it is. If the last log OpenVKCL had open was an
+  `.ovkcl`, the start screen offers to convert it.
 - **Settings:** the first time QSOXchange runs, it copies OpenVKCL's settings,
   country file, MASTER.SCP, voice keyer recordings and custom contests into its
   own settings folder. OpenVKCL's folder is left as it was, so both can be used.
@@ -94,7 +96,7 @@ Changes are listed in [CHANGELOG](CHANGELOG.md).
   file version, so older app versions can still open it.
 - Dark appearance by default, with a light theme one click away (the sun/moon
   icon at the top right).
-- Each log is a single SQLite file (`.qsox`; OpenVKCL `.ovkcl` logs open too); every contact is written to disk
+- Each log is a single SQLite file (`.qsox`); every contact is written to disk
   as soon as it's logged.
 
 ## Using it
