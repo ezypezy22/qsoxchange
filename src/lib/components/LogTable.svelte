@@ -325,6 +325,108 @@
     if (head && Math.abs(head.getBoundingClientRect().height - headH) > 0.05) headH = head.getBoundingClientRect().height;
   });
 
+  // A contact you've clicked is selected: the arrows move it one contact at a
+  // time, Enter edits it, and Delete removes it (asking first, as the right-click
+  // menu does). Rows far off screen aren't drawn, so this is kept by id.
+  let selectedId = $state<number | null>(null);
+  let armedId = $state<number | null>(null);
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+  let selectedIndex = $derived(selectedId == null ? -1 : shown.findIndex(({ r }) => r.id === selectedId));
+  let armedCall = $derived(armedId == null ? "" : (shown.find(({ r }) => r.id === armedId)?.r.call ?? ""));
+
+  function selectRow(row: QsoRow) {
+    selectedId = row.id;
+    disarm();
+    wrapEl?.focus({ preventScroll: true });
+  }
+
+  function disarm() {
+    armedId = null;
+    clearTimeout(armTimer);
+  }
+
+  /** Scroll so the row at `i` is fully in view, below the sticky header. */
+  function reveal(i: number) {
+    if (!wrapEl) return;
+    const top = i * rowH;
+    const bottom = top + rowH;
+    const room = viewH - headH;
+    if (top < wrapEl.scrollTop) wrapEl.scrollTop = top;
+    else if (bottom > wrapEl.scrollTop + room) wrapEl.scrollTop = bottom - room;
+    scrollTop = wrapEl.scrollTop;
+  }
+
+  /** The first Delete asks, the second removes, and the next contact is selected. */
+  function requestDelete(row: QsoRow, i: number) {
+    if (armedId !== row.id) {
+      armedId = row.id;
+      clearTimeout(armTimer);
+      armTimer = setTimeout(() => (armedId = null), 5000);
+      return;
+    }
+    disarm();
+    const next = shown[i + 1] ?? shown[i - 1];
+    ondelete(row);
+    selectedId = next ? next.r.id : null;
+  }
+
+  function onrowkeys(e: KeyboardEvent) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const n = shown.length;
+    if (!n) return;
+    const page = Math.max(1, Math.floor((viewH - headH) / rowH) - 1);
+    // With nothing selected yet, start from the first row in view.
+    const first = Math.min(n - 1, Math.max(0, Math.ceil((wrapEl?.scrollTop ?? 0) / rowH)));
+    let i = selectedIndex;
+    switch (e.key) {
+      case "ArrowDown":
+        i = i < 0 ? first : Math.min(n - 1, i + 1);
+        break;
+      case "ArrowUp":
+        i = i < 0 ? first : Math.max(0, i - 1);
+        break;
+      case "PageDown":
+        i = Math.min(n - 1, (i < 0 ? first : i) + page);
+        break;
+      case "PageUp":
+        i = Math.max(0, (i < 0 ? first : i) - page);
+        break;
+      case "Home":
+        i = 0;
+        break;
+      case "End":
+        i = n - 1;
+        break;
+      case "Enter":
+        if (i >= 0) {
+          e.preventDefault();
+          onedit(shown[i].r);
+        }
+        return;
+      case "Delete":
+      case "Backspace":
+        if (i >= 0) {
+          e.preventDefault();
+          requestDelete(shown[i].r, i);
+        }
+        return;
+      case "Escape":
+        e.preventDefault();
+        if (armedId != null) disarm();
+        else {
+          selectedId = null;
+          ondone?.();
+        }
+        return;
+      default:
+        return;
+    }
+    e.preventDefault();
+    selectedId = shown[i].r.id;
+    disarm();
+    reveal(i);
+  }
+
   function sortTitle(c: Column) {
     if (sort?.key !== c.key) return `Sort by ${c.label}`;
     return sort.dir === 1
@@ -385,11 +487,24 @@
         <button class="clear" onclick={() => (range = { from: "", to: "" })} title="Show all dates">Clear dates</button>
       {/if}
     {/if}
+    {#if armedCall}
+      <span class="armed" role="alert">Press Delete again to remove {armedCall} · Esc cancels</span>
+    {/if}
     {#if query || dated || typed}
       <span class="count">{matching.length.toLocaleString()} of {rows.length.toLocaleString()}</span>
     {/if}
   </div>
-  <div class="wrap" bind:this={wrapEl} bind:clientHeight={viewH} {onscroll}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div
+    class="wrap"
+    role="group"
+    tabindex="0"
+    aria-label="Log. Click a contact; arrow keys move between contacts, Enter edits, Delete removes."
+    bind:this={wrapEl}
+    bind:clientHeight={viewH}
+    {onscroll}
+    onkeydown={onrowkeys}
+  >
     <table class="fit">
       <colgroup>
         {#each columns as c (c.key)}<col style:width={widths[c.key] ? `${widths[c.key]}px` : c.width} />{/each}
@@ -425,9 +540,14 @@
             class:dim={r.dupe || !!r.invalid}
             class:hl={highlight && r.call === highlight}
             class:menu-row={menu?.row.id === r.id}
+            class:sel={selectedId === r.id}
+            onclick={() => selectRow(r)}
             ondblclick={() => onedit(r)}
-            oncontextmenu={(e) => openMenu(e, r)}
-            title="Double-click to edit · right-click for more"
+            oncontextmenu={(e) => {
+              selectRow(r);
+              openMenu(e, r);
+            }}
+            title="Click to select, then ↑ ↓ to move, Enter to edit, Delete to remove · double-click to edit · right-click for more"
           >
             <td class="num muted">{n}</td>
             {#if general}
@@ -524,6 +644,16 @@
     font-size: 0.85rem;
     color: var(--muted);
   }
+  .armed {
+    margin-left: auto;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--bad);
+  }
+  .wrap:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    outline-offset: -2px;
+  }
   .date {
     display: flex;
     align-items: center;
@@ -618,6 +748,13 @@
   tbody tr.hl td,
   tbody tr.menu-row td {
     background: var(--highlight);
+  }
+  /* The row the arrow keys are on. */
+  tbody tr.sel td {
+    background: color-mix(in srgb, var(--accent) 24%, var(--panel));
+  }
+  tbody tr.sel td:first-child {
+    box-shadow: inset 3px 0 0 var(--accent);
   }
   tr.dim td {
     opacity: 0.55;

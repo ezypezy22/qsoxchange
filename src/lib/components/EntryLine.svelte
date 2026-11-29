@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import BandGrid from "./BandGrid.svelte";
   import BandSpectrum from "./BandSpectrum.svelte";
@@ -117,6 +117,30 @@
   let hasRst = $derived(!contest.generic || contest.exchange.includes("rst"));
   let general = $derived(contest.general);
   let defaultRst = $derived(rstFor(mode));
+
+  /**
+   * Arriving in a report field puts the mode's usual report there (59 on phone, 599
+   * on CW and RTTY), selected so typing replaces it; Tab or Space carries on. Modes
+   * that send dB reports have no usual one, so the field stays empty for them.
+   */
+  function fillReport(el: HTMLInputElement, which: "sent" | "rcvd") {
+    if (defaultRst) {
+      if (which === "sent" && !sentRst) sentRst = defaultRst;
+      if (which === "rcvd" && !rcvdRst) rcvdRst = defaultRst;
+    }
+    tick().then(() => el.select());
+  }
+
+  // A filled-in usual report follows the mode when it changes (59 to 599 on CW).
+  let lastDefault = untrack(() => defaultRst);
+  $effect(() => {
+    const d = defaultRst;
+    untrack(() => {
+      if (sentRst && sentRst === lastDefault) sentRst = d;
+      if (rcvdRst && rcvdRst === lastDefault) rcvdRst = d;
+      lastDefault = d;
+    });
+  });
   let sentProblem = $derived(hasRst ? reportProblem(mode, sentRst) : null);
   let rcvdProblem = $derived(hasRst ? reportProblem(mode, rcvdRst) : null);
   /** What's wrong with the reports, shown in the status line until fixed. */
@@ -575,6 +599,7 @@
           class:invalid={!!sentProblem}
           bind:this={rstSentInput}
           bind:value={sentRst}
+          onfocus={(e) => fillReport(e.currentTarget, "sent")}
           placeholder={defaultRst}
           maxlength="4"
           autocomplete="off"
@@ -588,6 +613,7 @@
           class:invalid={!!rcvdProblem}
           bind:this={rstInput}
           bind:value={rcvdRst}
+          onfocus={(e) => fillReport(e.currentTarget, "rcvd")}
           placeholder={defaultRst}
           maxlength="4"
           autocomplete="off"

@@ -12,7 +12,7 @@ use crate::rig::hamlib::{self, RigModel, SerialPort};
 use crate::rig::{Rig, RigConfig, RigKind, RigStatus, flex, tci};
 use crate::scp::{self, Scp, ScpMatches};
 use crate::settings::Settings;
-use crate::store::Store;
+use crate::db::{Database, LogInfo, LogStore};
 use crate::{callsign, geo, modes};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -31,8 +31,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 type CmdResult<T> = Result<T, String>;
 
 pub struct OpenLog {
+    /// The database it's in.
     path: PathBuf,
-    store: Store,
+    /// Which log in the database.
+    log_id: i64,
+    name: String,
+    store: LogStore,
     setup: LogSetup,
     def: ContestDef,
     qsos: Vec<Qso>,
@@ -42,9 +46,11 @@ pub struct OpenLog {
 }
 
 impl OpenLog {
-    fn new(path: PathBuf, store: Store, setup: LogSetup, def: ContestDef, qsos: Vec<Qso>) -> Self {
+    fn new(path: PathBuf, log_id: i64, name: String, store: LogStore, setup: LogSetup, def: ContestDef, qsos: Vec<Qso>) -> Self {
         OpenLog {
             path,
+            log_id,
+            name,
             store,
             setup,
             def,
@@ -122,12 +128,16 @@ pub struct AppState {
     /// Propagation conditions, from HamQSL, and where they're kept.
     pub conditions: Mutex<Option<Conditions>>,
     pub conditions_path: PathBuf,
+    /// The operator's database, once opened: the logs in it are chosen from.
+    pub database: Mutex<Option<Database>>,
+    /// Where a first database goes, in the Documents folder.
+    pub documents_dir: PathBuf,
     pub qrz: Qrz,
     pub cluster: Cluster,
 }
 
 impl AppState {
-    pub fn new(config_dir: &Path) -> Self {
+    pub fn new(config_dir: &Path, documents_dir: &Path) -> Self {
         let contest_dir = config_dir.join("contests");
         let (defs, errors) = contest::load_with_lists(Some(&contest_dir), Some(config_dir));
         let settings_path = config_dir.join("settings.json");
@@ -156,6 +166,8 @@ impl AppState {
             dxped_path,
             conditions: Mutex::new(std::fs::read(&conditions_path).ok().and_then(|b| conditions::parse(&dxped::decode(&b)))),
             conditions_path,
+            database: Mutex::new(None),
+            documents_dir: documents_dir.to_path_buf(),
             qrz: Qrz::default(),
             pending_open: Mutex::new(None),
             cluster: Cluster::default(),
@@ -181,9 +193,9 @@ impl AppState {
         Ok(self.find_contest(&setup.contest_id)?.prepare(setup))
     }
 
-    fn remember_log(&self, path: &Path) {
+    fn remember_database(&self, path: &Path) {
         let mut s = self.settings.lock().unwrap();
-        s.last_log = Some(path.display().to_string());
+        s.database = Some(path.display().to_string());
         let _ = s.save(&self.settings_path);
     }
 }
@@ -218,7 +230,10 @@ pub enum Logged {
 
 #[derive(Serialize)]
 pub struct LogView {
+    /// Which log it is: the database and the log's number in it.
     path: String,
+    /// The log's name in the database.
+    name: String,
     setup: LogSetup,
     contest: ContestDef,
     qsos: Vec<QsoRow>,
@@ -425,7 +440,8 @@ fn view(log: &mut OpenLog, cty: &Cty) -> LogView {
     let log = &*log;
     let qsos = rows(log, cty, &log.eval.as_ref().unwrap().results);
     LogView {
-        path: log.path.display().to_string(),
+        path: format!("{}#{}", log.path.display(), log.log_id),
+        name: log.name.clone(),
         setup: log.setup.clone(),
         contest: log.def.clone(),
         qsos,
@@ -533,52 +549,145 @@ pub fn save_settings(state: State<AppState>, settings: Settings) -> CmdResult<()
     Ok(())
 }
 
-#[tauri::command]
-pub fn new_log(state: State<AppState>, path: String, setup: LogSetup) -> CmdResult<LogView> {
+/// Open the log `id` of the open database, making it the log being worked on.
+fn start_log(state: &AppState, db: &Database, id: i64) -> CmdResult<LogView> {
+    let (store, setup, name) = db.open_log(id)?;
     let def = state.contest_for(&setup)?;
-    let path = PathBuf::from(path);
-    let store = Store::create(&path, &setup)?;
-    let mut log = OpenLog::new(path.clone(), store, setup, def, Vec::new());
-    let v = view(&mut log, &state.cty.lock().unwrap());
-    *state.log.lock().unwrap() = Some(log);
-    state.remember_log(&path);
-    Ok(v)
-}
-
-#[tauri::command]
-pub fn open_log(state: State<AppState>, path: String) -> CmdResult<LogView> {
-    let path = PathBuf::from(path);
-    let (store, setup) = Store::open(&path)?;
-    let def = state.contest_for(&setup)?;
-    if store.upgraded_from.is_some_and(|v| v < 2)
-        && def.has_field(ExchField::Number)
-        && !def.has_field(ExchField::Serial)
-    {
-        store.move_numbers_to_exch()?;
-    }
     let qsos = store.qsos()?;
-    let mut log = OpenLog::new(path.clone(), store, setup, def, qsos);
+    let mut log = OpenLog::new(db.path().to_path_buf(), id, name, store, setup, def, qsos);
     let cty = state.cty.lock().unwrap();
     log.fill_in_countries(&cty)?;
     let v = view(&mut log, &cty);
     drop(cty);
     *state.log.lock().unwrap() = Some(log);
-    state.remember_log(&path);
     Ok(v)
+}
+
+/// What the start screen and the log chooser need to know.
+#[derive(Serialize)]
+pub struct DatabaseState {
+    /// The open database, if any, and the logs in it, most recently used first.
+    path: Option<String>,
+    logs: Vec<LogInfo>,
+    /// Where a first database goes: Documents/QSOXchange/QSOXchange.qsodb.
+    default_path: String,
+    /// The database used last time, offered for opening.
+    last_path: Option<String>,
+    /// A single-log file from before databases (the last log open then), offered
+    /// for importing. Only its name is looked at: the file isn't touched.
+    previous_log: Option<String>,
+}
+
+fn default_database_path(state: &AppState) -> PathBuf {
+    state.documents_dir.join("QSOXchange").join("QSOXchange.qsodb")
+}
+
+fn database_state_of(state: &AppState) -> CmdResult<DatabaseState> {
+    let db = state.database.lock().unwrap();
+    let settings = state.settings.lock().unwrap();
+    Ok(DatabaseState {
+        path: db.as_ref().map(|d| d.path().display().to_string()),
+        logs: db.as_ref().map(|d| d.logs()).transpose()?.unwrap_or_default(),
+        default_path: default_database_path(state).display().to_string(),
+        last_path: settings.database.clone(),
+        previous_log: settings.last_log.clone(),
+    })
+}
+
+#[tauri::command]
+pub fn database_status(state: State<AppState>) -> CmdResult<DatabaseState> {
+    database_state_of(&state)
+}
+
+/// Open the database at `path` (the default place if none), making it first if
+/// `create` is set and there isn't one. Any log open is closed.
+#[tauri::command]
+pub fn database_open(state: State<AppState>, path: Option<String>, create: bool) -> CmdResult<DatabaseState> {
+    let path = path.map(PathBuf::from).unwrap_or_else(|| default_database_path(&state));
+    let db = if create && !path.exists() { Database::create(&path)? } else { Database::open(&path)? };
+    *state.log.lock().unwrap() = None;
+    *state.database.lock().unwrap() = Some(db);
+    state.remember_database(&path);
+    database_state_of(&state)
+}
+
+/// A new log in the open database, opened.
+#[tauri::command]
+pub fn log_create(state: State<AppState>, name: String, setup: LogSetup) -> CmdResult<LogView> {
+    state.contest_for(&setup)?;
+    let guard = state.database.lock().unwrap();
+    let db = guard.as_ref().ok_or("Open your database first")?;
+    let id = db.create_log(&name, &setup)?;
+    start_log(&state, db, id)
+}
+
+#[tauri::command]
+pub fn log_open(state: State<AppState>, id: i64) -> CmdResult<LogView> {
+    let guard = state.database.lock().unwrap();
+    let db = guard.as_ref().ok_or("Open your database first")?;
+    start_log(&state, db, id)
+}
+
+#[tauri::command]
+pub fn log_rename(state: State<AppState>, id: i64, name: String) -> CmdResult<Vec<LogInfo>> {
+    let guard = state.database.lock().unwrap();
+    let db = guard.as_ref().ok_or("Open your database first")?;
+    db.rename_log(id, &name)?;
+    if let Some(log) = state.log.lock().unwrap().as_mut().filter(|l| l.log_id == id) {
+        log.name = name.trim().to_string();
+    }
+    db.logs()
+}
+
+/// Take a log out of the list; its contacts stay in the file. If it's the one
+/// being worked on, it's closed.
+#[tauri::command]
+pub fn log_delete(state: State<AppState>, id: i64) -> CmdResult<Vec<LogInfo>> {
+    let guard = state.database.lock().unwrap();
+    let db = guard.as_ref().ok_or("Open your database first")?;
+    db.delete_log(id)?;
+    let mut open = state.log.lock().unwrap();
+    if open.as_ref().is_some_and(|l| l.log_id == id) {
+        *open = None;
+    }
+    db.logs()
+}
+
+#[derive(Serialize)]
+pub struct Imported {
+    id: i64,
+    name: String,
+    database: DatabaseState,
+}
+
+/// Add a single-log `.qsox` file (or an OpenVKCL `.ovkcl` log) to the open
+/// database as a new log. The file is left exactly as it was.
+#[tauri::command]
+pub fn log_import(state: State<AppState>, path: String) -> CmdResult<Imported> {
+    let (id, name) = {
+        let mut guard = state.database.lock().unwrap();
+        let db = guard.as_mut().ok_or("Open your database first")?;
+        db.import_file(Path::new(&path), |setup| {
+            state
+                .contest_for(setup)
+                .is_ok_and(|def| def.has_field(ExchField::Number) && !def.has_field(ExchField::Serial))
+        })?
+    };
+    {
+        // The last log from before databases is now in it: stop offering it.
+        let mut s = state.settings.lock().unwrap();
+        if s.last_log.as_deref() == Some(path.as_str()) {
+            s.last_log = None;
+            let _ = s.save(&state.settings_path);
+        }
+    }
+    Ok(Imported { id, name, database: database_state_of(&state)? })
 }
 
 /// The log the system asked QSOXchange to open, if any, once.
 #[tauri::command]
 pub fn take_pending_open(state: State<AppState>) -> Option<String> {
     state.pending_open.lock().unwrap().take()
-}
-
-/// Make a QSOXchange copy of an OpenVKCL log at `to`, and open it. The
-/// OpenVKCL log is left as it was.
-#[tauri::command]
-pub fn convert_openvkcl_log(state: State<AppState>, from: String, to: String) -> CmdResult<LogView> {
-    Store::convert_openvkcl(Path::new(&from), Path::new(&to))?;
-    open_log(state, to)
 }
 
 #[tauri::command]
@@ -1500,8 +1609,10 @@ mod tests {
         };
         let dir = std::env::temp_dir().join(format!("qsoxchange-cmd-{}-{}", std::process::id(), calls.join("")));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("log.ovkcl");
-        let mut store = Store::create(&path, &setup).unwrap();
+        let path = dir.join("test.qsodb");
+        let db = Database::create(&path).unwrap();
+        let id = db.create_log("Test", &setup).unwrap();
+        let (mut store, _, _) = db.open_log(id).unwrap();
         let mut qsos: Vec<Qso> = calls
             .iter()
             .enumerate()
@@ -1525,7 +1636,7 @@ mod tests {
             })
             .collect();
         store.insert_all(&mut qsos).unwrap();
-        OpenLog::new(path, store, setup, def, qsos)
+        OpenLog::new(path, id, "Test".into(), store, setup, def, qsos)
     }
 
     fn ids(c: &Changed) -> (Vec<(String, bool)>, Option<i64>) {

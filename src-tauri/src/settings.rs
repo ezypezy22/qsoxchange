@@ -28,6 +28,9 @@ pub struct Settings {
     pub cluster: ClusterConfig,
     pub clublog: ClubLogConfig,
     pub chat: ChatConfig,
+    /// The database used last time.
+    pub database: Option<String>,
+    /// The log open before databases (a single file), until it's been imported.
     pub last_log: Option<String>,
 }
 

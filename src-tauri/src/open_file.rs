@@ -19,7 +19,7 @@ pub const EVENT: &str = "open-file";
 pub fn log_path_in(args: impl IntoIterator<Item = String>) -> Option<String> {
     args.into_iter().find(|a| {
         let a = a.to_ascii_lowercase();
-        a.ends_with(".qsox") || a.ends_with(".ovkcl")
+        a.ends_with(".qsodb") || a.ends_with(".qsox") || a.ends_with(".ovkcl")
     })
 }
 
@@ -48,6 +48,7 @@ mod tests {
         assert_eq!(log_path_in(args(&["--flag", "/logs/Field Day.qsox"])).as_deref(), Some("/logs/Field Day.qsox"));
         assert_eq!(log_path_in(args(&[r"C:\Logs\LOGBOOK.QSOX"])).as_deref(), Some(r"C:\Logs\LOGBOOK.QSOX"));
         assert_eq!(log_path_in(args(&["/logs/old.ovkcl"])).as_deref(), Some("/logs/old.ovkcl"));
+        assert_eq!(log_path_in(args(&["/Users/me/Documents/QSOXchange/QSOXchange.qsodb"])).as_deref(), Some("/Users/me/Documents/QSOXchange/QSOXchange.qsodb"));
         assert_eq!(log_path_in(args(&["-psn_0_123", "notes.txt"])), None);
         assert_eq!(log_path_in(Vec::new()), None);
     }

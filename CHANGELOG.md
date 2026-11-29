@@ -9,6 +9,34 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **One database for all your logs**, as N1MM does. Each operator has a single
+  `.qsodb` file (by default `Documents/QSOXchange/QSOXchange.qsodb`) holding every
+  log: everyday logging and each contest get a log of their own in it. Starting
+  QSOXchange asks you to open your database (or make it, the first time), then to
+  choose a log from a list showing each log's name, type, station, number of
+  contacts and when it was last used. Logs can be renamed and deleted there
+  (deleted ones, like deleted contacts, stay in the file). New logs are given a
+  name and made in the database, with no save dialog.
+- **Import log file…** adds a single-log `.qsox` file, or an OpenVKCL `.ovkcl`
+  log, to the database as a new log, deleted contacts included. The file is read
+  from a copy and left exactly as it was. The log you had open last is offered
+  for import the first time. Double-clicking a `.qsox` or `.ovkcl` file imports it;
+  double-clicking a `.qsodb` opens that database.
+- Arriving in a signal report field puts the mode's usual report there (59 on
+  phone, 599 on CW and RTTY), selected so typing replaces it. A report you
+  haven't changed follows the mode; modes with dB reports (FT8) stay empty.
+- In the log table, click a contact to select it: the arrow keys move one
+  contact at a time (Page Up and Down, Home and End too), Enter edits it, and
+  Delete removes it after asking once more.
+
+### Changed
+
+- Opening a log, creating one and converting an OpenVKCL log no longer go through
+  file dialogs; they work on the database. The file types are `.qsodb` for your
+  database and `.qsox` for single log files, now only imported.
+
 ## [26.11.2] - 2026-11-29
 
 ### Added

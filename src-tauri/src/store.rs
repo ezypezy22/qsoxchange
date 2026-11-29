@@ -4,19 +4,21 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::path::Path;
 
-/// Written into new log files.
-const APP_TAG: &str = "qsoxchange";
+/// Single-log `.qsox` files: what QSOXchange used before databases. They are only
+/// read now, to import them (`db::Database::import_file`).
+/// Written into those files.
+pub(crate) const APP_TAG: &str = "qsoxchange";
 /// Log files from OpenVKCL, which QSOXchange was forked from. They aren't opened
 /// directly but converted into a QSOXchange copy (`convert_openvkcl`).
-const OPENVKCL_TAG: &str = "openvkcl";
+pub(crate) const OPENVKCL_TAG: &str = "openvkcl";
 /// The error for opening an OpenVKCL log, which the UI recognises to offer converting it.
-pub const IS_OPENVKCL_LOG: &str =
-    "This is an OpenVKCL log: open it with Open log… to make a QSOXchange copy of it";
+pub const IS_OPENVKCL_LOG: &str = "This is an OpenVKCL log: import it into your database to keep using it";
 /// Raised only when older versions can't safely use the file. Columns that older
 /// versions can ignore (they read and write only their own, and new ones have
 /// defaults) are added without raising it; see `DETAIL_COLUMNS`.
 const SCHEMA_VERSION: i64 = 2;
 
+#[cfg(test)]
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -54,7 +56,7 @@ CREATE TABLE IF NOT EXISTS qso (
 CREATE INDEX IF NOT EXISTS qso_call ON qso(call);
 ";
 
-const COLUMNS: &str = "id, time, call, band, mode, freq_khz, sent_rst, sent_nr, sent_locator, \
+pub(crate) const COLUMNS: &str = "id, time, call, band, mode, freq_khz, sent_rst, sent_nr, sent_locator, \
                        rcvd_rst, rcvd_nr, rcvd_locator, operator, sent_exch, rcvd_exch, \
                        name, qth, comment, dxcc, qsl_sent, qsl_rcvd, lotw_sent, lotw_rcvd, \
                        eqsl_sent, eqsl_rcvd, adif";
@@ -79,6 +81,7 @@ const DETAIL_COLUMNS: &[(&str, &str)] = &[
 /// columns; those files are version 2 files that older versions can open.
 const DETAIL_TEST_VERSION: i64 = 3;
 
+#[cfg(test)]
 const INSERT: &str = "INSERT INTO qso (time, call, band, mode, freq_khz, sent_rst, sent_nr, sent_locator,
                                        rcvd_rst, rcvd_nr, rcvd_locator, operator, sent_exch, rcvd_exch,
                                        name, qth, comment, dxcc, qsl_sent, qsl_rcvd, lotw_sent, lotw_rcvd,
@@ -92,15 +95,15 @@ pub struct Store {
     pub upgraded_from: Option<i64>,
 }
 
-fn err(e: impl std::fmt::Display) -> String {
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn time_str(t: &DateTime<Utc>) -> String {
+pub(crate) fn time_str(t: &DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn row_to_qso(row: &Row) -> rusqlite::Result<Qso> {
+pub(crate) fn row_to_qso(row: &Row) -> rusqlite::Result<Qso> {
     let time: String = row.get(1)?;
     let time = DateTime::parse_from_rfc3339(&time)
         .map(|t| t.with_timezone(&Utc))
@@ -137,7 +140,7 @@ fn row_to_qso(row: &Row) -> rusqlite::Result<Qso> {
     })
 }
 
-fn adif_json(d: &QsoDetails) -> String {
+pub(crate) fn adif_json(d: &QsoDetails) -> String {
     if d.adif.is_empty() {
         String::new()
     } else {
@@ -145,6 +148,7 @@ fn adif_json(d: &QsoDetails) -> String {
     }
 }
 
+#[cfg(test)]
 fn insert_with(conn: &Connection, q: &Qso) -> rusqlite::Result<i64> {
     let d = &q.details;
     conn.execute(
@@ -180,6 +184,7 @@ fn insert_with(conn: &Connection, q: &Qso) -> rusqlite::Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+#[cfg(test)]
 fn update_with(conn: &Connection, q: &Qso) -> Result<(), String> {
     let n = conn
         .execute(
@@ -227,6 +232,7 @@ fn update_with(conn: &Connection, q: &Qso) -> Result<(), String> {
 }
 
 impl Store {
+    #[cfg(test)]
     pub fn create(path: &Path, setup: &LogSetup) -> Result<Self, String> {
         if path.exists() {
             std::fs::remove_file(path).map_err(err)?;
@@ -307,34 +313,53 @@ impl Store {
         Ok(())
     }
 
-    /// Copy an OpenVKCL log to `to` as a QSOXchange log, leaving the original as
-    /// it was. Anything already at `to` is replaced (the save dialog has asked).
-    pub fn convert_openvkcl(from: &Path, to: &Path) -> Result<(), String> {
-        if from == to {
-            return Err("Save the QSOXchange copy under a new name: the OpenVKCL log is kept as it is".into());
-        }
+    /// Every contact, deleted ones too (marked), for importing a log whole.
+    fn qsos_with_deleted(&self) -> Result<Vec<(Qso, bool)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT {COLUMNS}, deleted FROM qso ORDER BY time, id"))
+            .map_err(err)?;
+        stmt.query_map([], |r| Ok((row_to_qso(r)?, r.get::<_, i64>(26)? != 0)))
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)
+    }
+
+    /// Read a single-log `.qsox` (or OpenVKCL `.ovkcl`) file: its setup and contacts.
+    /// Everything is done on a copy at `scratch`, so the file itself is left exactly
+    /// as it was, even when it's an older version that needs upgrading to be read.
+    /// Deleted contacts come too, marked, so a mistaken delete can still be recovered.
+    /// `move_numbers` says whether a version 1 file's numbers go in the exchange.
+    pub fn read_single_log(
+        from: &Path,
+        scratch: &Path,
+        move_numbers: impl Fn(&LogSetup) -> bool,
+    ) -> Result<(LogSetup, Vec<(Qso, bool)>), String> {
         let conn = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("{}: {e}", from.display()))?;
         let tag: Option<String> = conn
             .query_row("SELECT value FROM meta WHERE key = 'app'", [], |r| r.get(0))
             .optional()
-            .map_err(|_| "Not an OpenVKCL log file".to_string())?;
+            .map_err(|_| "That isn't a QSOXchange or OpenVKCL log file".to_string())?;
         match tag.as_deref() {
-            Some(OPENVKCL_TAG) => {}
-            Some(APP_TAG) => return Err("That's already a QSOXchange log: open it with Open log".into()),
-            _ => return Err("Not an OpenVKCL log file".into()),
+            Some(APP_TAG) | Some(OPENVKCL_TAG) => {}
+            Some("qsoxchange-db") => return Err("That's a database, not a single log: open it as your database".into()),
+            _ => return Err("That isn't a QSOXchange or OpenVKCL log file".into()),
         }
-        if to.exists() {
-            std::fs::remove_file(to).map_err(|e| format!("{}: {e}", to.display()))?;
-        }
-        // A consistent copy of the whole database, whatever state its journal is in.
-        conn.execute("VACUUM INTO ?1", [to.to_string_lossy()])
-            .map_err(|e| format!("Copying {}: {e}", from.display()))?;
+        // A consistent copy of the whole file, whatever state its journal is in.
+        conn.execute("VACUUM INTO ?1", [scratch.to_string_lossy()])
+            .map_err(|e| format!("Reading {}: {e}", from.display()))?;
         drop(conn);
-        let copy = Connection::open(to).map_err(err)?;
-        copy.execute("UPDATE meta SET value = ?1 WHERE key = 'app'", [APP_TAG])
+        Connection::open(scratch)
+            .map_err(err)?
+            .execute("UPDATE meta SET value = ?1 WHERE key = 'app'", [APP_TAG])
             .map_err(err)?;
-        Ok(())
+        let (store, setup) = Store::open(scratch)?;
+        if store.upgraded_from.is_some_and(|v| v < 2) && move_numbers(&setup) {
+            store.move_numbers_to_exch()?;
+        }
+        let qsos = store.qsos_with_deleted()?;
+        Ok((setup, qsos))
     }
 
     fn meta(&self, key: &str) -> Result<Option<String>, String> {
@@ -366,6 +391,7 @@ impl Store {
             .map_err(err)
     }
 
+    #[cfg(test)]
     pub fn save_setup(&self, setup: &LogSetup) -> Result<(), String> {
         self.set_meta("setup", &serde_json::to_string(setup).map_err(err)?)
     }
@@ -383,11 +409,13 @@ impl Store {
             .map_err(err)
     }
 
+    #[cfg(test)]
     pub fn insert(&self, q: &Qso) -> Result<i64, String> {
         insert_with(&self.conn, q).map_err(err)
     }
 
     /// Insert many contacts in one transaction, setting each one's id.
+    #[cfg(test)]
     pub fn insert_all(&mut self, qsos: &mut [Qso]) -> Result<(), String> {
         let tx = self.conn.transaction().map_err(err)?;
         for q in qsos.iter_mut() {
@@ -396,11 +424,13 @@ impl Store {
         tx.commit().map_err(err)
     }
 
+    #[cfg(test)]
     pub fn update(&self, q: &Qso) -> Result<(), String> {
         update_with(&self.conn, q)
     }
 
     /// Save changes to many contacts in one transaction.
+    #[cfg(test)]
     pub fn update_all(&mut self, qsos: &[Qso]) -> Result<(), String> {
         let tx = self.conn.transaction().map_err(err)?;
         for q in qsos {
@@ -410,6 +440,7 @@ impl Store {
     }
 
     /// Store DXCC numbers worked out for existing contacts, in one transaction.
+    #[cfg(test)]
     pub fn set_dxcc(&mut self, numbers: &[(i64, u32)]) -> Result<(), String> {
         let tx = self.conn.transaction().map_err(err)?;
         for (id, dxcc) in numbers {
@@ -420,6 +451,7 @@ impl Store {
     }
 
     /// Deleted contacts stay in the file so a mistaken delete can be recovered.
+    #[cfg(test)]
     pub fn delete(&self, id: i64) -> Result<(), String> {
         self.conn
             .execute("UPDATE qso SET deleted = 1 WHERE id = ?1", [id])
@@ -432,33 +464,6 @@ impl Store {
 mod tests {
     use super::*;
 
-    #[test]
-    fn openvkcl_logs_are_converted_not_opened() {
-        let dir = std::env::temp_dir().join(format!("qsoxchange-convert-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let old = dir.join("logbook.ovkcl");
-        let new = dir.join("logbook.qsox");
-        let setup: LogSetup = serde_json::from_str(
-            r#"{"contest_id":"wia-rd","start":"2026-08-15T03:00:00Z","station":{"callsign":"VK2YI"}}"#,
-        )
-        .unwrap();
-        // An OpenVKCL log, as OpenVKCL writes it.
-        let store = Store::create(&old, &setup).unwrap();
-        store.set_meta("app", OPENVKCL_TAG).unwrap();
-        drop(store);
-
-        assert_eq!(Store::open(&old).err().as_deref(), Some(IS_OPENVKCL_LOG));
-        assert!(Store::convert_openvkcl(&old, &old).is_err());
-        Store::convert_openvkcl(&old, &new).unwrap();
-        let (_, loaded) = Store::open(&new).unwrap();
-        assert_eq!(loaded.station.callsign, "VK2YI");
-        // The OpenVKCL log is left as it was.
-        assert_eq!(Store::open(&old).err().as_deref(), Some(IS_OPENVKCL_LOG));
-        // Converting it again replaces the copy; a QSOXchange log isn't converted.
-        Store::convert_openvkcl(&old, &new).unwrap();
-        assert!(Store::convert_openvkcl(&new, &dir.join("again.qsox")).is_err());
-        std::fs::remove_dir_all(dir).ok();
-    }
     use crate::model::Station;
     use chrono::TimeZone;
 

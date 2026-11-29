@@ -6,6 +6,7 @@ mod commands;
 mod conditions;
 mod confirm;
 mod contest;
+mod db;
 mod dxcc;
 mod dxped;
 mod export;
@@ -51,7 +52,8 @@ pub fn run() {
             if migrate::from_openvkcl(&config_dir) {
                 eprintln!("copied settings from OpenVKCL into {}", config_dir.display());
             }
-            let state = AppState::new(&config_dir);
+            let documents = app.path().document_dir().unwrap_or_else(|_| config_dir.clone());
+            let state = AppState::new(&config_dir, &documents);
             for e in state.contest_errors.lock().unwrap().iter() {
                 eprintln!("contest definition error: {e}");
             }
@@ -96,9 +98,13 @@ pub fn run() {
             commands::list_contests,
             commands::get_settings,
             commands::save_settings,
-            commands::new_log,
-            commands::open_log,
-            commands::convert_openvkcl_log,
+            commands::database_status,
+            commands::database_open,
+            commands::log_create,
+            commands::log_rename,
+            commands::log_delete,
+            commands::log_import,
+            commands::log_open,
             commands::take_pending_open,
             commands::close_log,
             commands::get_log,

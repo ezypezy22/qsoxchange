@@ -25,7 +25,7 @@
     settings: Settings;
     tab?: "log" | SettingsSection;
     /** The log's checked setup (none without a log), and the lookup settings (none for a new log). */
-    onsave: (setup: LogSetup | null, lookups: Lookups | null) => void;
+    onsave: (setup: LogSetup | null, lookups: Lookups | null, name: string) => void;
     onlogchange: (view: LogView) => void;
     onctychange?: () => void;
     oncodeschange?: () => void;
@@ -44,6 +44,16 @@
   ]);
 
   let form = $state<LogSetupForm>();
+  /** A new log's name in the database; blank takes a suggested one. */
+  let logName = $state("");
+
+  /** A name worked out from the contest and year, e.g. "CQWW CW 2026". */
+  function suggestedName(setup: LogSetup): string {
+    const c = contests.find((c) => c.id === setup.contest_id);
+    if (c?.general) return c.name;
+    const year = new Date(setup.start).getUTCFullYear();
+    return `${c?.generic ? setup.generic.name || c.name : (c?.name ?? setup.contest_id)} ${year}`;
+  }
   let qrz = $state(untrack(() => $state.snapshot(settings.qrz)) as QrzConfig);
   let cluster = $state(untrack(() => $state.snapshot(settings.cluster)) as ClusterConfig);
   let clublog = $state(untrack(() => $state.snapshot(settings.clublog)) as ClubLogConfig);
@@ -67,7 +77,7 @@
           chat: { ...($state.snapshot(chat) as ChatConfig), server: chat.server.trim() },
         }
       : null;
-    onsave(setup, lookups);
+    onsave(setup, lookups, logName.trim() || (setup ? suggestedName(setup) : ""));
   }
 </script>
 
@@ -84,6 +94,17 @@
   <div class="pane">
     {#if log}
       <div hidden={tab !== "log"}>
+        {#if log.isNew}
+          <label class="logname">
+            Log name
+            <input
+              bind:value={logName}
+              maxlength="80"
+              placeholder="Leave blank for a name made from the contest and year"
+              autocomplete="off"
+            />
+          </label>
+        {/if}
         <LogSetupForm bind:this={form} {contests} initial={log.initial} isNew={log.isNew} />
       </div>
     {/if}
@@ -112,6 +133,13 @@
 </Modal>
 
 <style>
+  .logname {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 0.85rem;
+    margin-bottom: 12px;
+  }
   .tabs {
     display: flex;
     gap: 4px;

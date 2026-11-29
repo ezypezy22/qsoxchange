@@ -31,11 +31,23 @@
     "homepage": "https://github.com/ezypezy22/qsoxchange",
     "fileAssociations": [
       {
-        "ext": ["qsox"],
-        "name": "QSOXchange log",
-        "description": "QSOXchange log",
+        "ext": ["qsodb"],
+        "name": "QSOXchange database",
+        "description": "QSOXchange database",
         "role": "Editor",
         "rank": "Owner",
+        "mimeType": "application/x-qsoxchange-database",
+        "exportedType": {
+          "identifier": "com.qsoxchange.database",
+          "conformsTo": ["public.database", "public.data"]
+        }
+      },
+      {
+        "ext": ["qsox"],
+        "name": "QSOXchange log file",
+        "description": "QSOXchange log file (single log, imported into your database)",
+        "role": "Editor",
+        "rank": "Default",
         "mimeType": "application/x-qsoxchange-log",
         "exportedType": {
           "identifier": "com.qsoxchange.log",

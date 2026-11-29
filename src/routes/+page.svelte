@@ -33,6 +33,7 @@
     type Settings,
     type ClusterConfig,
     type ClubLogConfig,
+    type DatabaseState,
     type ClusterStatus,
     type Spot,
   } from "$lib/api";
@@ -53,35 +54,19 @@
   import AdifDialog from "$lib/components/AdifDialog.svelte";
   import Brand from "$lib/components/Brand.svelte";
   import Clock from "$lib/components/Clock.svelte";
+  import LogChooser from "$lib/components/LogChooser.svelte";
+  import Modal from "$lib/components/Modal.svelte";
 
-  /** QSOXchange logs are .qsox; OpenVKCL's .ovkcl logs are converted, not opened. */
-  const LOG_FILTER = [{ name: "QSOXchange log", extensions: ["qsox"] }];
-  const SAVE_FILTER = LOG_FILTER;
-  const OPENVKCL_FILTER = [{ name: "OpenVKCL log", extensions: ["ovkcl"] }];
-  /** The log that was open last time, offered on the start screen. */
-  let lastLog = $state<string | null>(null);
-
-  async function reopenLast() {
-    const path = lastLog;
-    if (!path) return;
-    try {
-      setView(await api.openLog(path));
-      lastLog = null;
-      say("Log opened");
-      refocus();
-    } catch (e) {
-      // Moved or deleted since: don't keep offering it.
-      lastLog = null;
-      say(errorText(e), true);
-    }
-  }
-
-  /** Open log also takes OpenVKCL logs, and offers to convert them. */
-  // One filter, so Windows and Linux dialogs show both kinds without choosing.
-  const OPEN_FILTER = [{ name: "QSOXchange or OpenVKCL log", extensions: ["qsox", "ovkcl"] }];
-  const isOpenvkclLog = (path: string) => path.toLowerCase().endsWith(".ovkcl");
-  /** An OpenVKCL log waiting to be converted: the last log OpenVKCL had open. */
-  let openvkclLog = $state<string | null>(null);
+  /** The operator's database and the logs in it: the start screen and the chooser show these. */
+  let database = $state<DatabaseState | null>(null);
+  /** The log chooser, over a log that's open. */
+  let chooserDialog = $state(false);
+  /** A single-log file handed to the app (double-clicked) while no database was open. */
+  let pendingImport = $state<string | null>(null);
+  const DB_FILTER = [{ name: "QSOXchange database", extensions: ["qsodb"] }];
+  const LOG_FILE_FILTER = [{ name: "QSOXchange or OpenVKCL log file", extensions: ["qsox", "ovkcl"] }];
+  const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  const folderName = (p: string) => p.split(/[\\/]/).slice(0, -1).pop() ?? "its folder";
 
   let contests = $state<ContestDef[]>([]);
   let contestErrors = $state<string[]>([]);
@@ -296,22 +281,18 @@
         rig = await api.rigStatus();
         clusterStatus = await api.clusterStatus();
         spots = await api.clusterSpots();
+        database = await api.databaseStatus();
         const current = await api.getLog();
         const handed = await api.takePendingOpen();
         if (handed) {
-          // A log double-clicked to start QSOXchange comes before the last one.
+          // A file double-clicked to start QSOXchange comes first.
           await openPath(handed);
         } else if (current) {
           setView(current);
-        } else if (settings.last_log && isOpenvkclLog(settings.last_log)) {
-          // Settings brought across from OpenVKCL: offer to convert its log.
-          openvkclLog = settings.last_log;
-        } else if (settings.last_log) {
-          // Offered on the start screen rather than opened here: the log is usually
-          // in Documents, and macOS asks before an app touches that folder, which
-          // should happen when you choose to open it, not unexplained at launch.
-          lastLog = settings.last_log;
         }
+        // Otherwise the start screen: the database, then the log in it, are chosen
+        // there, not opened here. They're usually in Documents, and macOS asks
+        // before an app touches that folder, which should happen when you choose.
         refocus();
       } catch (e) {
         say(errorText(e), true);
@@ -412,36 +393,108 @@
     return path.toLowerCase().endsWith(`.${ext}`) ? path : `${path}.${ext}`;
   }
 
-  async function createLog(setup: LogSetup) {
-    const year = new Date(setup.start).getUTCFullYear();
-    const call = setup.station.callsign.replace(/\//g, "_");
-    const chosen = contests.find((c) => c.id === setup.contest_id);
-    const isGeneral = chosen?.general;
-    const genericName = chosen?.generic ? setup.generic.name.replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") : "";
-    const path = await save({
-      title: "Save new log as",
-      defaultPath: isGeneral
-        ? `logbook-${call}.qsox`
-        : `${genericName || setup.contest_id}-${year}-${call}.qsox`,
-      filters: SAVE_FILTER,
-    });
-    if (!path) return;
+  /** The database state again, e.g. after a log is renamed or imported. */
+  async function refreshDatabase() {
+    database = await api.databaseStatus();
+  }
+
+  /** Open a database (the default place if none; made first if `create`), then the chooser follows. */
+  async function openDatabase(path: string | null, create: boolean) {
     try {
-      setView(await api.newLog(withExt(path, "qsox"), setup));
-      setupDialog = null;
-      if (settings) {
-        settings.station = { ...setup.station };
-        await api.saveSettings($state.snapshot(settings) as Settings);
+      database = await api.databaseOpen(path, create);
+      view = null;
+      say(create && !path ? "Your database is ready" : "Database opened");
+      if (pendingImport) {
+        // A log file was double-clicked before the database was open.
+        const file = pendingImport;
+        pendingImport = null;
+        await importLog(file);
       }
-      say("Log created");
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  async function pickDatabase() {
+    const path = await open({ title: "Open your database", filters: DB_FILTER, multiple: false, directory: false });
+    if (path) await openDatabase(path, false);
+  }
+
+  async function createDatabaseElsewhere() {
+    const path = await save({ title: "Create a database", defaultPath: "QSOXchange.qsodb", filters: DB_FILTER });
+    if (path) await openDatabase(withExt(path, "qsodb"), true);
+  }
+
+  async function openLogById(id: number) {
+    try {
+      setView(await api.logOpen(id));
+      chooserDialog = false;
+      await refreshDatabase();
+      say("Log opened");
       refocus();
     } catch (e) {
       say(errorText(e), true);
     }
   }
 
-  async function saveSetup(setup: LogSetup) {
-    if (setupDialog?.log?.isNew) return createLog(setup);
+  async function createLog(setup: LogSetup, name: string) {
+    try {
+      setView(await api.logCreate(name, setup));
+      setupDialog = null;
+      chooserDialog = false;
+      if (settings) {
+        settings.station = { ...setup.station };
+        await api.saveSettings($state.snapshot(settings) as Settings);
+      }
+      await refreshDatabase();
+      say(`Log “${name}” created`);
+      refocus();
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  /** Add a single-log file to the database as a new log, and open it. */
+  async function importLog(path: string) {
+    try {
+      const done = await api.logImport(path);
+      database = done.database;
+      say(`Imported ${fileName(path)}; the file itself is unchanged`);
+      await openLogById(done.id);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  async function importFile() {
+    const path = await open({ title: "Import a log file", filters: LOG_FILE_FILTER, multiple: false, directory: false });
+    if (path) await importLog(path);
+  }
+
+  async function renameLog(id: number, name: string) {
+    try {
+      await api.logRename(id, name);
+      await refreshDatabase();
+      if (view && view.path.endsWith(`#${id}`)) setView((await api.getLog()) ?? view);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  async function deleteLog(id: number) {
+    try {
+      const closing = !!view && view.path.endsWith(`#${id}`);
+      await api.logDelete(id);
+      if (closing) view = null;
+      await refreshDatabase();
+      say("Log removed from the list; its contacts stay in the database file");
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  async function saveSetup(setup: LogSetup, name: string) {
+    if (setupDialog?.log?.isNew) return createLog(setup, name);
     try {
       setView(await api.updateSetup(setup));
       setupDialog = null;
@@ -464,52 +517,32 @@
     }
   }
 
-  /** Open a log the system handed over: a .qsox, or an OpenVKCL log to convert. */
-  async function openPath(path: string) {
-    if (isOpenvkclLog(path)) {
-      openvkclLog = path;
-      if (view) await convertOpenvkcl(path);
+  /** The Open log button: choose from the database's logs, opening the database first if need be. */
+  async function openLog() {
+    if (!database?.path) {
+      if (database?.last_path) return openDatabase(database.last_path, false);
+      return pickDatabase();
+    }
+    chooserDialog = true;
+  }
+
+  /** New log: it goes in the database, so that has to be open. */
+  function newLog() {
+    if (!database?.path) {
+      say("Open your database first: the new log is made in it", true);
       return;
     }
-    try {
-      setView(await api.openLog(path));
-      say("Log opened");
-      refocus();
-    } catch (e) {
-      say(errorText(e), true);
-    }
+    setupDialog = { log: { initial: newLogSetup(), isNew: true } };
   }
 
-  async function openLog() {
-    const path = await open({ title: "Open log", filters: OPEN_FILTER, multiple: false, directory: false });
-    if (!path) return;
-    if (isOpenvkclLog(path)) return convertOpenvkcl(path);
-    try {
-      setView(await api.openLog(path));
-      say("Log opened");
-      refocus();
-    } catch (e) {
-      if (errorText(e).startsWith("This is an OpenVKCL log")) return convertOpenvkcl(path);
-      say(errorText(e), true);
-    }
-  }
-
-  /** Copy an OpenVKCL log into a new .qsox log beside it (or where chosen), and open it. */
-  async function convertOpenvkcl(source: string) {
-    const to = await save({
-      title: "Save the QSOXchange copy as",
-      defaultPath: source.replace(/\.ovkcl$/i, ".qsox"),
-      filters: SAVE_FILTER,
-    });
-    if (!to) return;
-    try {
-      setView(await api.convertOpenvkclLog(source, withExt(to, "qsox")));
-      openvkclLog = null;
-      say(`Converted to ${withExt(to, "qsox").split(/[\\/]/).pop()}; the OpenVKCL log is unchanged`);
-      refocus();
-    } catch (e) {
-      say(errorText(e), true);
-    }
+  /** Something the system handed over: a database, or a single-log file to import. */
+  async function openPath(path: string) {
+    const p = path.toLowerCase();
+    if (p.endsWith(".qsodb")) return openDatabase(path, false);
+    if (database?.path) return importLog(path);
+    // A log file with no database open yet: import it once the database is.
+    pendingImport = path;
+    say(`Open or create your database, and ${fileName(path)} will be imported into it`);
   }
 
   async function logQso(input: QsoInput) {
@@ -623,7 +656,7 @@
   }
 
   /** Save the Setup dialog: the lookup settings, then the log's setup. */
-  async function saveSetupDialog(setup: LogSetup | null, lookups: Lookups | null) {
+  async function saveSetupDialog(setup: LogSetup | null, lookups: Lookups | null, name: string) {
     if (lookups && settings) {
       try {
         settings.qrz = lookups.qrz;
@@ -637,7 +670,7 @@
         return;
       }
     }
-    if (setup) return saveSetup(setup);
+    if (setup) return saveSetup(setup, name);
     setupDialog = null;
     refocus();
   }
@@ -670,7 +703,7 @@
     <div class="title">
       <Brand />
       {#if view}
-        <span class="contest">{view.contest.name}</span>
+        <span class="contest" title="The log's name in your database: {view.name}">{view.name}</span>
         <span class="mono call">{view.setup.station.callsign}</span>
       {/if}
     </div>
@@ -707,7 +740,7 @@
   </header>
 
   <nav>
-    <button onclick={() => (setupDialog = { log: { initial: newLogSetup(), isNew: true } })} disabled={!contests.length}>New log</button>
+    <button onclick={newLog} disabled={!contests.length}>New log</button>
     <button onclick={openLog}>Open log</button>
     <button
       onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null })}
@@ -815,36 +848,58 @@
     <section class="welcome">
       <h1><Brand size={52} /></h1>
       <p class="tagline">Contest and DX logging for amateur radio</p>
-      {#if openvkclLog}
-        <div class="convert">
-          <p>
-            Your last log was from OpenVKCL: <strong>{openvkclLog.split(/[\\/]/).pop()}</strong>. QSOXchange makes its
-            own copy to keep using it; the OpenVKCL log stays as it is.
-          </p>
-          <button class="primary" onclick={() => convertOpenvkcl(openvkclLog!)}>Convert to a QSOXchange log…</button>
-        </div>
-      {/if}
-      {#if lastLog && !openvkclLog}
+      {#if !database?.path}
+        <!-- No database open yet: it's opened (or made) here, as the user's own choice, so
+             that macOS asks about the folder when they do it. -->
         <div class="reopen">
-          <button class="primary" onclick={reopenLast} title={lastLog}>
-            Reopen {lastLog.split(/[\\/]/).pop()}
-          </button>
-          <p class="muted small">
-            Your last log, in {lastLog.split(/[\\/]/).slice(0, -1).pop() ?? "its folder"}. macOS may ask whether QSOXchange can use that
-            folder: choose Allow.
-          </p>
+          {#if database?.last_path}
+            <button class="primary" onclick={() => openDatabase(database!.last_path, false)} title={database.last_path}>
+              Open {fileName(database.last_path)}
+            </button>
+            <p class="muted small">
+              Your database, in {folderName(database.last_path)}: all your logs are in it. macOS may ask whether QSOXchange
+              can use that folder: choose Allow.
+            </p>
+          {:else if database}
+            <button class="primary" onclick={() => openDatabase(null, true)}>Create my database</button>
+            <p class="muted small">
+              One file, {database.default_path}, holds all your logs: everyday logging and each contest get a log of their
+              own in it. macOS may ask whether QSOXchange can use your Documents folder: choose Allow.
+            </p>
+          {/if}
+        </div>
+        <div class="actions">
+          <button onclick={pickDatabase}>Open a database…</button>
+          {#if database?.last_path}
+            <button onclick={() => openDatabase(null, true)} title={database.default_path}>Use the default one</button>
+          {/if}
+          <button onclick={createDatabaseElsewhere}>Create one elsewhere…</button>
+        </div>
+        {#if pendingImport}
+          <p class="muted small">{fileName(pendingImport)} will be imported as a log once your database is open.</p>
+        {/if}
+      {:else}
+        <div class="choose">
+          <h2>Choose a log</h2>
+          <LogChooser
+            logs={database.logs}
+            {contests}
+            database={database.path}
+            offer={pendingImport ?? database.previous_log}
+            onopen={openLogById}
+            onnew={newLog}
+            onimport={importFile}
+            onoffer={() => {
+              const f = pendingImport ?? database?.previous_log;
+              pendingImport = null;
+              if (f) importLog(f);
+            }}
+            onrename={renameLog}
+            ondelete={deleteLog}
+            onchange={pickDatabase}
+          />
         </div>
       {/if}
-      <div class="actions">
-        <button
-          class:primary={!lastLog || !!openvkclLog}
-          onclick={() => (setupDialog = { log: { initial: newLogSetup(), isNew: true } })}
-          disabled={!contests.length}
-        >
-          Start a new log
-        </button>
-        <button onclick={openLog}>Open an existing log</button>
-      </div>
       {#if contests.length}
         <p class="muted">Contests: {contests.map((c) => c.name).join(" · ")}</p>
       {/if}
@@ -855,6 +910,29 @@
     </section>
   {/if}
 </div>
+
+{#if chooserDialog && database?.path}
+  <Modal title="Your logs" onclose={() => ((chooserDialog = false), refocus())} wide>
+    <LogChooser
+      logs={database.logs}
+      {contests}
+      database={database.path}
+      current={view ? Number(view.path.split("#").pop()) : null}
+      offer={pendingImport ?? database.previous_log}
+      onopen={openLogById}
+      onnew={() => ((chooserDialog = false), newLog())}
+      onimport={importFile}
+      onoffer={() => {
+        const f = pendingImport ?? database?.previous_log;
+        pendingImport = null;
+        if (f) importLog(f);
+      }}
+      onrename={renameLog}
+      ondelete={deleteLog}
+      onchange={() => ((chooserDialog = false), pickDatabase())}
+    />
+  </Modal>
+{/if}
 
 {#if moveDialog && view}
   <MoveDialog
@@ -1183,15 +1261,15 @@
     letter-spacing: 0.14em;
     font-size: 0.85rem;
   }
-  .convert {
-    max-width: 34rem;
-    padding: 12px 16px;
-    border: 1px solid var(--accent);
-    border-radius: var(--radius);
-    background: var(--panel);
+  .choose {
+    width: min(900px, 94vw);
+    margin-top: 14px;
+    text-align: left;
   }
-  .convert p {
-    margin: 0 0 10px;
+  .choose h2 {
+    margin: 0 0 8px;
+    font-size: 1rem;
+    text-align: center;
   }
   .reopen {
     display: flex;

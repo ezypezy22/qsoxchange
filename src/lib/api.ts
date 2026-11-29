@@ -305,8 +305,45 @@ export interface Score {
   by_band: [string, number][];
 }
 
+/** A log in the operator's database, as the chooser lists it. */
+export interface LogInfo {
+  id: number;
+  name: string;
+  /** The contest or log type, e.g. "general". */
+  contest_id: string;
+  station: string;
+  /** Contacts in it. */
+  qsos: number;
+  created: string;
+  /** When it was last opened. */
+  opened: string | null;
+}
+
+/** What the start screen and the log chooser need: the open database and its logs. */
+export interface DatabaseState {
+  /** The open database, if any. */
+  path: string | null;
+  /** Its logs, most recently used first. */
+  logs: LogInfo[];
+  /** Where a first database goes, in Documents. */
+  default_path: string;
+  /** The database used last time, offered for opening. */
+  last_path: string | null;
+  /** A single-log file from before databases, offered for importing. */
+  previous_log: string | null;
+}
+
+export interface Imported {
+  id: number;
+  name: string;
+  database: DatabaseState;
+}
+
 export interface LogView {
+  /** Which log it is: the database and the log's number in it. */
   path: string;
+  /** The log's name in the database. */
+  name: string;
   setup: LogSetup;
   contest: ContestDef;
   qsos: QsoRow[];
@@ -644,14 +681,20 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) =>
     invoke<void>("save_settings", { settings }),
-  newLog: (path: string, setup: LogSetup) =>
-    invoke<LogView>("new_log", { path, setup }).then(fillView),
-  openLog: (path: string) => invoke<LogView>("open_log", { path }).then(fillView),
-  /** A log the system asked to open (a double-clicked .qsox), once. */
+  databaseStatus: () => invoke<DatabaseState>("database_status"),
+  /** Open the database at `path` (the default place if null), making it first if `create` and none is there. */
+  databaseOpen: (path: string | null, create: boolean) => invoke<DatabaseState>("database_open", { path, create }),
+  /** A new log in the open database, opened. */
+  logCreate: (name: string, setup: LogSetup) =>
+    invoke<LogView>("log_create", { name, setup }).then(fillView),
+  logOpen: (id: number) => invoke<LogView>("log_open", { id }).then(fillView),
+  logRename: (id: number, name: string) => invoke<LogInfo[]>("log_rename", { id, name }),
+  /** Take a log out of the list; its contacts stay in the database file. */
+  logDelete: (id: number) => invoke<LogInfo[]>("log_delete", { id }),
+  /** Add a single-log .qsox (or OpenVKCL .ovkcl) file as a new log; the file is left as it was. */
+  logImport: (path: string) => invoke<Imported>("log_import", { path }),
+  /** A file the system asked to open (a double-clicked .qsodb or .qsox), once. */
   takePendingOpen: () => invoke<string | null>("take_pending_open"),
-  /** Make a QSOXchange copy of an OpenVKCL log at `to`, and open it. */
-  convertOpenvkclLog: (from: string, to: string) =>
-    invoke<LogView>("convert_openvkcl_log", { from, to }).then(fillView),
   closeLog: () => invoke<void>("close_log"),
   getLog: () => invoke<LogView | null>("get_log").then((v) => v && fillView(v)),
   updateSetup: (setup: LogSetup) => invoke<LogView>("update_setup", { setup }).then(fillView),

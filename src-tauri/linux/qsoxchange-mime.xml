@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Tells Linux desktops that *.qsox files are QSOXchange logs. -->
+<!-- Tells Linux desktops that *.qsodb files are QSOXchange databases, and *.qsox
+     files single QSOXchange logs. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-qsoxchange-database">
+    <comment>QSOXchange database</comment>
+    <glob pattern="*.qsodb"/>
+  </mime-type>
   <mime-type type="application/x-qsoxchange-log">
-    <comment>QSOXchange log</comment>
+    <comment>QSOXchange log file</comment>
     <glob pattern="*.qsox"/>
   </mime-type>
 </mime-info>

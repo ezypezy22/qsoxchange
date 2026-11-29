@@ -11,10 +11,13 @@ Changes are listed in [CHANGELOG](CHANGELOG.md).
 
 ## Moving from OpenVKCL
 
-- **Logs:** QSOXchange logs are `.qsox` files. To keep using an OpenVKCL log
-  (`.ovkcl`), choose it with **Open log** (or double-click it): QSOXchange saves
-  a `.qsox` copy and opens that, leaving the OpenVKCL log as it is. If the last log OpenVKCL had open was an
-  `.ovkcl`, the start screen offers to convert it.
+- **Logs:** each operator has one database (a `.qsodb` file, by default
+  `Documents/QSOXchange/QSOXchange.qsodb`) that holds all their logs: everyday
+  logging and each contest get a log of their own in it. Starting QSOXchange asks
+  you to open your database, then to choose a log in it. To keep using a log from
+  before databases (`.qsox`) or from OpenVKCL (`.ovkcl`), use **Import log file…**
+  (or double-click it): it's added to your database as a new log, and the file
+  itself is left exactly as it was.
 - **Settings:** the first time QSOXchange runs, it copies OpenVKCL's settings,
   country file, MASTER.SCP, voice keyer recordings and custom contests into its
   own settings folder. OpenVKCL's folder is left as it was, so both can be used.
@@ -96,12 +99,14 @@ Changes are listed in [CHANGELOG](CHANGELOG.md).
   file version, so older app versions can still open it.
 - Dark appearance by default, with a light theme one click away (the sun/moon
   icon at the top right).
-- Each log is a single SQLite file (`.qsox`); every contact is written to disk
-  as soon as it's logged.
+- All of an operator's logs are in a single SQLite database (`.qsodb`); every
+  contact is written to disk as soon as it's logged. Deleted contacts and logs
+  stay in the file, hidden, so a mistaken delete can be recovered.
 
 ## Using it
 
-1. **New log** - pick the contest, start time, your callsign and exchange details,
+1. **Open your database**, then **New log** - give the log a name, pick the contest,
+   start time, your callsign and exchange details,
    or **General logging (DX)** for an everyday logbook.
    WIA contests that use an overlay offer Youth, Rookie and YL as well as none.
    Contests with local-time scoring (Remembrance Day's 01:00-06:00 triple points)

@@ -1,0 +1,299 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  import type { ContestDef, LogInfo } from "$lib/api";
+
+  let {
+    logs,
+    contests,
+    database,
+    current = null,
+    offer = null,
+    onopen,
+    onnew,
+    onimport,
+    onoffer,
+    onrename,
+    ondelete,
+    onchange,
+  }: {
+    logs: LogInfo[];
+    contests: ContestDef[];
+    /** The open database's path, shown so it's clear which one this is. */
+    database: string;
+    /** The log being worked on, marked in the list. */
+    current?: number | null;
+    /** A single-log file waiting to be imported, offered at the top. */
+    offer?: string | null;
+    onopen: (id: number) => void;
+    onnew: () => void;
+    onimport: () => void;
+    onoffer?: () => void;
+    onrename: (id: number, name: string) => Promise<void> | void;
+    ondelete: (id: number) => Promise<void> | void;
+    /** Choose a different database. */
+    onchange?: () => void;
+  } = $props();
+
+  let root = $state<HTMLElement>();
+  // The keyboard works as soon as the list is up: the arrows choose, Enter opens.
+  onMount(() => root?.focus({ preventScroll: true }));
+
+  // The most recently used log is ready to open: Enter takes it.
+  let picked = $state<number | null>(null);
+  let selected = $derived(logs.some((l) => l.id === picked) ? picked : (logs[0]?.id ?? null));
+
+  let renaming = $state<{ id: number; text: string } | null>(null);
+  let renameInput = $state<HTMLInputElement>();
+  /** Delete asks first: the log it's waiting on. */
+  let armed = $state<number | null>(null);
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const contestName = (id: string) => contests.find((c) => c.id === id)?.name ?? id;
+  const when = (l: LogInfo) => new Date(l.opened ?? l.created).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const file = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  const folder = (p: string) => p.split(/[\\/]/).slice(0, -1).join("/");
+
+  async function startRename(l: LogInfo) {
+    renaming = { id: l.id, text: l.name };
+    await tick();
+    renameInput?.focus();
+    renameInput?.select();
+  }
+
+  async function finishRename() {
+    const r = renaming;
+    renaming = null;
+    const old = logs.find((l) => l.id === r?.id);
+    if (r && r.text.trim() && r.text.trim() !== old?.name) await onrename(r.id, r.text);
+  }
+
+  function askDelete(l: LogInfo) {
+    if (armed !== l.id) {
+      armed = l.id;
+      clearTimeout(armTimer);
+      armTimer = setTimeout(() => (armed = null), 4000);
+      return;
+    }
+    armed = null;
+    clearTimeout(armTimer);
+    ondelete(l.id);
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    if (renaming || e.ctrlKey || e.metaKey || e.altKey) return;
+    const i = logs.findIndex((l) => l.id === selected);
+    if (e.key === "ArrowDown" && i < logs.length - 1) {
+      e.preventDefault();
+      picked = logs[i + 1].id;
+    } else if (e.key === "ArrowUp" && i > 0) {
+      e.preventDefault();
+      picked = logs[i - 1].id;
+    } else if (e.key === "Enter" && selected != null && !(e.target as HTMLElement).closest("button, input")) {
+      e.preventDefault();
+      onopen(selected);
+    }
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
+<div class="chooser" role="group" tabindex="-1" aria-label="Your logs. Arrow keys choose one, Enter opens it." bind:this={root} {onkeydown}>
+  {#if offer}
+    <div class="offer">
+      <span>
+        <strong>{file(offer)}</strong> can be added to this database as a log. The file itself is left as it is.
+      </span>
+      <button class="primary" onclick={onoffer}>Import it</button>
+    </div>
+  {/if}
+
+  {#if logs.length}
+    <table>
+      <thead>
+        <tr><th>Log</th><th>Type</th><th>Station</th><th class="num">Contacts</th><th>Last used</th><th></th></tr>
+      </thead>
+      <tbody>
+        {#each logs as l (l.id)}
+          <tr
+            class:sel={l.id === selected}
+            class:open={l.id === current}
+            onclick={() => (picked = l.id)}
+            ondblclick={() => onopen(l.id)}
+            title="Double-click or press Enter to open"
+          >
+            <td class="name">
+              {#if renaming?.id === l.id}
+                <input
+                  bind:this={renameInput}
+                  bind:value={renaming.text}
+                  maxlength="80"
+                  aria-label="Log name"
+                  onblur={finishRename}
+                  onclick={(e) => e.stopPropagation()}
+                  ondblclick={(e) => e.stopPropagation()}
+                  onkeydown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Enter") finishRename();
+                    else if (e.key === "Escape") renaming = null;
+                  }}
+                />
+              {:else}
+                {l.name}{#if l.id === current}<span class="now">open</span>{/if}
+              {/if}
+            </td>
+            <td>{contestName(l.contest_id)}</td>
+            <td class="mono">{l.station}</td>
+            <td class="num">{l.qsos.toLocaleString()}</td>
+            <td class="muted">{when(l)}</td>
+            <td class="acts">
+              <button class="icon" title="Rename" aria-label="Rename {l.name}" onclick={(e) => (e.stopPropagation(), startRename(l))}>✎</button>
+              <button
+                class="icon del"
+                class:armed={armed === l.id}
+                title={armed === l.id ? "Click again to remove it from the list" : "Delete this log"}
+                aria-label="Delete {l.name}"
+                onclick={(e) => (e.stopPropagation(), askDelete(l))}
+              >
+                {armed === l.id ? "Sure?" : "✕"}
+              </button>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {:else}
+    <p class="empty">No logs in this database yet. Start one, or import a log file from before.</p>
+  {/if}
+
+  <div class="bar">
+    <button class="primary" onclick={() => selected != null && onopen(selected)} disabled={selected == null}>Open log</button>
+    <button onclick={onnew}>New log…</button>
+    <button onclick={onimport} title="Add a .qsox or OpenVKCL log file to this database">Import log file…</button>
+  </div>
+  <p class="db muted" title={database}>
+    Database: <strong>{file(database)}</strong> in {folder(database) || "its folder"}
+    {#if onchange}<button class="link" onclick={onchange}>Open another…</button>{/if}
+  </p>
+</div>
+
+<style>
+  .chooser {
+    outline: none;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  th {
+    text-align: left;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--label);
+    padding: 4px 8px;
+    border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  }
+  td {
+    padding: 6px 8px;
+    border-top: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .num {
+    text-align: right;
+  }
+  tbody tr {
+    cursor: default;
+  }
+  tbody tr:hover td {
+    background: var(--hover);
+  }
+  tbody tr.sel td {
+    background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  }
+  tbody tr.sel td:first-child {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .name {
+    font-weight: 700;
+    max-width: 18rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .name input {
+    width: 100%;
+    font-size: 0.9rem;
+    padding: 2px 4px;
+  }
+  .now {
+    margin-left: 8px;
+    padding: 0 6px;
+    border: 1px solid var(--ok);
+    border-radius: 8px;
+    color: var(--ok);
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .acts {
+    text-align: right;
+    width: 1%;
+  }
+  .icon {
+    all: unset;
+    cursor: pointer;
+    padding: 1px 6px;
+    border-radius: 3px;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+  .icon:hover,
+  .icon:focus-visible {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  .icon.del.armed {
+    background: var(--bad);
+    color: #fff;
+    font-weight: 700;
+  }
+  .empty {
+    margin: 8px 0;
+    color: var(--muted);
+  }
+  .bar {
+    display: flex;
+    gap: 8px;
+  }
+  .offer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    font-size: 0.9rem;
+  }
+  .db {
+    margin: 0;
+    font-size: 0.8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .link {
+    all: unset;
+    cursor: pointer;
+    margin-left: 6px;
+    color: var(--accent);
+    text-decoration: underline;
+  }
+</style>
