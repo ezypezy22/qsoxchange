@@ -11,6 +11,22 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Added
 
+- **Contest info** tile at the top of the side column in contest logs, after
+  N1MM's Info window: the score at a glance; rate (an hour's worth at the last 10
+  minutes' pace, the last hour, and the last 100 contacts), time since the last
+  contact, and a chart of contacts per hour; on and off time (a gap of 30 minutes
+  or more between contacts is a break), with the longest break, any break going on
+  now, and time elapsed and left; **gray line** at your station, worked out from
+  your grid square, and at the country of the call being entered, flagging when
+  either is within 45 minutes of sunrise or sunset and when both are; contacts by
+  band; and when you were last spotted. It can be popped out.
+- **A loud alert when your own callsign is spotted** on the DX cluster: a large
+  flashing red banner across the window with who spotted you, where and when, how
+  many times in the last 10 minutes, and a button to go to that frequency; a
+  three-note sound; and the dock icon bounces if QSOXchange is in the background.
+  A portable suffix still counts (VK2YI/P), the cluster's backlog on connecting
+  doesn't, and it can be switched off, or made silent, under Settings → DX
+  cluster, where there's a Test the alert button.
 - **One database for all your logs**, as N1MM does. Each operator has a single
   `.qsodb` file (by default `Documents/QSOXchange/QSOXchange.qsodb`) holding every
   log: everyday logging and each contest get a log of their own in it. Starting
@@ -33,6 +49,17 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Changed
 
+- **Club Log now uses its REST API, with your own token.** On clublog.org, under
+  Settings, API, create a token (it starts `cl_`) and paste it in Settings → Club
+  Log: that is all it needs. The application API key and the Club Log password
+  that earlier versions asked for aren't used any more, and a password saved by an
+  older version is dropped the next time settings are saved. Each contact is sent
+  as it's logged, the whole log can be uploaded (Club Log skips contacts it
+  already has and reports how many were new), and Fetch confirmations marks the
+  contacts Club Log has matched with LoTW. A **Test token** button checks the
+  token and that your callsign is on its account, and if Club Log refuses the
+  token, real-time sending stops until it's fixed, rather than repeating requests
+  Club Log would count against you.
 - Opening a log, creating one and converting an OpenVKCL log no longer go through
   file dialogs; they work on the database. The file types are `.qsodb` for your
   database and `.qsox` for single log files, now only imported.

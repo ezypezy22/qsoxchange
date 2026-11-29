@@ -379,6 +379,13 @@ export interface DxCheck {
   slots: { band: string; class: "PH" | "CW" | "DG"; need: Need }[];
 }
 
+/** A country's name and middle, for gray line: latitude north, longitude east. */
+export interface Place {
+  country: string;
+  lat: number;
+  lon: number;
+}
+
 export interface CheckResult {
   result: QsoResult;
   sent_nr: string;
@@ -386,6 +393,8 @@ export interface CheckResult {
   known_exch: string | null;
   known_name: string | null;
   dx: DxCheck | null;
+  /** Where the call's country is, in any log. */
+  place: Place | null;
   previous: QsoRow[];
 }
 
@@ -544,11 +553,10 @@ export interface ScpMatches {
 export interface ClubLogConfig {
   /** Send each contact to Club Log as it's logged. */
   realtime: boolean;
-  email: string;
-  /** An application password from Club Log's settings. */
-  password: string;
+  /** An API token from Club Log's Settings, on the API tab: it starts cl_. */
+  token: string;
+  /** The callsign of the log on Club Log, which has to be on the token's account. */
   callsign: string;
-  api_key: string;
 }
 
 export interface MergeSummary {
@@ -599,6 +607,10 @@ export interface ClusterConfig {
   port: number;
   /** Login callsign; empty uses the station callsign. */
   callsign: string;
+  /** Say so, loudly, when your own callsign is spotted. */
+  alert_spotted: boolean;
+  /** With a sound as well. */
+  alert_sound: boolean;
 }
 
 export interface ClusterStatus {
@@ -749,6 +761,8 @@ export const api = {
     invoke<SyncResult>("qrz_sync", { key }).then((r) => ({ ...r, view: fillView(r.view) })),
   importConfirmations: (path: string) =>
     invoke<SyncResult>("import_confirmations", { path }).then((r) => ({ ...r, view: fillView(r.view) })),
+  /** Check the token, and that the callsign is on its account. */
+  clublogTest: (config: ClubLogConfig) => invoke<string>("clublog_test", { config }),
   clublogUpload: (config: ClubLogConfig) => invoke<string>("clublog_upload", { config }),
   clublogSync: (config: ClubLogConfig) =>
     invoke<SyncResult>("clublog_sync", { config }).then((r) => ({ ...r, view: fillView(r.view) })),

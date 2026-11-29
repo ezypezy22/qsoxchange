@@ -361,13 +361,20 @@
     {/if}
     {#if section === "clublog"}
     <h3>Club Log</h3>
-    <div class="row">
-      <label>Email <input bind:value={clublog.email} autocomplete="off" spellcheck="false" /></label>
-      <label>Application password <input type="password" bind:value={clublog.password} autocomplete="off" /></label>
-    </div>
+    <label>
+      API token
+      <input
+        class="mono"
+        type="password"
+        bind:value={clublog.token}
+        placeholder="cl_…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </label>
     <div class="row">
       <label>
-        Callsign
+        Callsign of your log on Club Log
         <input
           class="mono"
           bind:value={clublog.callsign}
@@ -377,7 +384,13 @@
           spellcheck="false"
         />
       </label>
-      <label>API key <input class="mono" bind:value={clublog.api_key} autocomplete="off" spellcheck="false" /></label>
+      <button
+        onclick={() => sync("clublog-test", async () => api.clublogTest(clublogConfig()))}
+        disabled={!!syncBusy || !clublog.token.trim()}
+        title="Check the token with Club Log, and that the callsign is on its account"
+      >
+        {syncBusy === "clublog-test" ? "Checking…" : "Test token"}
+      </button>
     </div>
     <label class="check">
       <input type="checkbox" bind:checked={clublog.realtime} />
@@ -394,19 +407,22 @@
       <button
         onclick={() => fetchConfirmations("clublog", () => api.clublogSync(clublogConfig()))}
         disabled={!!syncBusy || !logOpen}
-        title={logOpen ? "Mark contacts Club Log has as confirmed as confirmed" : "Open a log first"}
+        title={logOpen ? "Mark contacts LoTW has confirmed, as Club Log knows them, as confirmed" : "Open a log first"}
       >
         {syncBusy === "clublog" ? "Fetching…" : "Fetch confirmations"}
       </button>
     </div>
-    {#each ["clublog-up", "clublog"] as k (k)}
+    {#each ["clublog-test", "clublog-up", "clublog"] as k (k)}
       {#if syncMessage[k]?.text}<p class="status" class:bad={syncMessage[k].bad} class:ok={!syncMessage[k].bad}>{syncMessage[k].text}</p>{/if}
     {/each}
     <p class="hint">
-      Use an application password from Club Log's Settings page, not your account password. Club Log issues API keys
-      to programs rather than users, and QSOXchange doesn't have one yet: until it does, leave the key blank and use
-      the Confirmations tab with a log downloaded from clublog.org. Club Log adds an uploaded log to the
-      one it has, skipping contacts it already holds.
+      Each person makes their own token: on
+      <a href="https://clublog.org/" onclick={(e) => link(e, "https://clublog.org/")}>clublog.org</a>, open Settings, then the
+      API tab, give it a label such as QSOXchange and click Create token. Club Log shows the token once, so copy it
+      straight into the box above. It starts with <b>cl_</b>. No password is needed, and the token only reaches the
+      callsigns on your account. Upload whole log adds your log to the one Club Log has, skipping contacts it already
+      holds. Fetch confirmations marks the contacts Club Log has matched with LoTW. Tokens aren't kept in your log
+      files.
     </p>
     {/if}
     {#if section === "confirm"}
@@ -456,6 +472,22 @@
           spellcheck="false"
         />
       </label>
+    </div>
+    <label class="check">
+      <input type="checkbox" bind:checked={cluster.alert_spotted} />
+      Warn me, loudly, when my own callsign is spotted
+    </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={cluster.alert_sound} disabled={!cluster.alert_spotted} />
+      With a sound
+    </label>
+    <div class="row">
+      <button
+        onclick={() => window.dispatchEvent(new CustomEvent("qsox-test-spotted-alert"))}
+        title="Show what the alert looks like, with its sound"
+      >
+        Test the alert
+      </button>
     </div>
     <p class="hint">
       Most clusters allow one login per callsign. If another program is already connected as {stationCall || "you"},

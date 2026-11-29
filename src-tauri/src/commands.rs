@@ -336,7 +336,17 @@ pub struct CheckResult {
     known_name: Option<String>,
     /// Country and whether it's needed, in general logs.
     dx: Option<DxCheck>,
+    /// Where the call's country is, in any log, e.g. for its gray line.
+    place: Option<Place>,
     previous: Vec<QsoRow>,
+}
+
+/// A country's name and middle, as (latitude north, longitude east).
+#[derive(Serialize)]
+pub struct Place {
+    country: String,
+    lat: f64,
+    lon: f64,
 }
 
 /// A contact's DXCC number: stored with it, else the country file's answer.
@@ -544,6 +554,8 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 
 #[tauri::command]
 pub fn save_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
+    // New settings, perhaps a new token: Club Log may be tried again.
+    clublog::reset_refused();
     settings.save(&state.settings_path)?;
     *state.settings.lock().unwrap() = settings;
     Ok(())
@@ -769,6 +781,10 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
                 new_dxcc: false,
             })
             .collect();
+        let place = (!call.is_empty())
+            .then(|| cty.lookup(&call))
+            .flatten()
+            .and_then(|c| cty.coords(c.dxcc).map(|(lat, lon)| Place { country: c.country, lat, lon }));
         Ok(CheckResult {
             result,
             sent_nr: draft.sent_nr,
@@ -776,6 +792,7 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
             known_exch,
             known_name,
             dx,
+            place,
             previous,
         })
     })
@@ -996,7 +1013,13 @@ pub async fn clublog_upload(state: State<'_, AppState>, config: ClubLogConfig) -
     clublog::send_log(&config, text).await
 }
 
-/// Mark the contacts Club Log has as confirmed (LoTW or card) as confirmed.
+/// Check a Club Log token, and that the callsign is on its account.
+#[tauri::command]
+pub async fn clublog_test(config: ClubLogConfig) -> CmdResult<String> {
+    clublog::test(&config).await
+}
+
+/// Mark the contacts LoTW has confirmed, as Club Log knows them, as confirmed.
 #[tauri::command]
 pub async fn clublog_sync(state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<SyncResult> {
     let records = clublog::fetch_log(&config).await?;

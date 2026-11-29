@@ -283,6 +283,17 @@ impl Database {
         path: &Path,
         move_numbers: impl Fn(&LogSetup) -> bool,
     ) -> Result<(i64, String), String> {
+        self.import_via(path, &std::env::temp_dir(), move_numbers)
+    }
+
+    /// `import_file`, with its scratch copy made in a folder of its own under `scratch_root`
+    /// and removed afterwards, whatever happens.
+    fn import_via(
+        &mut self,
+        path: &Path,
+        scratch_root: &Path,
+        move_numbers: impl Fn(&LogSetup) -> bool,
+    ) -> Result<(i64, String), String> {
         let name = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -290,7 +301,7 @@ impl Database {
             .unwrap_or_else(|| "Imported log".into());
         static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("qsoxchange-import-{}-{n}", std::process::id()));
+        let dir = scratch_root.join(format!("qsoxchange-import-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(err)?;
         let copy = dir.join("log.qsox");
         let read = (|| {
@@ -580,13 +591,15 @@ mod tests {
         assert_eq!(store.qsos().unwrap().iter().map(|q| q.call.as_str()).collect::<Vec<_>>(), ["JA1AA", "ZL2BRG"]);
         let all: i64 = Connection::open(db.path()).unwrap().query_row("SELECT COUNT(*) FROM qso", [], |r| r.get(0)).unwrap();
         assert_eq!(all, 3);
-        // The original is byte for byte as it was, and no scratch files are left.
+        // The original is byte for byte as it was.
         assert_eq!(std::fs::read(&single).unwrap(), before);
-        assert!(!std::env::temp_dir().read_dir().unwrap().any(|e| e
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with(&format!("qsoxchange-import-{}", std::process::id()))));
+        // And the scratch copy is gone, whether the import worked or not.
+        let scratch = d.join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        db.import_via(&single, &scratch, |_| false).unwrap();
+        std::fs::write(d.join("bad.qsox"), b"nope").unwrap();
+        assert!(db.import_via(&d.join("bad.qsox"), &scratch, |_| false).is_err());
+        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0, "scratch folders left behind");
         // A database or a stray file isn't a log to import.
         assert!(db.import_file(&d.join("me.qsodb"), |_| false).err().unwrap().contains("database"));
         std::fs::write(d.join("x.qsox"), b"nope").unwrap();

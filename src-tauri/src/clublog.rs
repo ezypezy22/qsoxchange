@@ -1,148 +1,331 @@
-//! Club Log (clublog.org): sending contacts as they're logged or the whole log
-//! at once, and fetching the log back for its QSL confirmations.
+//! Club Log (clublog.org), through its REST API: sending contacts as they're logged
+//! or the whole log at once, and fetching which contacts LoTW has confirmed.
 //!
-//! Club Log needs an API key for each program that uses it, issued by its
-//! helpdesk, and an application password from the account's settings.
+//! Each operator makes their own API token under Settings → API on clublog.org and
+//! pastes it in; it goes in an `Authorization: Bearer` header. There is no
+//! application key and no password: the token is all there is, and it only reaches
+//! callsigns on the account that made it.
 
 use crate::import::Record;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-const BASE: &str = "https://clublog.org";
+const API: &str = "https://clublog.org/api/v1";
+/// Pages of 500 LoTW states, at most: a ceiling so a fault can't loop for ever.
+const MAX_PAGES: usize = 200;
+const PAGE: usize = 500;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClubLogConfig {
     /// Send each contact to Club Log as it's logged.
     pub realtime: bool,
-    pub email: String,
-    /// An application password from Club Log's settings, not the account password.
-    pub password: String,
-    /// The log's callsign on Club Log.
+    /// An API token from Club Log's Settings, on the API tab: it starts `cl_`. Files
+    /// from before tokens called this the API key.
+    #[serde(alias = "api_key")]
+    pub token: String,
+    /// The callsign of the log on Club Log, which has to be on the token's account.
     pub callsign: String,
-    pub api_key: String,
+}
+
+/// Set when Club Log refuses the token, so a real-time send isn't repeated for every
+/// contact: Club Log blocks addresses that keep sending refused requests.
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
+/// Settings changed or the token tested: try sending again.
+pub fn reset_refused() {
+    REFUSED.store(false, Ordering::Relaxed);
 }
 
 impl ClubLogConfig {
-    /// Whether everything Club Log needs is filled in.
-    pub fn ready(&self) -> bool {
-        self.check().is_ok()
-    }
-
     fn check(&self) -> Result<(), String> {
-        let missing: Vec<&str> = [
-            ("email", &self.email),
-            ("application password", &self.password),
-            ("callsign", &self.callsign),
-        ]
-        .into_iter()
-        .filter(|(_, v)| v.trim().is_empty())
-        .map(|(name, _)| name)
-        .collect();
-        if !missing.is_empty() {
-            return Err(format!("Enter your Club Log {}", missing.join(", ")));
+        let token = self.token.trim();
+        if token.is_empty() {
+            return Err("Paste your Club Log API token: on clublog.org, Settings, API, Create token".into());
         }
-        if self.api_key.trim().is_empty() {
-            return Err("Club Log needs an API key issued to QSOXchange, which it doesn't have yet. \
-                        Use Import confirmations file… with a log downloaded from clublog.org instead"
+        if !token.starts_with("cl_") {
+            return Err("That isn't a Club Log API token: they start with cl_ (an old application key won't do). \
+                        Make one on clublog.org under Settings, API"
                 .into());
+        }
+        if self.callsign.trim().is_empty() {
+            return Err("Enter the callsign of your log on Club Log".into());
         }
         Ok(())
     }
 
-    fn fields(&self) -> [(&'static str, String); 3] {
-        [
-            ("email", self.email.trim().to_string()),
-            ("password", self.password.clone()),
-            ("api", self.api_key.trim().to_string()),
-        ]
+    /// Whether everything Club Log needs is filled in, and it hasn't refused the token.
+    pub fn ready(&self) -> bool {
+        self.check().is_ok() && !REFUSED.load(Ordering::Relaxed)
+    }
+
+    fn call(&self) -> String {
+        self.callsign.trim().to_ascii_uppercase()
     }
 }
 
-fn client() -> reqwest::Client {
-    reqwest::Client::new()
+fn client(timeout: Duration) -> Result<reqwest::Client, String> {
+    // Club Log asks every program to say who it is, and bans those that don't.
+    reqwest::Client::builder()
+        .user_agent(crate::commands::qrz_agent())
+        .timeout(timeout)
+        .build()
+        .map_err(|e| format!("Club Log: {e}"))
 }
 
-/// Club Log's reply as an error, for anything but success.
-async fn checked(resp: reqwest::Response) -> Result<String, String> {
-    let status = resp.status();
-    let text = resp.text().await.map_err(|e| format!("Club Log: {e}"))?;
-    if status.is_success() {
-        return Ok(text);
+/// What a failed reply says, as a sentence: Club Log's own message where it gives one.
+fn api_error(status: u16, body: &str, retry_after: Option<&str>) -> String {
+    let message = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+        .filter(|m| !m.is_empty());
+    match status {
+        401 => "Club Log didn't accept the token: check it was copied whole, or make a new one on clublog.org under Settings, API".into(),
+        403 => format!(
+            "Club Log refused it: {}",
+            message.unwrap_or_else(|| "that callsign isn't on the account that made the token".into())
+        ),
+        409 => "Club Log already has this exact file: it was sent in the last three days".into(),
+        429 => format!(
+            "Club Log asks you to wait {} seconds before sending more",
+            retry_after.unwrap_or("a few")
+        ),
+        _ => match message {
+            Some(m) => format!("Club Log: {m}"),
+            None => format!("Club Log: error {status}"),
+        },
     }
-    // Club Log's errors are often a whole HTML page: keep only short plain text.
-    let detail = text.trim();
-    let detail = if detail.contains('<') || detail.len() > 120 { "" } else { detail };
-    Err(match status.as_u16() {
-        403 => "Club Log refused the login: it needs an API key issued to QSOXchange, plus your email and application password".into(),
-        _ if detail.is_empty() => format!("Club Log: {status}"),
-        _ => format!("Club Log: {status} {detail}"),
-    })
 }
 
-/// Send one contact, as an ADIF record. A contact Club Log already has is fine.
-pub async fn send_qso(cfg: &ClubLogConfig, adif_record: &str) -> Result<(), String> {
-    cfg.check()?;
-    let mut pairs: Vec<(&str, &str)> = Vec::new();
-    let fields = cfg.fields();
-    for (k, v) in &fields {
-        pairs.push((k, v));
-    }
-    pairs.push(("callsign", cfg.callsign.trim()));
-    pairs.push(("adif", adif_record));
-    let resp = client()
-        .post(format!("{BASE}/realtime.php"))
-        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(crate::qrz::form(&pairs))
-        .timeout(Duration::from_secs(20))
+/// Send `req` with the token; the status and body of the reply, or Club Log's error as text.
+async fn send(cfg: &ClubLogConfig, req: reqwest::RequestBuilder) -> Result<(u16, String), String> {
+    let resp = req
+        .bearer_auth(cfg.token.trim())
         .send()
         .await
         .map_err(|e| format!("Club Log: {e}"))?;
-    checked(resp).await.map(|_| ())
+    let status = resp.status().as_u16();
+    let retry = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let body = resp.text().await.map_err(|e| format!("Club Log: {e}"))?;
+    if (200..300).contains(&status) {
+        return Ok((status, body));
+    }
+    if status == 401 || status == 403 {
+        REFUSED.store(true, Ordering::Relaxed);
+    }
+    Err(api_error(status, &body, retry.as_deref()))
 }
 
-/// Send a whole ADIF file. Club Log adds it to the log it has, skipping
-/// contacts it already holds, and processes it in the background.
+/// Check the token and that the callsign is on its account.
+pub async fn test(cfg: &ClubLogConfig) -> Result<String, String> {
+    cfg.check()?;
+    let http = client(Duration::from_secs(20))?;
+    let (_, usage) = send(cfg, http.get(format!("{API}/me/usage?days=1"))).await?;
+    let used = serde_json::from_str::<Value>(&usage)
+        .ok()
+        .map(|v| {
+            format!(
+                " Today: {} of {} requests, {} of {} contact uploads.",
+                v["today"]["general"]["used"], v["today"]["general"]["limit"], v["today"]["qso_uploads"]["used"], v["today"]["qso_uploads"]["limit"]
+            )
+        })
+        .unwrap_or_default();
+    // The token is good; is the callsign the account's?
+    send(cfg, http.get(format!("{API}/logs/{}/qsos?limit=1", cfg.call()))).await?;
+    reset_refused();
+    Ok(format!("Club Log accepted the token, and {} is on the account.{used}", cfg.call()))
+}
+
+/// Send one contact, as an ADIF record. One Club Log already has is fine.
+pub async fn send_qso(cfg: &ClubLogConfig, adif_record: &str) -> Result<(), String> {
+    cfg.check()?;
+    if REFUSED.load(Ordering::Relaxed) {
+        return Err("Club Log refused the token earlier: fix it in Settings, then try again".into());
+    }
+    let http = client(Duration::from_secs(20))?;
+    let body = serde_json::json!({ "call": cfg.call(), "adif": adif_record });
+    let req = http
+        .post(format!("{API}/qso"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.to_string());
+    send(cfg, req).await.map(|_| ())
+}
+
+/// Send a whole ADIF file. Club Log adds it to the log it has, skipping contacts it
+/// already holds, and imports it in the background; this waits a little for the result.
 pub async fn send_log(cfg: &ClubLogConfig, adif: String) -> Result<String, String> {
     cfg.check()?;
-    let mut form = reqwest::multipart::Form::new()
-        .text("callsign", cfg.callsign.trim().to_string())
-        .text("clear", "0");
-    for (k, v) in cfg.fields() {
-        form = form.text(k, v);
-    }
-    let file = reqwest::multipart::Part::text(adif)
+    let http = client(Duration::from_secs(300))?;
+    let file = reqwest::multipart::Part::bytes(adif.into_bytes())
         .file_name("qsoxchange.adi")
         .mime_str("text/plain")
         .map_err(|e| e.to_string())?;
-    let resp = client()
-        .post(format!("{BASE}/putlogs.php"))
-        .multipart(form.part("file", file))
-        .timeout(Duration::from_secs(300))
-        .send()
-        .await
-        .map_err(|e| format!("Club Log: {e}"))?;
-    let reply = checked(resp).await?;
-    Ok(if reply.trim().is_empty() { "Club Log accepted the log".into() } else { reply.trim().to_string() })
+    let form = reqwest::multipart::Form::new().part("file", file);
+    let (_, reply) = send(cfg, http.post(format!("{API}/logs/{}/uploads", cfg.call())).multipart(form)).await?;
+    let queued: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+    let Some(id) = queued["upload_id"].as_i64().map(|i| i.to_string()).or_else(|| queued["upload_id"].as_str().map(str::to_string)) else {
+        // A test-mode token checks the file but doesn't queue it.
+        return Ok("Club Log checked the file (a test token doesn't store it)".into());
+    };
+    // Importing is queued behind other work: look a few times for the result.
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let (_, status) = send(cfg, http.get(format!("{API}/logs/{}/uploads/{id}?limit=1", cfg.call()))).await?;
+        let v: Value = serde_json::from_str(&status).unwrap_or(Value::Null);
+        if v["status"].as_str() == Some("finished") {
+            return Ok(import_summary(&v));
+        }
+    }
+    Ok(format!("Club Log has the file and is importing it: it will be in your log shortly (upload {id})"))
 }
 
-/// The log Club Log holds for the callsign, with its QSL and LoTW status.
+/// "Club Log has your log: 120 new, 9,000 already there, 2 problems."
+fn import_summary(v: &Value) -> String {
+    let n = |k: &str| v[k].as_i64().unwrap_or(0);
+    let mut s = format!("Club Log has your log: {} new, {} already there", n("accepted"), n("duplicates"));
+    if n("faults") > 0 {
+        s.push_str(&format!(", {} it couldn't use", n("faults")));
+    }
+    s.push('.');
+    s
+}
+
+/// A band as Club Log names it (metres, bar 70, 23 and 13 which are centimetres) as ADIF.
+fn band_name(b: &str) -> String {
+    match b.trim() {
+        "70" | "23" | "13" => format!("{}cm", b.trim()),
+        b if b.chars().all(|c| c.is_ascii_digit() || c == '.') => format!("{b}m"),
+        b => b.to_string(),
+    }
+}
+
+/// The contacts LoTW has confirmed in one page of Club Log's LoTW states, as ADIF
+/// records, and the cursor for the next page. `S` is uploaded, `C` matched and `G` verified.
+fn confirmed_in(page: &Value) -> (Vec<Record>, Option<String>) {
+    let mut out = Vec::new();
+    for q in page["qsos"].as_array().into_iter().flatten() {
+        if !matches!(q["lotw"].as_str(), Some("C") | Some("G")) {
+            continue;
+        }
+        let (Some(call), Some(when), Some(band)) = (q["dxcall"].as_str(), q["qsodate"].as_str(), q["band"].as_str()) else {
+            continue;
+        };
+        // 2020-03-18T07:26:15Z
+        let digits: String = when.chars().filter(char::is_ascii_digit).collect();
+        if digits.len() < 12 {
+            continue;
+        }
+        let mut r = Record::new();
+        r.insert("CALL".into(), call.to_string());
+        r.insert("QSO_DATE".into(), digits[..8].to_string());
+        r.insert("TIME_ON".into(), digits[8..].chars().take(6).collect());
+        r.insert("BAND".into(), band_name(band));
+        r.insert("MODE".into(), q["mode"].as_str().unwrap_or_default().to_string());
+        r.insert("LOTW_QSL_RCVD".into(), "Y".into());
+        out.push(r);
+    }
+    let next = page["next_cursor"].as_str().filter(|c| !c.is_empty()).map(str::to_string);
+    (out, next)
+}
+
+/// The contacts in the log on Club Log that LoTW has confirmed, as ADIF records.
 pub async fn fetch_log(cfg: &ClubLogConfig) -> Result<Vec<Record>, String> {
     cfg.check()?;
-    let mut pairs: Vec<(&str, &str)> = Vec::new();
-    let fields = cfg.fields();
-    for (k, v) in &fields {
-        pairs.push((k, v));
+    let http = client(Duration::from_secs(60))?;
+    let mut records = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_PAGES {
+        let mut url = format!("{API}/logs/{}/lotw-state?limit={PAGE}", cfg.call());
+        if let Some(c) = &cursor {
+            url.push_str(&format!("&cursor={c}"));
+        }
+        let (_, body) = send(cfg, http.get(&url)).await?;
+        let page: Value = serde_json::from_str(&body).map_err(|_| "Club Log's reply wasn't what was expected".to_string())?;
+        let (mut found, next) = confirmed_in(&page);
+        records.append(&mut found);
+        match next {
+            Some(n) => cursor = Some(n),
+            None => break,
+        }
     }
-    pairs.push(("call", cfg.callsign.trim()));
-    let resp = client()
-        .post(format!("{BASE}/getadif.php"))
-        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(crate::qrz::form(&pairs))
-        .timeout(Duration::from_secs(300))
-        .send()
-        .await
-        .map_err(|e| format!("Club Log: {e}"))?;
-    let text = checked(resp).await?;
-    Ok(crate::import::parse(text.as_bytes()))
+    Ok(records)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(token: &str, call: &str) -> ClubLogConfig {
+        ClubLogConfig { realtime: true, token: token.into(), callsign: call.into() }
+    }
+
+    #[test]
+    fn needs_a_token_and_a_callsign() {
+        assert!(cfg("cl_abc", "VK2YI").check().is_ok());
+        assert!(cfg("", "VK2YI").check().unwrap_err().contains("Paste your Club Log API token"));
+        // The old application key, 40 hex digits, isn't a token.
+        assert!(cfg("0beec7b5ea3f0fdbc95d0dd47f3c5bc275da8a33", "VK2YI").check().unwrap_err().contains("start with cl_"));
+        assert!(cfg("cl_abc", " ").check().unwrap_err().contains("callsign"));
+        assert!(cfg("cl_abc", "vk2yi").call() == "VK2YI");
+    }
+
+    #[test]
+    fn reads_an_old_settings_file() {
+        // Before tokens: the key field held what's now the token, and a password was kept.
+        let old: ClubLogConfig =
+            serde_json::from_str(r#"{"realtime":true,"email":"a@b.c","password":"secret","callsign":"VK2YI","api_key":"cl_abc"}"#).unwrap();
+        assert_eq!(old.token, "cl_abc");
+        // The password isn't kept: it's not a field any more.
+        assert!(!serde_json::to_string(&old).unwrap().contains("secret"));
+    }
+
+    #[test]
+    fn explains_failures() {
+        let body = r#"{"error":{"code":"forbidden","message":"VK2XX is not a callsign on this account","details":null}}"#;
+        assert!(api_error(401, "", None).contains("didn't accept the token"));
+        assert!(api_error(403, body, None).contains("VK2XX is not a callsign on this account"));
+        assert!(api_error(409, "", None).contains("already has this exact file"));
+        assert!(api_error(429, "", Some("300")).contains("300 seconds"));
+        assert_eq!(api_error(422, r#"{"error":{"code":"unprocessable","message":"Unknown band","details":null}}"#, None), "Club Log: Unknown band");
+        assert_eq!(api_error(500, "<html>", None), "Club Log: error 500");
+    }
+
+    #[test]
+    fn names_bands_the_adif_way() {
+        assert_eq!(band_name("20"), "20m");
+        assert_eq!(band_name("160"), "160m");
+        assert_eq!(band_name("70"), "70cm");
+        assert_eq!(band_name("23"), "23cm");
+        assert_eq!(band_name("20m"), "20m");
+    }
+
+    #[test]
+    fn takes_confirmed_contacts_from_a_page_of_lotw_states() {
+        // The shape Club Log sends, checked against a real reply.
+        let page: Value = serde_json::from_str(
+            r#"{"qsos":[
+                {"qsoid":1,"dxcall":"JA1PRR","qsodate":"2020-03-18T07:26:15Z","band":"20","mode":"FT8","lotw":"S"},
+                {"qsoid":2,"dxcall":"JG1TGQ","qsodate":"2020-03-18T07:27:15Z","band":"20","mode":"FT8","lotw":"C"},
+                {"qsoid":3,"dxcall":"BG5HKI","qsodate":"2020-03-18T07:42:00Z","band":"70","mode":"CW","lotw":"G"}
+            ],"next_cursor":"Nzc3MTgxNTky"}"#,
+        )
+        .unwrap();
+        let (records, next) = confirmed_in(&page);
+        assert_eq!(next.as_deref(), Some("Nzc3MTgxNTky"));
+        assert_eq!(records.len(), 2, "uploaded (S) isn't confirmed");
+        assert_eq!(records[0]["CALL"], "JG1TGQ");
+        assert_eq!((records[0]["QSO_DATE"].as_str(), records[0]["TIME_ON"].as_str()), ("20200318", "072715"));
+        assert_eq!((records[0]["BAND"].as_str(), records[0]["LOTW_QSL_RCVD"].as_str()), ("20m", "Y"));
+        assert_eq!(records[1]["BAND"], "70cm");
+        let (none, end) = confirmed_in(&serde_json::json!({"qsos": []}));
+        assert!(none.is_empty() && end.is_none());
+    }
+
+    #[test]
+    fn summarises_an_import() {
+        let v = serde_json::json!({"status":"finished","accepted":120,"duplicates":9000,"faults":2});
+        assert_eq!(import_summary(&v), "Club Log has your log: 120 new, 9000 already there, 2 it couldn't use.");
+    }
 }

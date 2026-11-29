@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { emit, listen } from "@tauri-apps/api/event";
   import ScorePanel, { PANEL_TITLES, type PanelId } from "./ScorePanel.svelte";
+  import { isMyCall } from "$lib/contestinfo";
   import {
     api,
     CLUSTER_SPOT_EVENT,
@@ -54,6 +55,7 @@
     {spots}
     {clusterStatus}
     only={id}
+    ownSpots={spots.filter((s) => isMyCall(s.call, view?.setup.station.callsign ?? ''))}
     chat={settings?.chat ?? null}
     stationCall={view.setup.station.callsign}
     onspot={(s) => emit(USE_SPOT_EVENT, s)}

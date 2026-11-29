@@ -14,6 +14,9 @@ struct Entity {
     cont: String,
     cqz: u8,
     ituz: u8,
+    /// Latitude, north positive, and longitude, east positive (cty.csv gives it west positive).
+    lat: f64,
+    lon: f64,
 }
 
 fn entity_of(f: &[&str], dxcc: u32) -> Entity {
@@ -23,6 +26,8 @@ fn entity_of(f: &[&str], dxcc: u32) -> Entity {
         cont: f[3].trim().to_string(),
         cqz: f[4].trim().parse().unwrap_or(0),
         ituz: f[5].trim().parse().unwrap_or(0),
+        lat: f[6].trim().parse().unwrap_or(0.0),
+        lon: -f[7].trim().parse::<f64>().unwrap_or(0.0),
     }
 }
 
@@ -160,6 +165,13 @@ impl Cty {
         }
     }
 
+    /// Where the country is, as (latitude north, longitude east): its middle, as cty.csv has it.
+    pub fn coords(&self, dxcc: u32) -> Option<(f64, f64)> {
+        let &i = self.by_dxcc.get(&dxcc)?;
+        let e = &self.entities[i];
+        Some((e.lat, e.lon))
+    }
+
     /// The entity with this DXCC number, e.g. from an imported contact.
     pub fn by_number(&self, dxcc: u32) -> Option<Country> {
         let &i = self.by_dxcc.get(&dxcc)?;
@@ -240,6 +252,17 @@ VK9X,Christmas Island,35,OC,29,54,-10.48,-105.62,-7.0,VK9X;
 
     fn name(cty: &Cty, call: &str) -> Option<String> {
         cty.lookup(call).map(|c| c.country)
+    }
+
+    #[test]
+    fn coordinates_are_east_positive() {
+        // cty.csv gives longitude west positive: Japan is -138.38, i.e. 138.38 east.
+        let cty = Cty::parse("JA,Japan,339,AS,25,45,36.40,-138.38,-9.0,JA;\nK,United States,291,NA,5,8,37.60,91.87,5.0,K W;\n");
+        let (lat, lon) = cty.coords(339).unwrap();
+        assert!((lat - 36.40).abs() < 1e-9 && (lon - 138.38).abs() < 1e-9);
+        let (lat, lon) = cty.coords(291).unwrap();
+        assert!((lat - 37.60).abs() < 1e-9 && (lon + 91.87).abs() < 1e-9);
+        assert_eq!(cty.coords(1), None);
     }
 
     #[test]

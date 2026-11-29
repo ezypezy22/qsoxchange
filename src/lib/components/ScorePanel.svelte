@@ -1,12 +1,13 @@
 <script lang="ts" module>
   /** The general-log panels that can be popped out into windows of their own. */
-  export type PanelId = "dxcc" | "bands" | "cluster" | "dxped" | "conditions" | "chat";
+  export type PanelId = "dxcc" | "bands" | "cluster" | "dxped" | "conditions" | "info" | "chat";
   export const PANEL_TITLES: Record<PanelId, string> = {
     dxcc: "DXCC countries",
     bands: "By band",
     cluster: "DX cluster",
     dxped: "DXpeditions",
     conditions: "Conditions",
+    info: "Contest info",
     chat: "Chat",
   };
 </script>
@@ -24,6 +25,7 @@
     type ClusterStatus,
     type DateRange,
     type LogView,
+    type Place,
     type QsoRow,
     type Spot,
   } from "$lib/api";
@@ -32,6 +34,7 @@
   import PopOutButton from "./PopOutButton.svelte";
   import ChatPanel from "./ChatPanel.svelte";
   import ConditionsPanel from "./ConditionsPanel.svelte";
+  import InfoPanel from "./InfoPanel.svelte";
   import ContestTiming from "./ContestTiming.svelte";
 
   let {
@@ -50,6 +53,8 @@
     oncall,
     band = "",
     onband,
+    place = null,
+    ownSpots = [],
   }: {
     view: LogView;
     check: CheckResult | null;
@@ -74,6 +79,10 @@
     band?: string;
     /** A band clicked in the conditions: go there. */
     onband?: (band: string) => void;
+    /** Where the call being entered is, for the info tile's gray line. */
+    place?: Place | null;
+    /** Spots of your own call, oldest first. */
+    ownSpots?: Spot[];
   } = $props();
 
   const shows = (p: PanelId) => (only ? only === p : !hidden.includes(p));
@@ -156,6 +165,12 @@
   {/if}
 {/snippet}
 
+{#snippet infoPanel()}
+  {#if shows("info")}
+    <InfoPanel {view} {place} {ownSpots} onpopout={pop("info")} />
+  {/if}
+{/snippet}
+
 <aside class:alone={!!only}>
   {#if general}
     {#if shows("dxcc")}
@@ -204,8 +219,10 @@
       <DxpeditionPanel {spots} qsos={view.qsos} {onspot} onpopout={pop("dxped")} />
     {/if}
   {:else if only}
+    {@render infoPanel()}
     {@render conditionsPanel()}
   {:else}
+    {@render infoPanel()}
     {@render conditionsPanel()}
     {#if view.contest.generic}
       <section>

@@ -38,6 +38,10 @@ pub struct ClusterConfig {
     pub port: u16,
     /// Login callsign; empty uses the station callsign.
     pub callsign: String,
+    /// Say so, loudly, when the station's own callsign is spotted.
+    pub alert_spotted: bool,
+    /// With a sound as well.
+    pub alert_sound: bool,
 }
 
 impl Default for ClusterConfig {
@@ -47,6 +51,8 @@ impl Default for ClusterConfig {
             host: "hrd.wa9pie.net".into(),
             port: 8000,
             callsign: String::new(),
+            alert_spotted: true,
+            alert_sound: true,
         }
     }
 }

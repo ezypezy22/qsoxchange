@@ -56,6 +56,10 @@
   import Clock from "$lib/components/Clock.svelte";
   import LogChooser from "$lib/components/LogChooser.svelte";
   import Modal from "$lib/components/Modal.svelte";
+  import SpottedBanner from "$lib/components/SpottedBanner.svelte";
+  import { isMyCall } from "$lib/contestinfo";
+  import { playSpottedAlert } from "$lib/alertsound";
+  import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 
   /** The operator's database and the logs in it: the start screen and the chooser show these. */
   let database = $state<DatabaseState | null>(null);
@@ -119,6 +123,54 @@
   function say(text: string, isError = false) {
     notice = text;
     noticeIsError = isError;
+  }
+
+  /** Spots of your own call, oldest first, and the alert for the latest one. */
+  let ownSpots = $state<Spot[]>([]);
+  let spottedAlert = $state<{ spot: Spot; count: number } | null>(null);
+  let alertTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastBeep = 0;
+  /** A spot older than this is the cluster's backlog on connecting, not news. */
+  const FRESH_SPOT_MS = 5 * 60_000;
+  const OWN_WINDOW_MS = 10 * 60_000;
+
+  function myCall(): string {
+    return view?.setup.station.callsign || settings?.station.callsign || "";
+  }
+
+  /** Raise the alert for `s`: a red banner, a sound, and the dock icon bouncing. */
+  function raiseSpotted(s: Spot) {
+    const recent = ownSpots.filter((o) => Date.now() - new Date(o.time).getTime() < OWN_WINDOW_MS).length;
+    spottedAlert = { spot: s, count: Math.max(1, recent) };
+    clearTimeout(alertTimer);
+    alertTimer = setTimeout(() => (spottedAlert = null), 3 * 60_000);
+    if (settings?.cluster.alert_sound && Date.now() - lastBeep > 15_000) {
+      lastBeep = Date.now();
+      playSpottedAlert();
+    }
+    // With QSOXchange in the background, this bounces the dock icon until you look.
+    getCurrentWindow()
+      .requestUserAttention(UserAttentionType.Critical)
+      .catch(() => {});
+  }
+
+  function noteOwnSpot(s: Spot) {
+    if (!isMyCall(s.call, myCall())) return;
+    ownSpots = [...ownSpots.slice(-49), s];
+    const fresh = Date.now() - new Date(s.time).getTime() < FRESH_SPOT_MS;
+    if (fresh && settings?.cluster.alert_spotted) raiseSpotted(s);
+  }
+
+  /** The Test button in Settings. */
+  function testSpottedAlert() {
+    raiseSpotted({
+      time: new Date().toISOString(),
+      freq_khz: 14025,
+      call: myCall() || "VK2YI",
+      spotter: "W3LPL-#",
+      comment: "CW 24 dB 22 WPM CQ",
+      band: "20m",
+    });
   }
 
   /** When each DXpedition call and band was last announced, so a busy one isn't repeated. */
@@ -260,6 +312,7 @@
       if (path) await openPath(path);
     });
     const unlistenSpots = listen<Spot>(CLUSTER_SPOT_EVENT, (e) => {
+      noteOwnSpot(e.payload);
       alertDxpedition(e.payload);
       const cutoff = Date.now() - KEEP_SPOTS_MS;
       const kept = spots.length && new Date(spots[0].time).getTime() < cutoff
@@ -271,6 +324,7 @@
     const unlistenClubLog = listen<string>(CLUBLOG_ERROR_EVENT, (e) => say(e.payload, true));
     const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
     const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
+    window.addEventListener("qsox-test-spotted-alert", testSpottedAlert);
     (async () => {
       try {
         const list = await api.listContests();
@@ -281,6 +335,8 @@
         rig = await api.rigStatus();
         clusterStatus = await api.clusterStatus();
         spots = await api.clusterSpots();
+        // Spots of your call from before the app opened show in the info tile, without an alert.
+        ownSpots = spots.filter((o) => isMyCall(o.call, settings?.station.callsign ?? "")).slice(-50);
         database = await api.databaseStatus();
         const current = await api.getLog();
         const handed = await api.takePendingOpen();
@@ -307,6 +363,8 @@
       unlistenClubLog.then((f) => f());
       unlistenUseSpot.then((f) => f());
       unlistenBand.then((f) => f());
+      window.removeEventListener("qsox-test-spotted-alert", testSpottedAlert);
+      clearTimeout(alertTimer);
     };
   });
 
@@ -698,6 +756,18 @@
   }
 </script>
 
+{#if spottedAlert}
+  <SpottedBanner
+    spot={spottedAlert.spot}
+    count={spottedAlert.count}
+    ondismiss={() => ((spottedAlert = null), refocus())}
+    onspot={(sp) => {
+      entry?.workSpot(sp);
+      spottedAlert = null;
+    }}
+  />
+{/if}
+
 <div class="app">
   <header>
     <div class="title">
@@ -839,6 +909,8 @@
         band={entryBand}
         onband={goToBand}
         chat={settings?.chat ?? null}
+        place={check?.place ?? null}
+        {ownSpots}
         stationCall={view.setup.station.callsign}
         oncall={(c) => entry?.useSpot(c, null)}
         onspot={(s) => entry?.workSpot(s)}

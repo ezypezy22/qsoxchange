@@ -145,6 +145,7 @@ pub fn run() {
             commands::qrz_sync,
             commands::clublog_upload,
             commands::clublog_sync,
+            commands::clublog_test,
             commands::import_confirmations,
             commands::dxped_status,
             commands::dxped_download,
