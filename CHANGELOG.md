@@ -9,6 +9,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Fixed
+
+- A DX cluster connection that's dropped because another program logged in with
+  the same callsign now says so: "Another program logged in as VK2YI on this
+  cluster and replaced this connection", with what to do (log in as VK2YI-1 under
+  Settings → DX cluster). It used to show only "closed the connection". QSOXchange
+  also stops reconnecting in that case, rather than knocking the other program off
+  in turn every 20 seconds, and when a cluster hangs up for any other reason the
+  error now includes the last thing it said.
+
 ## [26.11.3] - 2026-11-29
 
 ### Added

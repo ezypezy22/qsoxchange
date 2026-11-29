@@ -188,15 +188,24 @@ fn strip_telnet(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Why the node turned the login away, if this line says it did.
+/// Why the node turned the login away, or cut the session, if this line says it did.
+/// Either way only the operator can fix it, by logging in under a different name.
 fn login_refused(line: &str, login: &str) -> Option<String> {
     let l = line.to_ascii_lowercase();
+    let base = login.split('-').next().unwrap_or(login);
     if l.contains("already connected") {
-        // DXSpider allows one session per callsign; other programs use an SSID.
-        let base = login.split('-').next().unwrap_or(login);
+        // Some nodes keep the first session and turn the second away.
         return Some(format!(
             "{login} is already logged in to this cluster from another program. \
-             Log in as {base}-1 (or another number) under Settings"
+             Log in as {base}-1 (or another number) under Settings → DX cluster"
+        ));
+    }
+    if l.contains("replaced this connection") {
+        // DXSpider keeps the newest session and drops the older one, so two programs
+        // using one callsign would knock each other off for ever.
+        return Some(format!(
+            "Another program logged in as {login} on this cluster and replaced this connection. \
+             Give each program its own name, e.g. {base}-1 here, under Settings → DX cluster"
         ));
     }
     l.contains("not a valid callsign").then(|| format!("The cluster doesn't accept {login} as a callsign"))
@@ -250,18 +259,32 @@ impl Shared {
     }
 }
 
+/// How a session ended: worth trying again, or not until the operator changes something.
+enum End {
+    Retry(String),
+    Stop(String),
+}
+
+impl From<String> for End {
+    fn from(e: String) -> Self {
+        End::Retry(e)
+    }
+}
+
 async fn session(
     shared: &Shared,
     cfg: &ClusterConfig,
     login: &str,
     node: &str,
     outbox: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
-) -> Result<(), String> {
+) -> Result<(), End> {
     let mut stream = timeout(CONNECT_TIMEOUT, TcpStream::connect((cfg.host.as_str(), cfg.port)))
         .await
         .map_err(|_| format!("{node} did not answer"))?
         .map_err(|e| format!("{node}: {e}"))?;
     let mut pending = String::new();
+    // The node's last words that weren't a spot, for saying why it hung up.
+    let mut last_said = String::new();
     let mut logged_in = false;
     let started = tokio::time::Instant::now();
     let mut buf = [0u8; 4096];
@@ -276,9 +299,14 @@ async fn session(
                 continue;
             }
             read = timeout(wait, stream.read(&mut buf)) => match read {
-                Ok(Ok(0)) => return Err(format!("{node} closed the connection")),
+                Ok(Ok(0)) => {
+                    return Err(End::Retry(match last_said.as_str() {
+                        "" => format!("{node} closed the connection"),
+                        said => format!("{node} closed the connection: “{said}”"),
+                    }));
+                }
                 Ok(Ok(n)) => n,
-                Ok(Err(e)) => return Err(format!("{node}: {e}")),
+                Ok(Err(e)) => return Err(End::Retry(format!("{node}: {e}"))),
                 // Quiet for an hour: make sure the connection is still there.
                 Err(_) if logged_in => {
                     stream.write_all(b"\r\n").await.map_err(|e| format!("{node}: {e}"))?;
@@ -308,7 +336,9 @@ async fn session(
             if let Some(s) = parse_live(line, Utc::now()).or_else(|| parse_show_dx(line)) {
                 shared.add(s);
             } else if let Some(e) = login_refused(line, login) {
-                return Err(e);
+                return Err(End::Stop(e));
+            } else if !line.trim().is_empty() {
+                last_said = line.trim().chars().take(140).collect();
             }
         }
     }
@@ -344,15 +374,21 @@ impl Cluster {
         let task = tauri::async_runtime::spawn(async move {
             let login = callsign::normalize(&login);
             loop {
-                let error = match session(&shared, &cfg, &login, &node, &mut rx).await {
+                let (error, again) = match session(&shared, &cfg, &login, &node, &mut rx).await {
                     Ok(()) => continue,
-                    Err(e) => e,
+                    Err(End::Retry(e)) => (e, true),
+                    Err(End::Stop(e)) => (e, false),
                 };
                 shared.publish(ClusterStatus {
                     connected: false,
                     node: node.clone(),
                     error: Some(error),
                 });
+                // Something only the operator can change (another program has the same
+                // callsign): trying again would only knock that program off in turn.
+                if !again {
+                    return;
+                }
                 tokio::time::sleep(RETRY).await;
             }
         });
@@ -394,6 +430,21 @@ mod tests {
         assert!(line.len() <= "DX 14025.0 K1ABC ".len() + 30);
         assert_eq!(spot_line(14025.0, "not a call", ""), None);
         assert_eq!(spot_line(5.0, "K1ABC", ""), None);
+    }
+
+    #[test]
+    fn a_second_login_is_explained() {
+        // What WA9PIE-2 (DXSpider) really sends the older session.
+        let said = "Another authenticated session for VK2YI has replaced this connection.";
+        let why = login_refused(said, "VK2YI").unwrap();
+        assert!(why.contains("replaced this connection") && why.contains("VK2YI-1"), "{why}");
+        // An SSID already there: the suggestion is a number on the base call.
+        assert!(login_refused(said, "VK2YI-1").unwrap().contains("VK2YI-1 here"));
+        // Nodes that turn the second session away say so another way.
+        assert!(login_refused("Sorry, VK2YI is already connected", "VK2YI").unwrap().contains("another program"));
+        // Spots and chatter aren't refusals.
+        assert!(login_refused("DX de RW4WI:     14028.2  R4WD         CQ WW CW DX Contest            0419Z", "VK2YI").is_none());
+        assert!(login_refused("Hello VK2YI, this is WA9PIE-2 in Prosper, TX", "VK2YI").is_none());
     }
 
     #[test]

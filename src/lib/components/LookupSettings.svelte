@@ -490,9 +490,11 @@
       </button>
     </div>
     <p class="hint">
-      Most clusters allow one login per callsign. If another program is already connected as {stationCall || "you"},
-      add a number, e.g. {stationCall ? `${stationCall}-1` : "VK2ABC-1"}. The default is the WA9PIE network
-      (hrd.wa9pie.net, port 8000).
+      A cluster allows one login per callsign, and this one (WA9PIE, running DXSpider) lets the newest login win: it
+      drops the older connection. So if another program, such as N1MM+ or a second computer, is connected as
+      {stationCall || "your callsign"}, the two knock each other off. Give each program its own number: for QSOXchange,
+      add one to your callsign here, e.g. {stationCall ? `${stationCall}-1` : "VK2ABC-1"}. The default is the WA9PIE
+      network (hrd.wa9pie.net, port 8000).
     </p>
     {/if}
     {#if section === "chat"}
