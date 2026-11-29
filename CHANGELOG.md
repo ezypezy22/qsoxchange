@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.7] - 2026-11-29
+
 ### Added
 
 - **CQ WPX (CW and SSB)**: RST and a serial number; 3 points to another continent and
