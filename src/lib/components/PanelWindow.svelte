@@ -3,6 +3,7 @@
   import { emit, listen } from "@tauri-apps/api/event";
   import ScorePanel, { PANEL_TITLES, type PanelId } from "./ScorePanel.svelte";
   import { isMyCall } from "$lib/contestinfo";
+  import { spotAllowed } from "$lib/spotfilter";
   import {
     api,
     CLUSTER_SPOT_EVENT,
@@ -10,6 +11,7 @@
     GO_TO_BAND_EVENT,
     LOG_CHANGED_EVENT,
     LOOKUP_SPOT_EVENT,
+    OPEN_SETTINGS_EVENT,
     USE_SPOT_EVENT,
     type ClusterStatus,
     type LogView,
@@ -53,7 +55,7 @@
     check={null}
     rows={view.qsos}
     range={{ from: "", to: "" }}
-    {spots}
+    spots={settings ? spots.filter((s) => spotAllowed(s, settings!.cluster, view?.setup.station.callsign ?? '')) : spots}
     {clusterStatus}
     only={id}
     ownSpots={spots.filter((s) => isMyCall(s.call, view?.setup.station.callsign ?? ''))}
@@ -62,6 +64,8 @@
     onspot={(s) => emit(USE_SPOT_EVENT, s)}
     onband={(b) => emit(GO_TO_BAND_EVENT, b)}
     onlookup={(s) => emit(LOOKUP_SPOT_EVENT, s)}
+    onsettings={() => emit(OPEN_SETTINGS_EVENT, "cluster")}
+    alertSpotted={settings?.cluster.alert_spotted ?? true}
   />
 {:else}
   <p class="empty">No log is open.</p>

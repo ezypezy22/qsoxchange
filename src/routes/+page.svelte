@@ -16,6 +16,7 @@
     GO_TO_BAND_EVENT,
     LOG_CHANGED_EVENT,
     LOOKUP_SPOT_EVENT,
+    OPEN_SETTINGS_EVENT,
     USE_SPOT_EVENT,
     CLUBLOG_ERROR_EVENT,
     CLUSTER_SPOT_EVENT,
@@ -57,11 +58,9 @@
   import Clock from "$lib/components/Clock.svelte";
   import LogChooser from "$lib/components/LogChooser.svelte";
   import Modal from "$lib/components/Modal.svelte";
-  import SpottedBanner from "$lib/components/SpottedBanner.svelte";
   import StationLookupDialog from "$lib/components/StationLookupDialog.svelte";
   import { isMyCall } from "$lib/contestinfo";
-  import { playSpottedAlert } from "$lib/alertsound";
-  import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
+  import { spotAllowed } from "$lib/spotfilter";
 
   /** The operator's database and the logs in it: the start screen and the chooser show these. */
   let database = $state<DatabaseState | null>(null);
@@ -130,52 +129,28 @@
   /** The station being looked up, from a right-click on a spot. */
   let lookupSpot = $state<Spot | null>(null);
 
-  /** Spots of your own call, oldest first, and the alert for the latest one. */
+  /** Spots of your own call, oldest first: marked in the cluster list, and in the info tile. */
   let ownSpots = $state<Spot[]>([]);
-  let spottedAlert = $state<{ spot: Spot; count: number } | null>(null);
-  let alertTimer: ReturnType<typeof setTimeout> | undefined;
-  let lastBeep = 0;
-  /** A spot older than this is the cluster's backlog on connecting, not news. */
-  const FRESH_SPOT_MS = 5 * 60_000;
-  const OWN_WINDOW_MS = 10 * 60_000;
 
   function myCall(): string {
     return view?.setup.station.callsign || settings?.station.callsign || "";
   }
 
-  /** Raise the alert for `s`: a red banner, a sound, and the dock icon bouncing. */
-  function raiseSpotted(s: Spot) {
-    const recent = ownSpots.filter((o) => Date.now() - new Date(o.time).getTime() < OWN_WINDOW_MS).length;
-    spottedAlert = { spot: s, count: Math.max(1, recent) };
-    clearTimeout(alertTimer);
-    alertTimer = setTimeout(() => (spottedAlert = null), 3 * 60_000);
-    if (settings?.cluster.alert_sound && Date.now() - lastBeep > 15_000) {
-      lastBeep = Date.now();
-      playSpottedAlert();
-    }
-    // With QSOXchange in the background, this bounces the dock icon until you look.
-    getCurrentWindow()
-      .requestUserAttention(UserAttentionType.Critical)
-      .catch(() => {});
-  }
-
   function noteOwnSpot(s: Spot) {
-    if (!isMyCall(s.call, myCall())) return;
-    ownSpots = [...ownSpots.slice(-49), s];
-    const fresh = Date.now() - new Date(s.time).getTime() < FRESH_SPOT_MS;
-    if (fresh && settings?.cluster.alert_spotted) raiseSpotted(s);
+    if (isMyCall(s.call, myCall())) ownSpots = [...ownSpots.slice(-49), s];
   }
 
-  /** The Test button in Settings. */
-  function testSpottedAlert() {
-    raiseSpotted({
-      time: new Date().toISOString(),
-      freq_khz: 14025,
-      call: myCall() || "VK2YI",
-      spotter: "W3LPL-#",
-      comment: "CW 24 dB 22 WPM CQ",
-      band: "20m",
-    });
+  /** The spots to show: the cluster's, less the bands and modes hidden in Settings. */
+  let visibleSpots = $derived.by(() => {
+    const cfg = settings?.cluster;
+    if (!cfg || (!cfg.hide_bands.length && !cfg.hide_modes.length)) return spots;
+    const mine = view?.setup.station.callsign || settings?.station.callsign || "";
+    return spots.filter((s) => spotAllowed(s, cfg, mine));
+  });
+
+  /** Open Settings on one of its tabs (the DX cluster tile's cog does). */
+  function openSettings(tab: "cluster") {
+    setupDialog = { log: view ? { initial: view.setup, isNew: false } : null, tab };
   }
 
   /** When each DXpedition call and band was last announced, so a busy one isn't repeated. */
@@ -186,6 +161,7 @@
   function alertDxpedition(s: Spot) {
     const d = s.dxpedition;
     if (!d || !view?.contest.general || s.dxcc == null) return;
+    if (settings && !spotAllowed(s, settings.cluster, myCall())) return;
     const country = !view.qsos.some((q) => q.dxcc === s.dxcc);
     const band = !country && !!s.band && !view.qsos.some((q) => q.dxcc === s.dxcc && q.band === s.band);
     if (!country && !band) return;
@@ -329,8 +305,8 @@
     const unlistenClubLog = listen<string>(CLUBLOG_ERROR_EVENT, (e) => say(e.payload, true));
     const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
     const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
-    window.addEventListener("qsox-test-spotted-alert", testSpottedAlert);
     const unlistenLookup = listen<Spot>(LOOKUP_SPOT_EVENT, (e) => (lookupSpot = e.payload));
+    const unlistenSettings = listen<"cluster">(OPEN_SETTINGS_EVENT, (e) => openSettings(e.payload));
     (async () => {
       try {
         const list = await api.listContests();
@@ -370,8 +346,7 @@
       unlistenUseSpot.then((f) => f());
       unlistenBand.then((f) => f());
       unlistenLookup.then((f) => f());
-      window.removeEventListener("qsox-test-spotted-alert", testSpottedAlert);
-      clearTimeout(alertTimer);
+      unlistenSettings.then((f) => f());
     };
   });
 
@@ -763,18 +738,6 @@
   }
 </script>
 
-{#if spottedAlert}
-  <SpottedBanner
-    spot={spottedAlert.spot}
-    count={spottedAlert.count}
-    ondismiss={() => ((spottedAlert = null), refocus())}
-    onspot={(sp) => {
-      entry?.workSpot(sp);
-      spottedAlert = null;
-    }}
-  />
-{/if}
-
 <div class="app">
   <header>
     <div class="title">
@@ -859,7 +822,7 @@
           bind:this={entry}
           bind:check
           bind:call={typedCall}
-          {spots}
+          spots={visibleSpots}
           qsos={view.qsos}
           bind:band={entryBand}
           ongoband={goToBand}
@@ -910,7 +873,7 @@
         {check}
         rows={rangeRows}
         {range}
-        {spots}
+        spots={visibleSpots}
         {clusterStatus}
         hidden={popped}
         onpopout={popOut}
@@ -919,6 +882,8 @@
         chat={settings?.chat ?? null}
         place={check?.place ?? null}
         onlookup={(s) => (lookupSpot = s)}
+        onsettings={() => openSettings("cluster")}
+        alertSpotted={settings?.cluster.alert_spotted ?? true}
         {ownSpots}
         stationCall={view.setup.station.callsign}
         oncall={(c) => entry?.useSpot(c, null)}

@@ -10,7 +10,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ## Unreleased
 
 ### Added
-
+- A settings cog on the DX cluster tile opens Settings on the DX cluster tab.
+- DX cluster spot filters: choose which bands (including a Microwave group, or HF bands only) and which modes (CW, Phone, Digital) to show. Filtered spots are hidden from the cluster tile, the band spectrum and the DXpedition alerts. Your own callsign is always shown.
 - **Look up a station**: right-click a station in the DX cluster list, or its label
   on the band spectrum, and choose **Look up**. A card shows what QRZ.com has on
   it (name, QTH, grid and position), fetched through your QRZ.com login in Settings
@@ -19,6 +20,15 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   account gives only a name and country, so the position then falls back to the
   middle of the country, and the card says so. The menu also has **Work**, as a
   click does.
+
+### Changed
+
+- Being spotted is now shown inside the DX cluster tile: your spot appears as a red
+  row that flashes for five minutes (and in the contest Info tile). The full-width
+  banner, the sound and the dock-icon bounce are gone.
+- The run frequency, which decides when tuning switches the keyer between Run and
+  S&P, is now set only by the Run button or Alt+U. F1 (CQ) still switches to Run
+  but no longer moves it, so sending CQ while pouncing can't change what Run means.
 
 ## [26.11.4] - 2026-11-29
 

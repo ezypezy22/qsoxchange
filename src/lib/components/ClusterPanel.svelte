@@ -1,6 +1,7 @@
 <script lang="ts">
   import PopOutButton from "./PopOutButton.svelte";
   import SpotMenu from "./SpotMenu.svelte";
+  import { isMyCall } from "$lib/contestinfo";
   import { hhmm, type ClusterStatus, type QsoRow, type Spot } from "$lib/api";
 
   let {
@@ -9,6 +10,9 @@
     qsos,
     onspot,
     onlookup,
+    onsettings,
+    myCall = "",
+    alertSpotted = true,
     onpopout,
   }: {
     /** Recent spots, oldest first. */
@@ -19,6 +23,11 @@
     onspot: (spot: Spot) => void;
     /** Look a station up: its details and where it is from you. */
     onlookup?: (spot: Spot) => void;
+    /** Open the DX cluster settings: the login, and the band and mode filters. */
+    onsettings?: () => void;
+    /** Your own callsign: when it's spotted, its row is marked here. */
+    myCall?: string;
+    alertSpotted?: boolean;
     /** Pop this panel out into its own window; none when it already is. */
     onpopout?: () => void;
   } = $props();
@@ -120,6 +129,20 @@
     }
   }
 
+  /** Your own callsign's latest spot on each band in the time frame, newest first, marked
+   * in the list however needed it is. A fresh one (the last 5 minutes) flashes. */
+  let mine = $derived.by(() => {
+    if (!alertSpotted || !myCall) return [];
+    const latest = new Map<string, Spot>();
+    for (const s of spots) {
+      if (!isMyCall(s.call, myCall) || now - new Date(s.time).getTime() > minutes * 60_000) continue;
+      const k = s.band ?? "";
+      if (!latest.has(k) || s.time > latest.get(k)!.time) latest.set(k, s);
+    }
+    return [...latest.values()].sort((a, b) => (a.time < b.time ? 1 : -1)).slice(0, 3);
+  });
+  const FRESH_MS = 5 * 60_000;
+
   /** The right-click menu: which station, and where. */
   let menu = $state<{ spot: Spot; x: number; y: number } | null>(null);
 
@@ -135,8 +158,36 @@
         >{shown.length}{shown.length === MAX_SHOWN ? "+" : ""}</span
       >
     {/if}
+    {#if onsettings}
+      <button class="cog" onclick={onsettings} title="DX cluster settings: login, and which bands and modes to show" aria-label="DX cluster settings">
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M9.4 1h-2.8l-.4 1.9a5.6 5.6 0 0 0-1.3.8L3 3.1 1.6 5.5l1.5 1.3a5.6 5.6 0 0 0 0 1.5L1.6 9.6 3 12l1.9-.6c.4.3.8.6 1.3.8l.4 1.9h2.8l.4-1.9c.5-.2.9-.5 1.3-.8l1.9.6 1.4-2.4-1.5-1.3a5.6 5.6 0 0 0 0-1.5l1.5-1.3L13 3.1l-1.9.6a5.6 5.6 0 0 0-1.3-.8L9.4 1zM8 10.4a2.4 2.4 0 1 1 0-4.8 2.4 2.4 0 0 1 0 4.8z"
+          />
+        </svg>
+      </button>
+    {/if}
     {#if onpopout}<PopOutButton onclick={onpopout} />{/if}
   </div>
+  {#if mine.length}
+    <ul class="mine" aria-label="Your callsign has been spotted" aria-live="polite">
+      {#each mine as s (`${s.call}|${s.band}`)}
+        <li>
+          <button
+            class:fresh={now - new Date(s.time).getTime() < FRESH_MS}
+            onclick={() => onspot(s)}
+            title="You were spotted by {s.spotter} at {hhmm(s.time)}{s.comment ? ` · ${s.comment}` : ''}. Click to go to that frequency."
+          >
+            <span class="you">SPOTTED</span>
+            <span class="mono freq">{s.freq_khz.toFixed(1)}</span>
+            <span class="mono call">{s.call}</span>
+            <span class="by">by {s.spotter} · {hhmm(s.time)}{s.comment ? ` · ${s.comment}` : ""}</span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   <div class="options">
     <select bind:value={filter} aria-label="Which spots to show">
       <option value="country">New countries</option>
@@ -256,6 +307,78 @@
   }
   .dot.on {
     background: var(--ok);
+  }
+  .cog {
+    all: unset;
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 3px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .cog:hover,
+  .cog:focus-visible {
+    color: var(--accent);
+    background: var(--hover);
+  }
+  /* Your own callsign, spotted: red, and flashing while it's fresh. */
+  .mine {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .mine button {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto auto auto 1fr;
+    gap: 6px;
+    align-items: center;
+    padding: 3px 6px;
+    border: 1px solid #fff;
+    border-radius: 4px;
+    background: linear-gradient(180deg, #d63a1f, #a81c0a);
+    color: #fff;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  .mine button.fresh {
+    animation: spotted 0.9s ease-in-out infinite;
+  }
+  @keyframes spotted {
+    50% {
+      border-color: #ffd600;
+      box-shadow: 0 0 0 3px rgb(255 214 0 / 0.65);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mine button.fresh {
+      animation: none;
+      border-color: #ffd600;
+    }
+  }
+  .mine .you {
+    padding: 0 5px;
+    border-radius: 3px;
+    background: #fff;
+    color: #a81c0a;
+    font-size: 0.65rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+  }
+  .mine .call {
+    font-weight: 800;
+  }
+  .mine .by {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .count {
     margin-left: auto;

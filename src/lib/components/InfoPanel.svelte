@@ -205,7 +205,7 @@
 
   {#if lastOwn}
     <h4>Spotted</h4>
-    <p class="spotline">
+    <p class="spotline" class:fresh={now - new Date(lastOwn.time).getTime() < 5 * 60_000}>
       <b>{clockZ(new Date(lastOwn.time))}</b> by {lastOwn.spotter} on <span class="mono">{lastOwn.freq_khz.toFixed(1)}</span>
       {#if recentOwn.length > 1}<span class="muted">· {recentOwn.length}× in 10 min</span>{/if}
     </p>
@@ -392,5 +392,29 @@
   }
   .spotline {
     font-size: 0.85rem;
+  }
+  /* Spotted in the last 5 minutes: red, and flashing. */
+  .spotline.fresh {
+    padding: 3px 6px;
+    border: 1px solid #fff;
+    border-radius: 4px;
+    background: linear-gradient(180deg, #d63a1f, #a81c0a);
+    color: #fff;
+    animation: fresh 0.9s ease-in-out infinite;
+  }
+  .spotline.fresh .muted {
+    color: #ffe0d8;
+  }
+  @keyframes fresh {
+    50% {
+      border-color: #ffd600;
+      box-shadow: 0 0 0 3px rgb(255 214 0 / 0.65);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spotline.fresh {
+      animation: none;
+      border-color: #ffd600;
+    }
   }
 </style>

@@ -14,6 +14,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
+  import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, dateTimeText, errorText, zoneLabel, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type LogView, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus } from "$lib/api";
@@ -204,6 +205,16 @@
     } finally {
       syncBusy = "";
     }
+  }
+
+  /** Show or hide a band's spots (a band's id, or "microwave"). */
+  function setBand(id: string, on: boolean) {
+    const rest = cluster.hide_bands.filter((b) => b !== id);
+    cluster.hide_bands = on ? rest : [...rest, id];
+  }
+  function setMode(id: string, on: boolean) {
+    const rest = cluster.hide_modes.filter((m) => m !== id);
+    cluster.hide_modes = on ? rest : [...rest, id];
   }
 
   /** The Club Log settings, with the station's callsign when none is given. */
@@ -475,20 +486,31 @@
     </div>
     <label class="check">
       <input type="checkbox" bind:checked={cluster.alert_spotted} />
-      Warn me, loudly, when my own callsign is spotted
+      Mark my own callsign in the list, flashing, when it's spotted
     </label>
-    <label class="check">
-      <input type="checkbox" bind:checked={cluster.alert_sound} disabled={!cluster.alert_spotted} />
-      With a sound
-    </label>
-    <div class="row">
-      <button
-        onclick={() => window.dispatchEvent(new CustomEvent("qsox-test-spotted-alert"))}
-        title="Show what the alert looks like, with its sound"
-      >
-        Test the alert
-      </button>
+
+    <h4>Spots to show</h4>
+    <p class="hint">
+      Untick a band or a mode to hide its spots, for example the 2m spots from Europe that can't be worked from here. Your
+      own callsign is always shown. A spot whose mode can't be told (nothing in its comment, and not on a calling
+      frequency or in a band plan's segment) isn't hidden by the mode.
+    </p>
+    <div class="chips" role="group" aria-label="Bands to show">
+      {#each FILTER_BANDS as b (b)}
+        <label class="chip"><input type="checkbox" checked={!cluster.hide_bands.includes(b)} onchange={(e) => setBand(b, e.currentTarget.checked)} />{b}</label>
+      {/each}
+      <label class="chip"><input type="checkbox" checked={!cluster.hide_bands.includes(MICROWAVE_ID)} onchange={(e) => setBand(MICROWAVE_ID, e.currentTarget.checked)} />Microwave</label>
     </div>
+    <div class="row">
+      <button onclick={() => (cluster.hide_bands = [...FILTER_BANDS.filter((b) => !HF_BANDS.includes(b)), MICROWAVE_ID])}>HF bands only</button>
+      <button onclick={() => (cluster.hide_bands = [])}>All bands</button>
+    </div>
+    <div class="chips" role="group" aria-label="Modes to show">
+      {#each FILTER_MODES as m (m.id)}
+        <label class="chip"><input type="checkbox" checked={!cluster.hide_modes.includes(m.id)} onchange={(e) => setMode(m.id, e.currentTarget.checked)} />{m.label}</label>
+      {/each}
+    </div>
+
     <p class="hint">
       A cluster allows one login per callsign, and this one (WA9PIE, running DXSpider) lets the newest login win: it
       drops the older connection. So if another program, such as N1MM+ or a second computer, is connected as
@@ -520,6 +542,26 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+  .chip {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px 2px 6px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  h4 {
+    margin: 8px 0 0;
+    font-size: 0.8rem;
+    color: var(--label);
   }
   h3 {
     margin: 6px 0 0;

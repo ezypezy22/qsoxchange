@@ -607,10 +607,12 @@ export interface ClusterConfig {
   port: number;
   /** Login callsign; empty uses the station callsign. */
   callsign: string;
-  /** Say so, loudly, when your own callsign is spotted. */
+  /** Mark, in the cluster list, when your own callsign is spotted. */
   alert_spotted: boolean;
-  /** With a sound as well. */
-  alert_sound: boolean;
+  /** Bands whose spots aren't shown, e.g. "2m". */
+  hide_bands: string[];
+  /** Mode classes whose spots aren't shown: "CW", "PH" (phone) or "DG" (digital). */
+  hide_modes: string[];
 }
 
 export interface ClusterStatus {
@@ -793,6 +795,8 @@ export const CLUSTER_STATUS_EVENT = "cluster-status";
 export const GO_TO_BAND_EVENT = "go-to-band";
 /** A station to look up, chosen in a popped-out panel, for the main window to show. */
 export const LOOKUP_SPOT_EVENT = "lookup-spot";
+/** Settings asked for from a popped-out panel: the section to open, for the main window. */
+export const OPEN_SETTINGS_EVENT = "open-settings";
 export const LOG_CHANGED_EVENT = "log-changed";
 /** A spot clicked in a popped-out panel, for the main window's entry line to work. */
 export const USE_SPOT_EVENT = "use-spot";

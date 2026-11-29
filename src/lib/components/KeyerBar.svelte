@@ -32,11 +32,13 @@
   } = $props();
 
   let set = $state<KeySet>("run");
-  /** Where Run was chosen (F1, the Run button or Alt+U): the CQ frequency. */
+  /** Where Run was chosen (the Run button or Alt+U): the CQ frequency. F1 doesn't
+   * move it, so sending CQ on a spot you're pouncing on can't change what Run means. */
   let runHz: number | null = null;
   /** Tuning more than this far from the CQ frequency means searching and pouncing. */
   const RUN_TOLERANCE_HZ = 200;
 
+  /** Run mode at the frequency you're on now: the Run button and Alt+U. */
   function goRun() {
     set = "run";
     runHz = untrack(() => freqHz);
@@ -160,8 +162,8 @@
       if ((e.ctrlKey || e.metaKey) && e.shiftKey) record(key);
       else if (e.shiftKey) play(set === "run" ? "sp" : "run", key);
       else if (key === 0) {
-        // F1 is CQ: it always switches to Run, as in N1MM.
-        goRun();
+        // F1 is CQ: it always switches to Run, but leaves the run frequency where it was.
+        set = "run";
         play("run", 0);
       } else play(set, key);
       return;
@@ -211,7 +213,7 @@
         class:playing={!!status.playing && !!file && status.playing.endsWith(file)}
         class:recording={!!status.recording && status.recording.endsWith(recordingName(set, i))}
         class:empty={!file}
-        onclick={() => (i === 0 ? (goRun(), play("run", 0)) : play(set, i))}
+        onclick={() => (i === 0 ? ((set = "run"), play("run", 0)) : play(set, i))}
         title="{file ? `Play ${file}` : 'Not recorded: Ctrl+Shift+F' + (i + 1) + ' records it'}"
         tabindex="-1"
       >

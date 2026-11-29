@@ -38,10 +38,12 @@ pub struct ClusterConfig {
     pub port: u16,
     /// Login callsign; empty uses the station callsign.
     pub callsign: String,
-    /// Say so, loudly, when the station's own callsign is spotted.
+    /// Mark, in the cluster list, when the station's own callsign is spotted.
     pub alert_spotted: bool,
-    /// With a sound as well.
-    pub alert_sound: bool,
+    /// Bands whose spots aren't shown, e.g. "2m": spots from far away that can't be worked.
+    pub hide_bands: Vec<String>,
+    /// Mode classes whose spots aren't shown: "CW", "PH" (phone) or "DG" (digital).
+    pub hide_modes: Vec<String>,
 }
 
 impl Default for ClusterConfig {
@@ -52,7 +54,8 @@ impl Default for ClusterConfig {
             port: 8000,
             callsign: String::new(),
             alert_spotted: true,
-            alert_sound: true,
+            hide_bands: Vec::new(),
+            hide_modes: Vec::new(),
         }
     }
 }
@@ -430,6 +433,20 @@ mod tests {
         assert!(line.len() <= "DX 14025.0 K1ABC ".len() + 30);
         assert_eq!(spot_line(14025.0, "not a call", ""), None);
         assert_eq!(spot_line(5.0, "K1ABC", ""), None);
+    }
+
+    #[test]
+    fn reads_older_cluster_settings() {
+        // Settings from before the filters, and with the sound option that's gone.
+        let old: ClusterConfig = serde_json::from_str(
+            r#"{"enabled":true,"host":"hrd.wa9pie.net","port":8000,"callsign":"VK2YII","alert_spotted":true,"alert_sound":true}"#,
+        )
+        .unwrap();
+        assert!(old.alert_spotted && old.hide_bands.is_empty() && old.hide_modes.is_empty());
+        let filtered: ClusterConfig = serde_json::from_str(r#"{"hide_bands":["2m","70cm"],"hide_modes":["PH"]}"#).unwrap();
+        assert_eq!((filtered.hide_bands.len(), filtered.hide_modes.as_slice()), (2, ["PH".to_string()].as_slice()));
+        // Everything else keeps its default.
+        assert!(filtered.enabled && filtered.alert_spotted);
     }
 
     #[test]

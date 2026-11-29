@@ -56,6 +56,8 @@
     place = null,
     ownSpots = [],
     onlookup,
+    onsettings,
+    alertSpotted = true,
   }: {
     view: LogView;
     check: CheckResult | null;
@@ -86,6 +88,10 @@
     ownSpots?: Spot[];
     /** Look a station up, from the cluster list. */
     onlookup?: (spot: Spot) => void;
+    /** Open the DX cluster settings, from its tile. */
+    onsettings?: () => void;
+    /** Mark your own callsign when it's spotted. */
+    alertSpotted?: boolean;
   } = $props();
 
   const shows = (p: PanelId) => (only ? only === p : !hidden.includes(p));
@@ -216,7 +222,17 @@
     {/if}
     {@render conditionsPanel()}
     {#if shows("cluster")}
-      <ClusterPanel {spots} status={clusterStatus} qsos={view.qsos} {onspot} {onlookup} onpopout={pop("cluster")} />
+      <ClusterPanel
+        {spots}
+        status={clusterStatus}
+        qsos={view.qsos}
+        {onspot}
+        {onlookup}
+        {onsettings}
+        {alertSpotted}
+        myCall={stationCall}
+        onpopout={pop("cluster")}
+      />
     {/if}
     {#if shows("dxped")}
       <DxpeditionPanel {spots} qsos={view.qsos} {onspot} onpopout={pop("dxped")} />
