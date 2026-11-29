@@ -9,6 +9,40 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.2] - 2026-11-29
+
+### Added
+
+- **Conditions** panel: HamQSL's solar flux, sunspots, A and K indices and a
+  good, fair or poor forecast for 80m to 10m, by day or night (it starts on
+  whichever it is at your station). Click a band to go there: over TCI the radio
+  tunes to where you last operated on it. Refreshes every three hours, works
+  offline from its last copy, and can be popped out.
+- **Entry area like a contest logger**: a band strip down the left with the
+  current band circled and one click to change band; Run and S&P above the
+  F-keys; and a row of buttons for Stop, Wipe, Log It, Edit (the latest
+  contact), QRZ and **Spot It**, which sends the station and the radio's
+  frequency to the DX cluster after a second click.
+- The spectrum zooms with the mouse wheel (around the pointer), moves along the
+  band when you drag it or scroll sideways, and a double-click shows the whole
+  band. The spot you clicked is highlighted, with a clear button that does what
+  Esc does.
+
+### Changed
+
+- The log table draws only the rows on screen, so a log of 20,000 contacts
+  scrolls in tens of milliseconds. Show all and Show more are gone: the whole
+  log is there to scroll.
+- The entry row runs Call, RST sent, RST rcvd, Name, Comment and the Log button
+  with the button right beside Comment, however wide the window.
+- Spot labels on the spectrum sit just above their own peaks, and the strip
+  follows the light theme.
+- The last log is offered on the start screen as **Reopen** instead of opening
+  as the app starts, so macOS asks for the Documents folder when you choose to,
+  and its prompt now says why.
+- A spot click sends the tune to the radio first, and the per-call check, tuning
+  and partial-call lookup no longer run on the window's main thread.
+
 ## [26.11.1] - 2026-11-28
 
 QSOXchange's first release under its own name. Versions are now YY.MM.N: the
