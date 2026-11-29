@@ -1,0 +1,73 @@
+# CQ World Wide WPX Contest, SSB
+# https://www.cqwpx.com/rules.htm
+#
+# Last full weekend of March, 0000 UTC Saturday to 2359 UTC Sunday (48 hours).
+# Exchange: RST and a serial number. Points: 3 for another continent and 1 for your own
+# continent on 10, 15 and 20 m, doubled on 40, 80 and 160 m; 2 (4 on the low bands) for
+# another country in North America when you are there; 1 for your own country on any band.
+# The multiplier is each callsign prefix, counted once for the whole contest.
+id = "cqwpx-ssb"
+name = "CQ WPX SSB"
+cabrillo_name = "CQ-WPX-SSB"
+rules_url = "https://www.cqwpx.com/rules.htm"
+duration_minutes = 2880
+default_start_utc = "00:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["PH"]
+exchange = ["rst", "serial"]
+
+# Each station once per band.
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "region"
+same_country = 1
+same_continent = 1
+other_continent = 3
+continent_points = { NA = 2 }
+band_factor = { "160m" = 2, "80m" = 2, "40m" = 2 }
+
+# Each prefix once, whatever the band.
+[multiplier]
+kind = "prefix"
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assistance (spotting networks)"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "160M", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "LIMITED", "UNLIMITED", "SWL"]
+default = "ONE"
+
+[[categories]]
+key = "CATEGORY-OVERLAY"
+label = "Overlay"
+options = ["", "CLASSIC", "ROOKIE", "TB-WIRES", "YOUTH", "NOVICE-TECH", "OVER-50"]
+default = ""

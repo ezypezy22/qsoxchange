@@ -340,6 +340,10 @@ pub enum Points {
         /// Same-continent points that differ by continent, e.g. NA = 2.
         #[serde(default)]
         continent_points: BTreeMap<String, f64>,
+        /// Factors for the points of contacts outside your own country on some bands,
+        /// e.g. x2 on 40, 80 and 160 m in CQ WPX.
+        #[serde(default)]
+        band_factor: BTreeMap<String, f64>,
     },
     /// Contacts are counted and not scored.
     None,

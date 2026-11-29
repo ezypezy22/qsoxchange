@@ -378,3 +378,81 @@ fn oceania_dx_points_zones_and_who_can_work_whom() {
     assert!(e.results[0].invalid.as_deref().unwrap().contains("Oceania"));
     assert_eq!(e.results[1].points, 3.0);
 }
+
+/// The ADIF import as the "Import log file" button does it: contest and start from the
+/// file, then the contacts into a log of that contest.
+fn import_adif(bytes: &[u8], call: &str) -> (ContestDef, LogSetup, Vec<Qso>, crate::import::ImportSummary) {
+    let (defs, _) = load_all(None);
+    let records = crate::import::parse(bytes);
+    let d = crate::import::find_contest(&defs, bytes, &records).expect("contest").clone();
+    let mut s = setup(&d.id, call, "30");
+    s.start = crate::import::start_of(&d, &records).unwrap();
+    let (qsos, summary) = crate::import::select(&records, &d, &s, &[], None, None);
+    (d, s, qsos, summary)
+}
+
+#[test]
+fn imports_an_n1mm_cqww_log() {
+    let adi = "ADIF Export from N1MMLogger.net\nContest Name: CQWWSSB - 2025-10-25\n<EOH>\n\
+ <CALL:5>KW7MM <QSO_DATE:8>20251025 <TIME_ON:6>013301 <BAND:3>10M <STATION_CALLSIGN:5>VK2YI <FREQ:8>28.53980 <CONTEST_ID:9>CQ-WW-SSB <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <CQZ:1>3 <STX:1>1 <EOR>\n\
+ <CALL:6>DL1ABC <QSO_DATE:8>20251025 <TIME_ON:6>013350 <BAND:3>20M <STATION_CALLSIGN:5>VK2YI <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <CQZ:2>15 <STX:1>2 <CONTEST_ID:9>CQ-WW-SSB <EOR>\n";
+    let (d, s, qsos, summary) = import_adif(adi.as_bytes(), "VK2YI");
+    assert_eq!(d.id, "cqww-ssb");
+    assert_eq!(s.start, Utc.with_ymd_and_hms(2025, 10, 25, 0, 0, 0).unwrap());
+    assert_eq!((summary.imported, summary.not_in_contest, summary.unreadable), (2, 0, 0));
+    assert_eq!(qsos[0].rcvd_exch, "3");
+    assert_eq!(qsos[1].rcvd_exch, "15");
+    let e = run(&d, &s, &qsos);
+    assert_eq!(e.score.groups[0].points, 6.0);
+}
+
+#[test]
+fn finds_contests_by_name_or_id() {
+    let (defs, _) = load_all(None);
+    let find = |text: &str| {
+        let records = crate::import::parse(text.as_bytes());
+        crate::import::find_contest(&defs, text.as_bytes(), &records).map(|d| d.id.clone())
+    };
+    assert_eq!(find("<EOH> <CALL:3>K1A <CONTEST_ID:14>Oceania-DX-SSB <EOR>").as_deref(), Some("oceania-dx-ssb"));
+    assert_eq!(find("Contest Name: ARRL-SS-CW - 2025-11-01\n<EOH> <CALL:3>K1A <EOR>").as_deref(), Some("arrl-ss-cw"));
+    assert_eq!(find("<EOH> <CALL:3>K1A <CONTEST_ID:7>NO-SUCH <EOR>"), None);
+    assert_eq!(find("<EOH> <CALL:3>K1A <EOR>"), None);
+}
+
+/// Imports real N1MM exports end to end. Run with
+/// `QSOX_ADI=file.adi QSOX_CALL=VK2YI QSOX_ZONE=30 cargo test imports_real -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn imports_real_n1mm_logs() {
+    let (Ok(adi), Ok(cty)) = (std::env::var("QSOX_ADI"), std::env::var("QSOX_CTY")) else { return };
+    let (d, mut s, qsos, summary) = import_adif(&std::fs::read(adi).unwrap(), "VK2YI");
+    s.sent_number = std::env::var("QSOX_ZONE").unwrap_or_default();
+    let e = evaluate(&d, &s, &qsos, &Cty::load(std::path::Path::new(&cty)));
+    println!("{}: {summary:?} start {} -> score {} ({} contacts, {} dupes)", d.name, s.start, e.score.total, e.score.qsos, e.score.dupes);
+}
+
+#[test]
+fn cqwpx_points_double_on_the_low_bands_and_prefixes_count_once() {
+    let d = def("cqwpx-ssb");
+    let s = setup("cqwpx-ssb", "VK3AAA", "");
+    let q = [
+        qso(1, 1, "JA1ABC", "20m", "PH", "", ""),  // another continent, high band: 3
+        qso(2, 2, "JA1ABC", "40m", "PH", "", ""),  // low band: 6, and the prefix isn't new
+        qso(3, 3, "ZL1ABC", "20m", "PH", "", ""),  // own continent: 1
+        qso(4, 4, "ZL1ABC", "40m", "PH", "", ""),  // 2
+        qso(5, 5, "VK2XYZ", "20m", "PH", "", ""),  // own country: 1 on any band
+        qso(6, 6, "VK2XYZ", "40m", "PH", "", ""),  // 1
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [3.0, 6.0, 1.0, 2.0, 1.0, 1.0]);
+    // Prefixes JA1, ZL1 and VK2, each once for the contest.
+    assert_eq!(e.score.groups[0].mults, 3);
+    assert!(e.results[0].new_mult && !e.results[1].new_mult);
+    assert_eq!(e.score.total, 14.0 * 3.0);
+    // In North America, another country on the continent is 2, and 4 on the low bands.
+    let na = setup("cqwpx-ssb", "W1AW", "");
+    let e = run(&d, &na, &[qso(1, 1, "VE3ABC", "20m", "PH", "", ""), qso(2, 2, "VE3ABC", "40m", "PH", "", ""), qso(3, 3, "K1ABC", "20m", "PH", "", "")]);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [2.0, 4.0, 1.0]);
+}

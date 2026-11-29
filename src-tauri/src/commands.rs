@@ -699,6 +699,88 @@ pub fn log_import(state: State<AppState>, path: String) -> CmdResult<Imported> {
     Ok(Imported { id, name, database: database_state_of(&state)? })
 }
 
+#[derive(Serialize)]
+pub struct ImportedAdif {
+    id: i64,
+    name: String,
+    /// The contest the log was made for.
+    contest: String,
+    summary: ImportSummary,
+    database: DatabaseState,
+}
+
+/// Make a new log from an ADIF file written by a contest logger such as N1MM+: the
+/// contest, your callsign and the start are read from the file, and the contacts added.
+#[tauri::command]
+pub fn log_import_adif(state: State<AppState>, path: String) -> CmdResult<ImportedAdif> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    let records = import::parse(&bytes);
+    if records.is_empty() {
+        return Err("No contacts found: is this an ADIF (.adi) file?".into());
+    }
+    let (defs, _) = state.load_contests();
+    let def = import::find_contest(&defs, &bytes, &records).ok_or_else(|| {
+        let named = records.iter().find_map(|r| r.get("CONTEST_ID")).map_or(String::new(), |c| format!(" It's for “{c}”."));
+        format!("This isn't a log of a contest QSOXchange knows.{named} Make a log yourself and use Import ADIF.")
+    })?;
+    let start = import::start_of(def, &records).ok_or("The contacts have no date and time")?;
+    let mut station = state.settings.lock().unwrap().station.clone();
+    if let Some(call) = import::station_call(&records) {
+        station.callsign = call;
+    }
+    if station.callsign.is_empty() {
+        return Err("The file doesn't say whose log it is: enter your callsign in Settings first".into());
+    }
+    // A CQ WW zone isn't in the file; the country file's zone for your callsign is a good start.
+    let sent_number = match def.number_rules {
+        contest::def::NumberRules::CqZone => state
+            .cty
+            .lock()
+            .unwrap()
+            .lookup(&station.callsign)
+            .map(|c| c.cqz.to_string())
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let setup = LogSetup {
+        contest_id: def.id.clone(),
+        start,
+        station,
+        sent_number,
+        serial_per_band: false,
+        utc_offset_minutes: 0,
+        location: String::new(),
+        categories: Default::default(),
+        bonus_bands: Default::default(),
+        soapbox: String::new(),
+        generic: Default::default(),
+    };
+    let name = format!("{} {}", def.name, start.format("%Y-%m-%d"));
+    let contest_name = def.name.clone();
+    let (id, summary) = {
+        let guard = state.database.lock().unwrap();
+        let db = guard.as_ref().ok_or("Open your database first")?;
+        let id = db.create_log(&name, &setup)?;
+        start_log(&state, db, id)?;
+        let summary = with_log(&state, |log| {
+            let (mut qsos, summary) = import::select(&records, &log.def, &log.setup, &log.qsos, None, None);
+            log.store.insert_all(&mut qsos)?;
+            log.qsos.extend(qsos);
+            log.qsos.sort_by_key(|q| (q.time, q.id));
+            log.changed();
+            Ok(summary)
+        })?;
+        (id, summary)
+    };
+    Ok(ImportedAdif {
+        id,
+        name,
+        contest: contest_name,
+        summary,
+        database: database_state_of(&state)?,
+    })
+}
+
 /// The log the system asked QSOXchange to open, if any, once.
 #[tauri::command]
 pub fn take_pending_open(state: State<AppState>) -> Option<String> {

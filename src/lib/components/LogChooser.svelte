@@ -167,7 +167,7 @@
   <div class="bar">
     <button class="primary" onclick={() => selected != null && onopen(selected)} disabled={selected == null}>Open log</button>
     <button onclick={onnew}>New log…</button>
-    <button onclick={onimport} title="Add a .qsox or OpenVKCL log file to this database">Import log file…</button>
+    <button onclick={onimport} title="Add a .qsox or OpenVKCL log, or an ADIF file from N1MM+ (a new log is made for its contest), to this database">Import log file…</button>
   </div>
   <p class="db muted" title={database}>
     Database: <strong>{file(database)}</strong> in {folder(database) || "its folder"}

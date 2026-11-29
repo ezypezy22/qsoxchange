@@ -69,7 +69,9 @@
   /** A single-log file handed to the app (double-clicked) while no database was open. */
   let pendingImport = $state<string | null>(null);
   const DB_FILTER = [{ name: "QSOXchange database", extensions: ["qsodb"] }];
-  const LOG_FILE_FILTER = [{ name: "QSOXchange or OpenVKCL log file", extensions: ["qsox", "ovkcl"] }];
+  const LOG_FILE_FILTER = [
+    { name: "Log file: QSOXchange, OpenVKCL or ADIF from N1MM+", extensions: ["qsox", "ovkcl", "adi", "adif"] },
+  ];
   const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
   const folderName = (p: string) => p.split(/[\\/]/).slice(0, -1).pop() ?? "its folder";
 
@@ -497,6 +499,19 @@
   /** Add a single-log file to the database as a new log, and open it. */
   async function importLog(path: string) {
     try {
+      if (/\.adi[f]?$/i.test(path)) {
+        const done = await api.logImportAdif(path);
+        database = done.database;
+        const s = done.summary;
+        const skipped = s.duplicates + s.not_in_contest + s.unreadable;
+        say(
+          `Imported ${s.imported} contacts of ${done.contest} into “${done.name}”` +
+            (skipped ? `; ${skipped} skipped` : "") +
+            ". The file itself is unchanged.",
+        );
+        await openLogById(done.id);
+        return;
+      }
       const done = await api.logImport(path);
       database = done.database;
       say(`Imported ${fileName(path)}; the file itself is unchanged`);

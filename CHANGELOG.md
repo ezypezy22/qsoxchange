@@ -9,6 +9,21 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **CQ WPX (CW and SSB)**: RST and a serial number; 3 points to another continent and
+  1 on your own on 10 to 20 m, doubled on 40 to 160 m, 1 for your own country on any
+  band (2, or 4 on the low bands, for another country within North America); each
+  callsign prefix counts once for the whole contest. A real N1MM export of 1,297 SSB
+  contacts scores 2,442,068, the same as N1MM.
+- **Import log file** now takes an ADIF file from N1MM+ (or another contest logger):
+  it makes a new log for the contest named in the file, with your callsign and the
+  contest start, and adds the contacts, including the CQ WW zone, Sweepstakes
+  precedence, check and section, and ARRL DX state that N1MM writes. A real CQ WW SSB
+  export and an Oceania DX export import to the same contact counts as N1MM shows.
+  A file for a contest QSOXchange doesn't have is refused, and **Import ADIF**
+  still adds contacts to a log you've made yourself.
+
 ## [26.11.6] - 2026-11-29
 
 ### Added

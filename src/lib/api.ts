@@ -335,6 +335,11 @@ export interface DatabaseState {
   previous_log: string | null;
 }
 
+export interface ImportedAdif extends Imported {
+  contest: string;
+  summary: ImportSummary;
+}
+
 export interface Imported {
   id: number;
   name: string;
@@ -712,6 +717,7 @@ export const api = {
   logDelete: (id: number) => invoke<LogInfo[]>("log_delete", { id }),
   /** Add a single-log .qsox (or OpenVKCL .ovkcl) file as a new log; the file is left as it was. */
   logImport: (path: string) => invoke<Imported>("log_import", { path }),
+  logImportAdif: (path: string) => invoke<ImportedAdif>("log_import_adif", { path }),
   /** A file the system asked to open (a double-clicked .qsodb or .qsox), once. */
   takePendingOpen: () => invoke<string | null>("take_pending_open"),
   closeLog: () => invoke<void>("close_log"),

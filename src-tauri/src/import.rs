@@ -2,7 +2,7 @@
 
 use crate::bands;
 use crate::contest::ContestDef;
-use crate::contest::def::ExchField;
+use crate::contest::def::{ExchField, NumberRules};
 use crate::model::{LogSetup, Qso, QsoDetails};
 use crate::{callsign, geo, modes};
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
@@ -124,6 +124,9 @@ fn to_qso(rec: &Record, def: &ContestDef, setup: &LogSetup) -> Result<Qso, Skip>
 
     let mut sent_exch = get(rec, "STX_STRING");
     let mut rcvd_exch = get(rec, "SRX_STRING");
+    if rcvd_exch.is_empty() {
+        rcvd_exch = n1mm_exchange(rec, def);
+    }
     if !def.general && !def.has_field(ExchField::Number) {
         sent_exch.clear();
         rcvd_exch.clear();
@@ -170,6 +173,70 @@ fn to_qso(rec: &Record, def: &ContestDef, setup: &LogSetup) -> Result<Qso, Skip>
             adif,
         },
     })
+}
+
+/// The received exchange of a contest with a fixed-shape exchange, from the fields N1MM
+/// and other loggers write it in when there's no SRX_STRING.
+fn n1mm_exchange(rec: &Record, def: &ContestDef) -> String {
+    match def.number_rules {
+        NumberRules::CqZone => get(rec, "CQZ"),
+        NumberRules::Sweepstakes => {
+            let section = ["ARRL_SECT", "APP_N1MM_SECTION"].iter().map(|k| get(rec, k)).find(|s| !s.is_empty());
+            [get(rec, "PRECEDENCE"), get(rec, "CHECK"), section.unwrap_or_default()]
+                .iter()
+                .filter(|p| !p.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        NumberRules::ArrlDx => ["STATE", "VE_PROV", "APP_N1MM_EXCHANGE1", "SRX_STRING"]
+            .iter()
+            .map(|k| get(rec, k))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default(),
+        NumberRules::Plain => String::new(),
+    }
+}
+
+/// What a contest is called in a file: letters and digits only, in lower case, so
+/// "CQ-WW-SSB", "CQWWSSB" and "cq ww ssb" are the same.
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
+}
+
+/// The contest an ADIF file is a log of, from its CONTEST_ID (or the header's
+/// "Contest Name:" line, as N1MM writes it).
+pub fn find_contest<'a>(defs: &'a [ContestDef], bytes: &[u8], records: &[Record]) -> Option<&'a ContestDef> {
+    let header = decode(&bytes[..find_ci(bytes, b"<EOH>").unwrap_or(0)]);
+    let from_header = header
+        .lines()
+        .find_map(|l| l.strip_prefix("Contest Name:"))
+        .map(|n| n.split(" - ").next().unwrap_or(n).trim().to_string());
+    let ids = records.iter().find_map(|r| r.get("CONTEST_ID").cloned()).into_iter().chain(from_header);
+    for id in ids {
+        let id = squash(&id);
+        if let Some(d) = defs.iter().find(|d| !d.general && !d.generic && (squash(&d.cabrillo_name) == id || squash(&d.id) == id)) {
+            return Some(d);
+        }
+    }
+    None
+}
+
+/// Where the contest began, for a log made from `records`: the contest's usual start time on the
+/// day of the first contact (or the day before, if the contact came before that time).
+pub fn start_of(def: &ContestDef, records: &[Record]) -> Option<DateTime<Utc>> {
+    let first = records.iter().filter_map(time_of).min()?;
+    let at = NaiveTime::parse_from_str(&def.default_start_utc, "%H:%M").ok()?;
+    let start = first.date_naive().and_time(at).and_utc();
+    Some(if start > first { start - chrono::Duration::days(1) } else { start })
+}
+
+/// The callsign the log was made with, as the first record has it.
+pub fn station_call(records: &[Record]) -> Option<String> {
+    records
+        .iter()
+        .find_map(|r| r.get("STATION_CALLSIGN").or_else(|| r.get("OPERATOR")))
+        .map(|c| callsign::normalize(c))
 }
 
 /// Same station, minute, band and mode: the same contact.

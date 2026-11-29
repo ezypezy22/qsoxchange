@@ -104,6 +104,7 @@ pub fn run() {
             commands::log_rename,
             commands::log_delete,
             commands::log_import,
+            commands::log_import_adif,
             commands::log_open,
             commands::take_pending_open,
             commands::close_log,

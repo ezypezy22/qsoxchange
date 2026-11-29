@@ -300,16 +300,20 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             same_continent,
             other_continent,
             continent_points,
+            band_factor,
         } => {
             let (Some(me), Some(them)) = (&places.me, places.of(&q.call)) else {
                 return (0.0, None);
             };
             let p = if me.dxcc == them.dxcc {
                 *same_country
-            } else if me.cont == them.cont {
-                continent_points.get(&me.cont).copied().unwrap_or(*same_continent)
             } else {
-                *other_continent
+                let p = if me.cont == them.cont {
+                    continent_points.get(&me.cont).copied().unwrap_or(*same_continent)
+                } else {
+                    *other_continent
+                };
+                p * band_factor.get(&q.band).copied().unwrap_or(1.0)
             };
             (p, None)
         }
