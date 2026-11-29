@@ -15,6 +15,7 @@
     OPEN_FILE_EVENT,
     GO_TO_BAND_EVENT,
     LOG_CHANGED_EVENT,
+    LOOKUP_SPOT_EVENT,
     USE_SPOT_EVENT,
     CLUBLOG_ERROR_EVENT,
     CLUSTER_SPOT_EVENT,
@@ -57,6 +58,7 @@
   import LogChooser from "$lib/components/LogChooser.svelte";
   import Modal from "$lib/components/Modal.svelte";
   import SpottedBanner from "$lib/components/SpottedBanner.svelte";
+  import StationLookupDialog from "$lib/components/StationLookupDialog.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { playSpottedAlert } from "$lib/alertsound";
   import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
@@ -124,6 +126,9 @@
     notice = text;
     noticeIsError = isError;
   }
+
+  /** The station being looked up, from a right-click on a spot. */
+  let lookupSpot = $state<Spot | null>(null);
 
   /** Spots of your own call, oldest first, and the alert for the latest one. */
   let ownSpots = $state<Spot[]>([]);
@@ -325,6 +330,7 @@
     const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
     const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
     window.addEventListener("qsox-test-spotted-alert", testSpottedAlert);
+    const unlistenLookup = listen<Spot>(LOOKUP_SPOT_EVENT, (e) => (lookupSpot = e.payload));
     (async () => {
       try {
         const list = await api.listContests();
@@ -363,6 +369,7 @@
       unlistenClubLog.then((f) => f());
       unlistenUseSpot.then((f) => f());
       unlistenBand.then((f) => f());
+      unlistenLookup.then((f) => f());
       window.removeEventListener("qsox-test-spotted-alert", testSpottedAlert);
       clearTimeout(alertTimer);
     };
@@ -858,6 +865,7 @@
           ongoband={goToBand}
           onedit={editLast}
           onnotice={say}
+          onlookup={(s) => (lookupSpot = s)}
           contest={view.contest}
           setup={view.setup}
           {rig}
@@ -910,6 +918,7 @@
         onband={goToBand}
         chat={settings?.chat ?? null}
         place={check?.place ?? null}
+        onlookup={(s) => (lookupSpot = s)}
         {ownSpots}
         stationCall={view.setup.station.callsign}
         oncall={(c) => entry?.useSpot(c, null)}
@@ -979,6 +988,20 @@
     </section>
   {/if}
 </div>
+
+{#if lookupSpot}
+  <StationLookupDialog
+    spot={lookupSpot}
+    myLocator={view?.setup.station.locator || settings?.station.locator || ""}
+    myCall={view?.setup.station.callsign || settings?.station.callsign || ""}
+    qrzEnabled={!!settings?.qrz.enabled}
+    onwork={(sp) => entry?.workSpot(sp)}
+    onclose={() => {
+      lookupSpot = null;
+      refocus();
+    }}
+  />
+{/if}
 
 {#if chooserDialog && database?.path}
   <Modal title="Your logs" onclose={() => ((chooserDialog = false), refocus())} wide>

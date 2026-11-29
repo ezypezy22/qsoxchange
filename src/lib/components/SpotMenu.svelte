@@ -1,0 +1,90 @@
+<script lang="ts">
+  import type { Spot } from "$lib/api";
+
+  let {
+    spot,
+    x,
+    y,
+    onlookup,
+    onwork,
+    onclose,
+  }: {
+    spot: Spot;
+    /** Where it was right-clicked, in the window. */
+    x: number;
+    y: number;
+    onlookup: (spot: Spot) => void;
+    onwork: (spot: Spot) => void;
+    onclose: () => void;
+  } = $props();
+
+  let el = $state<HTMLElement>();
+  // Kept inside the window, whichever edge it was clicked near.
+  let left = $derived(Math.max(4, Math.min(x, (typeof window === "undefined" ? x : window.innerWidth) - 210)));
+  let top = $derived(Math.max(4, Math.min(y, (typeof window === "undefined" ? y : window.innerHeight) - 90)));
+
+  $effect(() => {
+    el?.querySelector<HTMLElement>("button")?.focus();
+  });
+</script>
+
+<svelte:window
+  onpointerdown={(e) => {
+    if (el && !el.contains(e.target as Node)) onclose();
+  }}
+  onkeydown={(e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onclose();
+    }
+  }}
+  onblur={onclose}
+/>
+
+<div class="menu" role="menu" aria-label="{spot.call}" bind:this={el} style:left="{left}px" style:top="{top}px">
+  <button
+    role="menuitem"
+    onclick={() => {
+      // Read before closing: closing clears what the spot is read from.
+      const s = spot;
+      onclose();
+      onlookup(s);
+    }}>Look up {spot.call}…</button
+  >
+  <button
+    role="menuitem"
+    onclick={() => {
+      const s = spot;
+      onclose();
+      onwork(s);
+    }}>Work {spot.call}</button
+  >
+</div>
+
+<style>
+  .menu {
+    position: fixed;
+    z-index: 900;
+    min-width: 190px;
+    padding: 4px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+    display: flex;
+    flex-direction: column;
+  }
+  button {
+    all: unset;
+    cursor: pointer;
+    padding: 5px 10px;
+    border-radius: 3px;
+    font-size: 0.85rem;
+    color: var(--fg);
+  }
+  button:hover,
+  button:focus-visible {
+    background: var(--hover);
+    color: var(--accent);
+  }
+</style>

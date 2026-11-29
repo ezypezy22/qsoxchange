@@ -142,6 +142,7 @@ pub fn run() {
             commands::code_list_import,
             commands::qrz_test,
             commands::qrz_lookup,
+            commands::call_place,
             commands::qrz_sync,
             commands::clublog_upload,
             commands::clublog_sync,

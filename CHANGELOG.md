@@ -9,6 +9,17 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **Look up a station**: right-click a station in the DX cluster list, or its label
+  on the band spectrum, and choose **Look up**. A card shows what QRZ.com has on
+  it (name, QTH, grid and position), fetched through your QRZ.com login in Settings
+  without opening the website, and the **distance and beam headings from your own
+  grid locator**, short path and long path, in kilometres and miles. A free QRZ.com
+  account gives only a name and country, so the position then falls back to the
+  middle of the country, and the card says so. The menu also has **Work**, as a
+  click does.
+
 ## [26.11.4] - 2026-11-29
 
 ### Fixed

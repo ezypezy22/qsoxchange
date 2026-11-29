@@ -1477,6 +1477,15 @@ fn merge_confirmations(state: &AppState, records: &[import::Record]) -> CmdResul
     })
 }
 
+/// Where a call's country is, from the country file: the fallback when QRZ.com
+/// gives no coordinates for a station.
+#[tauri::command]
+pub fn call_place(state: State<AppState>, call: String) -> Option<Place> {
+    let cty = state.cty.lock().unwrap();
+    let c = cty.lookup(&call)?;
+    cty.coords(c.dxcc).map(|(lat, lon)| Place { country: c.country, lat, lon })
+}
+
 #[tauri::command]
 pub async fn qrz_lookup(state: State<'_, AppState>, call: String) -> CmdResult<Option<QrzInfo>> {
     let cfg = state.settings.lock().unwrap().qrz.clone();

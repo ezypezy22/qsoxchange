@@ -756,6 +756,8 @@ export const api = {
   scpImport: (path: string) => invoke<ScpStatus>("scp_import", { path }),
   scpLookup: (partial: string) => invoke<ScpMatches>("scp_lookup", { partial }),
   qrzTest: (config: QrzConfig) => invoke<string>("qrz_test", { config }),
+  /** Where a call's country is, from the country file. */
+  callPlace: (call: string) => invoke<Place | null>("call_place", { call }),
   qrzLookup: (call: string) => invoke<QrzInfo | null>("qrz_lookup", { call }),
   qrzSync: (key: string) =>
     invoke<SyncResult>("qrz_sync", { key }).then((r) => ({ ...r, view: fillView(r.view) })),
@@ -789,6 +791,8 @@ export const CLUSTER_STATUS_EVENT = "cluster-status";
 /** The main window's log changed: popped-out panels fetch it again. */
 /** A band clicked in a popped-out panel, for the main window to go to. */
 export const GO_TO_BAND_EVENT = "go-to-band";
+/** A station to look up, chosen in a popped-out panel, for the main window to show. */
+export const LOOKUP_SPOT_EVENT = "lookup-spot";
 export const LOG_CHANGED_EVENT = "log-changed";
 /** A spot clicked in a popped-out panel, for the main window's entry line to work. */
 export const USE_SPOT_EVENT = "use-spot";

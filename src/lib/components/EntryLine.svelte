@@ -47,6 +47,7 @@
     ongoband,
     onedit,
     onnotice,
+    onlookup,
     check = $bindable(null),
     call = $bindable(""),
     spots = [],
@@ -73,6 +74,8 @@
     onedit?: () => void;
     /** Say something in the toolbar. */
     onnotice?: (text: string, isError?: boolean) => void;
+    /** Look a station up, from a spot on the spectrum. */
+    onlookup?: (spot: Spot) => void;
     check?: CheckResult | null;
     /** The callsign being typed. */
     call?: string;
@@ -498,6 +501,7 @@
       onspot={workSpot}
       selected={call}
       onclear={clear}
+      {onlookup}
     />
   {/if}
   <div class="workarea">

@@ -1,5 +1,6 @@
 <script lang="ts">
   import PopOutButton from "./PopOutButton.svelte";
+  import SpotMenu from "./SpotMenu.svelte";
   import { hhmm, type ClusterStatus, type QsoRow, type Spot } from "$lib/api";
 
   let {
@@ -7,6 +8,7 @@
     status,
     qsos,
     onspot,
+    onlookup,
     onpopout,
   }: {
     /** Recent spots, oldest first. */
@@ -15,6 +17,8 @@
     /** The whole log, to tell which countries are still needed. */
     qsos: QsoRow[];
     onspot: (spot: Spot) => void;
+    /** Look a station up: its details and where it is from you. */
+    onlookup?: (spot: Spot) => void;
     /** Pop this panel out into its own window; none when it already is. */
     onpopout?: () => void;
   } = $props();
@@ -116,6 +120,9 @@
     }
   }
 
+  /** The right-click menu: which station, and where. */
+  let menu = $state<{ spot: Spot; x: number; y: number } | null>(null);
+
   let unknownCountries = $derived(spots.length > 0 && spots.every((s) => s.dxcc == null));
 </script>
 
@@ -178,9 +185,14 @@
           <button
             class:dxped={!!s.dxpedition}
             onclick={() => onspot(s)}
+            oncontextmenu={(e) => {
+              if (!onlookup) return;
+              e.preventDefault();
+              menu = { spot: s, x: e.clientX, y: e.clientY };
+            }}
             title="{s.dxpedition
               ? `DXpedition to ${s.dxpedition.entity} until ${s.dxpedition.end}${s.dxpedition.qsl ? ` · QSL ${s.dxpedition.qsl}` : ''} · `
-              : ''}{s.comment ? `${s.comment} · ` : ''}spotted by {s.spotter} at {hhmm(s.time)}. Click to log."
+              : ''}{s.comment ? `${s.comment} · ` : ''}spotted by {s.spotter} at {hhmm(s.time)}. Click to log, right-click for more."
           >
             <span class="mono freq">{s.freq_khz.toFixed(1)}</span>
             <span class="mono call">{s.call}</span>
@@ -198,6 +210,17 @@
     </ul>
   {/if}
 </section>
+
+{#if menu && onlookup}
+  <SpotMenu
+    spot={menu.spot}
+    x={menu.x}
+    y={menu.y}
+    {onlookup}
+    onwork={onspot}
+    onclose={() => (menu = null)}
+  />
+{/if}
 
 <style>
   section {

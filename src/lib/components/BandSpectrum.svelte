@@ -2,6 +2,7 @@
   import { hhmm, type QsoRow, type Spot } from "$lib/api";
   import { PLANS, type Segment } from "$lib/bandplan";
   import { theme as appTheme } from "$lib/theme.svelte";
+  import SpotMenu from "./SpotMenu.svelte";
 
   let {
     band,
@@ -11,6 +12,7 @@
     onspot,
     selected = "",
     onclear,
+    onlookup,
   }: {
     band: string;
     /** The radio's frequency, when it's connected. */
@@ -24,7 +26,17 @@
     selected?: string;
     /** Clear the entry line, to take back a spot that was clicked. */
     onclear?: () => void;
+    /** Look a station up: its details and where it is from you. */
+    onlookup?: (spot: Spot) => void;
   } = $props();
+
+  /** The right-click menu: which station, and where. */
+  let menu = $state<{ spot: Spot; x: number; y: number } | null>(null);
+  function openMenu(e: MouseEvent, s: Spot) {
+    if (!onlookup) return;
+    e.preventDefault();
+    menu = { spot: s, x: e.clientX, y: e.clientY };
+  }
 
   /** How long a spot stays on the strip. */
   const SHOW_MS = 30 * 60_000;
@@ -387,8 +399,9 @@
             class:dxp={!!m.s.dxpedition}
             style:left="{m.x}px"
             style:top="{m.ly}px"
-            title="{describe(m.s, m.kind)}. Click to tune and fill the call."
+            title="{describe(m.s, m.kind)}. Click to tune and fill the call, right-click for more."
             onclick={() => onspot(m.s)}
+            oncontextmenu={(e) => openMenu(e, m.s)}
           >
             {m.s.call}{#if m.s.dxpedition}<i>DXP</i>{/if}
           </button>
@@ -403,9 +416,10 @@
           class:picked={m.s.call === picked}
           style:left="{m.dotX}px"
           style:top="{m.dotY}px"
-          title="{describe(m.s, m.kind)}. Click to tune and fill the call."
+          title="{describe(m.s, m.kind)}. Click to tune and fill the call, right-click for more."
           aria-label="{m.s.call} on {m.s.freq_khz.toFixed(1)}"
           onclick={() => onspot(m.s)}
+          oncontextmenu={(e) => openMenu(e, m.s)}
         >
           {#if m.s.dxpedition}<span class="ring"></span>{/if}
         </button>
@@ -460,6 +474,9 @@
       ondblclick={resetHeight}
     ></div>
   </div>
+{#if menu && onlookup}
+  <SpotMenu spot={menu.spot} x={menu.x} y={menu.y} {onlookup} onwork={onspot} onclose={() => (menu = null)} />
+{/if}
 {/if}
 
 <style>

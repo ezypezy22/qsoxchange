@@ -9,6 +9,7 @@
     CLUSTER_STATUS_EVENT,
     GO_TO_BAND_EVENT,
     LOG_CHANGED_EVENT,
+    LOOKUP_SPOT_EVENT,
     USE_SPOT_EVENT,
     type ClusterStatus,
     type LogView,
@@ -60,6 +61,7 @@
     stationCall={view.setup.station.callsign}
     onspot={(s) => emit(USE_SPOT_EVENT, s)}
     onband={(b) => emit(GO_TO_BAND_EVENT, b)}
+    onlookup={(s) => emit(LOOKUP_SPOT_EVENT, s)}
   />
 {:else}
   <p class="empty">No log is open.</p>
