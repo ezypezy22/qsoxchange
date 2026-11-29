@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.3] - 2026-11-29
+
 ### Added
 
 - **Contest info** tile at the top of the side column in contest logs, after
