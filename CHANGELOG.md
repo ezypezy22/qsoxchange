@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.5] - 2026-11-29
+
 ### Added
 - A settings cog on the DX cluster tile opens Settings on the DX cluster tab.
 - DX cluster spot filters: choose which bands (including a Microwave group, or HF bands only) and which modes (CW, Phone, Digital) to show. Filtered spots are hidden from the cluster tile, the band spectrum and the DXpedition alerts. Your own callsign is always shown.
