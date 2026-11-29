@@ -713,6 +713,9 @@ export const api = {
   clusterConnect: (config: ClusterConfig) => invoke<ClusterStatus>("cluster_connect", { config }),
   clusterStatus: () => invoke<ClusterStatus>("cluster_status"),
   clusterSpots: () => invoke<Spot[]>("cluster_spots"),
+  /** Spot a station to the DX cluster; returns the line sent. */
+  clusterSpot: (call: string, freqKhz: number, comment: string) =>
+    invoke<string>("cluster_spot", { call, freqKhz, comment }),
   /** Tune the radio, and set its mode if given, where its connection allows (TCI); false if it couldn't. */
   rigTune: (hz: number, mode: string | null = null) => invoke<boolean>("rig_tune", { hz: Math.round(hz), mode }),
   conditionsStatus: () => invoke<ConditionsStatus>("conditions_status"),

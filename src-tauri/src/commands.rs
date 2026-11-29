@@ -1379,6 +1379,12 @@ pub fn cluster_status(state: State<AppState>) -> ClusterStatus {
 }
 
 /// Recent spots, oldest first, for the UI to start from.
+/// Spot a station to the DX cluster: `DX <freq> <call> <comment>`.
+#[tauri::command]
+pub fn cluster_spot(state: State<AppState>, call: String, freq_khz: f64, comment: String) -> CmdResult<String> {
+    state.cluster.spot(freq_khz, &call, &comment)
+}
+
 #[tauri::command]
 pub fn cluster_spots(state: State<AppState>) -> Vec<Spot> {
     state.cluster.spots()

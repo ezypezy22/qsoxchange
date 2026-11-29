@@ -254,16 +254,26 @@
 </div>
 
 <style>
+  /* Run and S&P along the top, the F-keys and CQ repeat below them, as in N1MM. */
   .bar {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "sets sets sets"
+      "keys repeat every";
     gap: 6px;
     align-items: stretch;
+  }
+  .sets {
+    grid-area: sets;
+    display: flex;
+    gap: 6px;
   }
   .bar.off .keys {
     opacity: 0.55;
   }
   .keys {
-    flex: 1;
+    grid-area: keys;
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 4px;
@@ -343,8 +353,9 @@
     }
   }
   .set {
-    flex: 1;
-    min-width: 3.4em;
+    flex: 0 0 auto;
+    min-width: 4.5em;
+    padding: 3px 14px;
     font-weight: 700;
     border-radius: 10px;
     --key: var(--accent);
@@ -359,6 +370,7 @@
     box-shadow: 0 0 10px 2px color-mix(in srgb, var(--key) 60%, transparent);
   }
   .repeat {
+    grid-area: repeat;
     border-radius: 10px;
   }
   .repeat.on {
@@ -368,6 +380,7 @@
     animation: glow 1.6s ease-in-out infinite;
   }
   .every {
+    grid-area: every;
     display: flex;
     align-items: center;
     gap: 2px;

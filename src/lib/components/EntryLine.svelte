@@ -44,6 +44,9 @@
     onkeyerchange,
     onlog,
     onmove,
+    ongoband,
+    onedit,
+    onnotice,
     check = $bindable(null),
     call = $bindable(""),
     spots = [],
@@ -64,6 +67,12 @@
     onlog: (input: QsoInput) => Promise<void>;
     /** A rover has moved: choose the code it sends from now on. */
     onmove: () => void;
+    /** A band clicked on the strip: go there (tuning the radio, where it can). */
+    ongoband?: (band: string) => void;
+    /** Edit the most recent contact. */
+    onedit?: () => void;
+    /** Say something in the toolbar. */
+    onnotice?: (text: string, isError?: boolean) => void;
     check?: CheckResult | null;
     /** The callsign being typed. */
     call?: string;
@@ -244,6 +253,52 @@
     openUrl(`https://www.qrz.com/db/${encodeURIComponent(callKey)}`);
   }
 
+  /** The bands on the strip: the usual HF and 6m ones, plus any other in use. */
+  const STRIP = ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"];
+  let stripBands = $derived(
+    general
+      ? contest.bands.filter((b) => STRIP.includes(b) || b === band)
+      : contest.bands,
+  );
+
+  function openQrzPage() {
+    if (callKey) openUrl(`https://www.qrz.com/db/${encodeURIComponent(callKey)}`);
+  }
+
+  /** Stop the voice keyer, and any CQ repeat with it. */
+  function stopSending() {
+    api.keyerStop().catch(() => {});
+  }
+
+  /** Spot It: two clicks, as a spot goes out to everyone on the cluster. */
+  let spotArmed = $state(false);
+  let spotTimer: ReturnType<typeof setTimeout> | undefined;
+  let canSpot = $derived(plausible && rig.connected && rig.freq_hz != null);
+  $effect(() => {
+    // Changing the call or frequency takes the first click back.
+    callKey;
+    rig.freq_hz;
+    spotArmed = false;
+  });
+
+  async function spotIt() {
+    if (!canSpot || rig.freq_hz == null) return;
+    if (!spotArmed) {
+      spotArmed = true;
+      clearTimeout(spotTimer);
+      spotTimer = setTimeout(() => (spotArmed = false), 4000);
+      return;
+    }
+    spotArmed = false;
+    clearTimeout(spotTimer);
+    try {
+      const sent = await api.clusterSpot(callKey, rig.freq_hz / 1000, comment.trim());
+      onnotice?.(`Spotted: ${sent}`);
+    } catch (e) {
+      onnotice?.(errorText(e), true);
+    }
+  }
+
   /** Go to a band; false if it can't be changed here (the radio sets it, or the log doesn't offer it). */
   export function chooseBand(b: string): boolean {
     if (rigDriven || !contest.bands.includes(b)) return false;
@@ -421,6 +476,22 @@
       onclear={clear}
     />
   {/if}
+  <div class="workarea">
+  <div class="bandstrip" role="group" aria-label="Band">
+    <span class="modeclass" title="The mode: {mode}">{modeClass(mode)}</span>
+    {#each stripBands as b (b)}
+      <button
+        class:here={b === band}
+        aria-pressed={b === band}
+        title={rigDriven ? `Tune the radio to ${b}` : `Go to ${b}`}
+        tabindex="-1"
+        onclick={() => (ongoband ? ongoband(b) : chooseBand(b))}
+      >
+        {b.replace(/m$/, "")}
+      </button>
+    {/each}
+  </div>
+  <div class="workmain">
   <div class="controls">
     <label>
       Band
@@ -604,7 +675,7 @@
       </label>
     {/if}
     {#if general}
-      <label class="text">
+      <label class="text name">
         Name
         <input bind:this={nameInput} bind:value={name} placeholder={knownName} data-text="1" autocomplete="off" />
       </label>
@@ -683,6 +754,27 @@
     />
   {/if}
 
+  <div class="funcs" role="group" aria-label="Entry functions">
+    {#if keyer}
+      <button tabindex="-1" onclick={stopSending} title="Stop the voice keyer and any CQ repeat">Stop</button>
+    {/if}
+    <button tabindex="-1" onclick={clear} title="Clear the call and fields (Esc)">Wipe</button>
+    <button tabindex="-1" onclick={submit} disabled={busy || !call.trim()} title="Log the contact (Enter)">Log It</button>
+    <button tabindex="-1" onclick={() => onedit?.()} disabled={!onedit} title="Edit the most recent contact">Edit</button>
+    <button tabindex="-1" onclick={openQrzPage} disabled={!plausible} title="Look the call up on QRZ.com">QRZ</button>
+    <button
+      tabindex="-1"
+      class:armed={spotArmed}
+      onclick={spotIt}
+      disabled={!canSpot}
+      title={canSpot
+        ? `Spot ${callKey} on ${((rig.freq_hz ?? 0) / 1000).toFixed(1)} to the DX cluster: click twice`
+        : "Needs a callsign and the radio's frequency"}
+    >
+      {spotArmed ? `Spot ${callKey} on ${((rig.freq_hz ?? 0) / 1000).toFixed(1)}?` : "Spot It"}
+    </button>
+  </div>
+
   {#if callKey && scp && !scp.exact && (scp.partial.length || scp.near.length)}
     <div class="scp mono" aria-label="Super Check Partial">
       {#each scp.partial as c (c)}
@@ -724,6 +816,8 @@
       <a class="link" href="https://www.qrz.com/db/{callKey}" onclick={openQrz} tabindex="-1">QRZ.com ↗</a>
     </div>
   {/if}
+  </div>
+  </div>
 </div>
 
 <style>
@@ -737,6 +831,77 @@
     border-top: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
     border-radius: var(--radius);
     box-shadow: var(--bevel);
+  }
+  /* The band strip down the left, with the entry rows beside it. */
+  .workarea {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+  }
+  .workmain {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .bandstrip {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-items: center;
+    padding-top: 2px;
+  }
+  .modeclass {
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: var(--accent);
+    margin-bottom: 2px;
+  }
+  .bandstrip button {
+    all: unset;
+    box-sizing: border-box;
+    width: 30px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border-radius: 11px;
+    border: 1px solid transparent;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .bandstrip button:hover,
+  .bandstrip button:focus-visible {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  .bandstrip button.here {
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  /* Quick buttons for what the keyboard does, as in N1MM. */
+  .funcs {
+    display: flex;
+    gap: 6px;
+  }
+  .funcs button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 5px 4px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .funcs button.armed {
+    flex: 2 1 0;
+    background: var(--bad);
+    border-color: var(--bad);
+    color: #fff;
   }
   .controls {
     display: flex;
@@ -804,10 +969,21 @@
   .text input {
     width: 16ch;
   }
-  /* Room for a note, but not the whole line in a wide window. */
+  /* Name and Comment share what the other fields leave, up to a sensible
+     width, so the Log button always sits right beside Comment. Extra room in a
+     wide window goes after it, not inside the row. */
+  .name {
+    flex: 1 1 10ch;
+    min-width: 7ch;
+    max-width: 18rem;
+  }
+  .name input {
+    width: 100%;
+  }
   .comment {
-    flex: 0 1 34ch;
-    min-width: 12ch;
+    flex: 2 1 12ch;
+    min-width: 7ch;
+    max-width: 40rem;
   }
   .comment input {
     width: 100%;
@@ -825,7 +1001,6 @@
   }
   .log {
     height: 2.6rem;
-    margin-left: auto;
   }
   .status {
     min-height: 1.4rem;

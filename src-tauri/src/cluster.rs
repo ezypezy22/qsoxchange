@@ -74,6 +74,17 @@ pub struct Spot {
     pub dxpedition: Option<Dxpedition>,
 }
 
+/// The cluster command that spots `call`: `DX 14025.0 3B9KW comment`.
+pub fn spot_line(freq_khz: f64, call: &str, comment: &str) -> Option<String> {
+    let call = callsign::normalize(call);
+    if !callsign::is_plausible(&call) || !(1800.0..=1_300_000.0).contains(&freq_khz) {
+        return None;
+    }
+    // One short line: no control characters, so nothing else can be sent with it.
+    let comment: String = comment.chars().filter(|c| !c.is_control()).take(30).collect();
+    Some(format!("DX {freq_khz:.1} {call} {}", comment.trim()).trim_end().to_string())
+}
+
 fn is_time(t: &str) -> bool {
     t.len() == 5 && t.ends_with('Z') && t[..4].chars().all(|c| c.is_ascii_digit())
 }
@@ -192,6 +203,8 @@ fn asks_for_login(text: &str) -> bool {
 
 #[derive(Default)]
 pub struct Cluster {
+    /// Lines to send to the cluster (spots), for the connection to write.
+    outbox: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
     task: Mutex<Option<JoinHandle<()>>>,
     status: Arc<Mutex<ClusterStatus>>,
     spots: Arc<Mutex<VecDeque<Spot>>>,
@@ -231,7 +244,13 @@ impl Shared {
     }
 }
 
-async fn session(shared: &Shared, cfg: &ClusterConfig, login: &str, node: &str) -> Result<(), String> {
+async fn session(
+    shared: &Shared,
+    cfg: &ClusterConfig,
+    login: &str,
+    node: &str,
+    outbox: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+) -> Result<(), String> {
     let mut stream = timeout(CONNECT_TIMEOUT, TcpStream::connect((cfg.host.as_str(), cfg.port)))
         .await
         .map_err(|_| format!("{node} did not answer"))?
@@ -242,16 +261,25 @@ async fn session(shared: &Shared, cfg: &ClusterConfig, login: &str, node: &str) 
     let mut buf = [0u8; 4096];
     loop {
         let wait = if logged_in { Duration::from_secs(3600) } else { LOGIN_WAIT };
-        let n = match timeout(wait, stream.read(&mut buf)).await {
-            Ok(Ok(0)) => return Err(format!("{node} closed the connection")),
-            Ok(Ok(n)) => n,
-            Ok(Err(e)) => return Err(format!("{node}: {e}")),
-            // Quiet for an hour: make sure the connection is still there.
-            Err(_) if logged_in => {
-                stream.write_all(b"\r\n").await.map_err(|e| format!("{node}: {e}"))?;
+        let n = tokio::select! {
+            // Something to send, such as a spot: only once logged in.
+            line = outbox.recv(), if logged_in => {
+                if let Some(line) = line {
+                    stream.write_all(format!("{line}\r\n").as_bytes()).await.map_err(|e| format!("{node}: {e}"))?;
+                }
                 continue;
             }
-            Err(_) => 0,
+            read = timeout(wait, stream.read(&mut buf)) => match read {
+                Ok(Ok(0)) => return Err(format!("{node} closed the connection")),
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => return Err(format!("{node}: {e}")),
+                // Quiet for an hour: make sure the connection is still there.
+                Err(_) if logged_in => {
+                    stream.write_all(b"\r\n").await.map_err(|e| format!("{node}: {e}"))?;
+                    continue;
+                }
+                Err(_) => 0,
+            },
         };
         let bytes = strip_telnet(&buf[..n]);
         pending.push_str(&String::from_utf8_lossy(&bytes));
@@ -291,6 +319,7 @@ impl Cluster {
             status: self.status.clone(),
             spots: self.spots.clone(),
         };
+        *self.outbox.lock().unwrap() = None;
         if !cfg.enabled {
             shared.publish(ClusterStatus::default());
             return;
@@ -304,10 +333,12 @@ impl Cluster {
             });
             return;
         }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        *self.outbox.lock().unwrap() = Some(tx);
         let task = tauri::async_runtime::spawn(async move {
             let login = callsign::normalize(&login);
             loop {
-                let error = match session(&shared, &cfg, &login, &node).await {
+                let error = match session(&shared, &cfg, &login, &node, &mut rx).await {
                     Ok(()) => continue,
                     Err(e) => e,
                 };
@@ -320,6 +351,17 @@ impl Cluster {
             }
         });
         *self.task.lock().unwrap() = Some(task);
+    }
+
+    /// Send a spot of `call` on `freq_khz` to the cluster, if it's connected.
+    pub fn spot(&self, freq_khz: f64, call: &str, comment: &str) -> Result<String, String> {
+        let line = spot_line(freq_khz, call, comment).ok_or("That isn't a callsign and frequency a cluster would take")?;
+        if !self.status.lock().unwrap().connected {
+            return Err("The DX cluster isn't connected".into());
+        }
+        let tx = self.outbox.lock().unwrap().clone().ok_or("The DX cluster is off")?;
+        tx.send(line.clone()).map_err(|_| "The DX cluster connection has gone".to_string())?;
+        Ok(line)
     }
 
     pub fn status(&self) -> ClusterStatus {
@@ -335,6 +377,18 @@ impl Cluster {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn spot_lines() {
+        assert_eq!(spot_line(14025.0, "3b9kw", "CQ 599").as_deref(), Some("DX 14025.0 3B9KW CQ 599"));
+        assert_eq!(spot_line(7130.04, "VK2YI", "").as_deref(), Some("DX 7130.0 VK2YI"));
+        // Nothing can ride along on the line, and a long comment is cut.
+        let line = spot_line(14025.0, "K1ABC", "hi\r\nbye\u{7} and a very long comment that goes on and on").unwrap();
+        assert!(!line.contains(['\r', '\n', '\u{7}']));
+        assert!(line.len() <= "DX 14025.0 K1ABC ".len() + 30);
+        assert_eq!(spot_line(14025.0, "not a call", ""), None);
+        assert_eq!(spot_line(5.0, "K1ABC", ""), None);
+    }
 
     #[test]
     fn live_spots() {

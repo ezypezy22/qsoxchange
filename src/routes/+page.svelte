@@ -145,6 +145,12 @@
     if (popped.length) emit(LOG_CHANGED_EVENT);
   }
 
+  /** Edit the most recent contact. */
+  function editLast() {
+    const last = view?.qsos.at(-1);
+    if (last) editRow = last;
+  }
+
   /** The band on the entry line, for the conditions to outline. */
   let entryBand = $state("");
 
@@ -729,6 +735,9 @@
           {spots}
           qsos={view.qsos}
           bind:band={entryBand}
+          ongoband={goToBand}
+          onedit={editLast}
+          onnotice={say}
           contest={view.contest}
           setup={view.setup}
           {rig}

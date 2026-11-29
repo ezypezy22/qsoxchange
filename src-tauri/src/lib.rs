@@ -147,6 +147,7 @@ pub fn run() {
             commands::cluster_connect,
             commands::cluster_status,
             commands::cluster_spots,
+            commands::cluster_spot,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
