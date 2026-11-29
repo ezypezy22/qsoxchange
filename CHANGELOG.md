@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.6] - 2026-11-29
+
 ### Added
 
 - **CQ WW DX (CW and SSB), ARRL DX (CW and SSB) and ARRL Sweepstakes (CW and
@@ -30,6 +32,13 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 - Contest files can now have several multipliers, points by country or continent
   (`kind = "region"`), multipliers by country, CQ zone, state or section, and an
   exchange of fixed shape (`number_rules`).
+
+### Fixed
+
+- Calls with a portable suffix and a number, like JA3WNJ/P1, are now placed in their
+  country instead of none.
+- Contests without RST in the exchange no longer show report fields or a report in
+  the sent exchange.
 
 ## [26.11.5] - 2026-11-29
 
