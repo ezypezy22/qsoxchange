@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.4] - 2026-11-29
+
 ### Fixed
 
 - A DX cluster connection that's dropped because another program logged in with
