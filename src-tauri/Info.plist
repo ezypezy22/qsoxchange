@@ -9,5 +9,13 @@
   <!-- The voice keyer records its messages from a microphone. -->
   <key>NSMicrophoneUsageDescription</key>
   <string>QSOXchange records voice keyer messages (CQ, exchange and so on) from your microphone.</string>
+  <!-- Logs are usually kept in Documents, and exports in Desktop or Downloads:
+       macOS asks before an app uses those folders, and shows this reason. -->
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>QSOXchange opens and saves your logbooks and ADIF files in your Documents folder.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>QSOXchange opens and saves your logbooks and ADIF files on your Desktop.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>QSOXchange opens your logbooks and ADIF files from your Downloads folder.</string>
 </dict>
 </plist>

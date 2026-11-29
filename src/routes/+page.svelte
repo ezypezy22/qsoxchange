@@ -58,6 +58,24 @@
   const LOG_FILTER = [{ name: "QSOXchange log", extensions: ["qsox"] }];
   const SAVE_FILTER = LOG_FILTER;
   const OPENVKCL_FILTER = [{ name: "OpenVKCL log", extensions: ["ovkcl"] }];
+  /** The log that was open last time, offered on the start screen. */
+  let lastLog = $state<string | null>(null);
+
+  async function reopenLast() {
+    const path = lastLog;
+    if (!path) return;
+    try {
+      setView(await api.openLog(path));
+      lastLog = null;
+      say("Log opened");
+      refocus();
+    } catch (e) {
+      // Moved or deleted since: don't keep offering it.
+      lastLog = null;
+      say(errorText(e), true);
+    }
+  }
+
   /** Open log also takes OpenVKCL logs, and offers to convert them. */
   // One filter, so Windows and Linux dialogs show both kinds without choosing.
   const OPEN_FILTER = [{ name: "QSOXchange or OpenVKCL log", extensions: ["qsox", "ovkcl"] }];
@@ -289,11 +307,10 @@
           // Settings brought across from OpenVKCL: offer to convert its log.
           openvkclLog = settings.last_log;
         } else if (settings.last_log) {
-          try {
-            setView(await api.openLog(settings.last_log));
-          } catch {
-            // The last log may have been moved or deleted; start with no log open.
-          }
+          // Offered on the start screen rather than opened here: the log is usually
+          // in Documents, and macOS asks before an app touches that folder, which
+          // should happen when you choose to open it, not unexplained at launch.
+          lastLog = settings.last_log;
         }
         refocus();
       } catch (e) {
@@ -807,8 +824,23 @@
           <button class="primary" onclick={() => convertOpenvkcl(openvkclLog!)}>Convert to a QSOXchange log…</button>
         </div>
       {/if}
+      {#if lastLog && !openvkclLog}
+        <div class="reopen">
+          <button class="primary" onclick={reopenLast} title={lastLog}>
+            Reopen {lastLog.split(/[\\/]/).pop()}
+          </button>
+          <p class="muted small">
+            Your last log, in {lastLog.split(/[\\/]/).slice(0, -1).pop() ?? "its folder"}. macOS may ask whether QSOXchange can use that
+            folder: choose Allow.
+          </p>
+        </div>
+      {/if}
       <div class="actions">
-        <button class="primary" onclick={() => (setupDialog = { log: { initial: newLogSetup(), isNew: true } })} disabled={!contests.length}>
+        <button
+          class:primary={!lastLog || !!openvkclLog}
+          onclick={() => (setupDialog = { log: { initial: newLogSetup(), isNew: true } })}
+          disabled={!contests.length}
+        >
           Start a new log
         </button>
         <button onclick={openLog}>Open an existing log</button>
@@ -1160,6 +1192,19 @@
   }
   .convert p {
     margin: 0 0 10px;
+  }
+  .reopen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0 2px;
+  }
+  .reopen .small {
+    margin: 0;
+    max-width: 34rem;
+    text-align: center;
+    font-size: 0.8rem;
   }
   .actions {
     display: flex;
