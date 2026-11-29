@@ -117,7 +117,10 @@
   let hasExch = $derived(contest.exchange.includes("number"));
   let hasText = $derived(contest.exchange.includes("text"));
   let hasLoc = $derived(contest.exchange.includes("locator"));
-  let hasRst = $derived(!contest.generic || contest.exchange.includes("rst"));
+  let hasRst = $derived(contest.exchange.includes("rst"));
+  /** A fixed-shape exchange (zone, state or power, Sweepstakes parts): capitals, and spaces are typed. */
+  let structured = $derived(contest.number_rules !== "plain");
+  const exchHint: Record<string, string> = { cq_zone: "zone", arrl_dx: "state / power", sweepstakes: "A 72 CT" };
   let general = $derived(contest.general);
   let defaultRst = $derived(rstFor(mode));
 
@@ -479,7 +482,7 @@
 
   let sentText = $derived(
     [
-      sentRst || defaultRst,
+      hasRst ? sentRst || defaultRst : "",
       hasNr ? check?.sent_nr : "",
       hasExch ? setup.sent_number : "",
       hasText ? sentExch : "",
@@ -664,18 +667,19 @@
       </label>
     {/if}
     {#if hasExch}
-      <label class="nr" class:coded>
+      <label class="nr" class:coded class:wide={contest.number_rules === "sweepstakes"}>
         {contest.number_label}
         <input
           class="mono"
           bind:this={exchInput}
           bind:value={rcvdExch}
-          oninput={() => coded && (rcvdExch = rcvdExch.toUpperCase())}
+          oninput={() => (coded || structured) && (rcvdExch = rcvdExch.toUpperCase())}
+          data-text={contest.number_rules === "sweepstakes" ? "1" : undefined}
           onkeydown={(e) => exchSuggest?.key(e)}
           onfocus={() => (exchFocused = true)}
           onblur={() => (exchFocused = false)}
-          placeholder={check?.known_exch ?? ""}
-          inputmode={coded ? "text" : "numeric"}
+          placeholder={check?.known_exch ?? exchHint[contest.number_rules] ?? ""}
+          inputmode={coded || structured ? "text" : "numeric"}
           autocomplete="off"
           spellcheck="false"
         />
@@ -978,6 +982,9 @@
   }
   .nr input {
     width: 6ch;
+  }
+  .nr.wide input {
+    width: 12ch;
   }
   .loc input {
     width: 11ch;

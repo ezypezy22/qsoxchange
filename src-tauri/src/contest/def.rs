@@ -64,6 +64,18 @@ pub struct ContestDef {
     pub scoring: Scoring,
     #[serde(default)]
     pub multiplier: Option<Multiplier>,
+    /// Further multipliers, counted together with `multiplier`: CQ WW has zones and
+    /// countries, each once per band.
+    #[serde(default)]
+    pub multipliers: Vec<Multiplier>,
+    /// How the `number` field is read and checked, for contests whose exchange has a
+    /// fixed shape (a CQ zone, a state or a power, or the Sweepstakes parts).
+    #[serde(default)]
+    pub number_rules: NumberRules,
+    /// A continent ("OC") at least one of the two stations must be on: Oceania DX
+    /// stations work anyone, and everyone else works only Oceania.
+    #[serde(default)]
+    pub one_station_on: String,
     /// Bands scored as separate entries, e.g. HF and VHF+ in the John Moyle Field Day.
     #[serde(default)]
     pub score_groups: Vec<ScoreGroup>,
@@ -130,6 +142,29 @@ pub enum SerialPerBandWhen {
     /// `MULTI-OP` with `CATEGORY-TRANSMITTER` of `TWO` or `UNLIMITED`.
     /// Single-op and multi-one keep one series across all bands.
     MultiTx,
+}
+
+/// What the `number` field holds, when it has a fixed shape.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberRules {
+    /// A number or code the contest file describes (the default).
+    #[default]
+    Plain,
+    /// A CQ zone, 1 to 40.
+    CqZone,
+    /// ARRL International DX: a US state or Canadian province from W/VE stations,
+    /// and the power in watts from everyone else.
+    ArrlDx,
+    /// ARRL Sweepstakes: precedence, check and section, as in "A 72 CT".
+    Sweepstakes,
+}
+
+impl NumberRules {
+    /// Entered as capitals, with letters and spaces allowed.
+    pub fn is_structured(self) -> bool {
+        self != NumberRules::Plain
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,6 +330,17 @@ pub enum Points {
         #[serde(default)]
         max_locator_chars: Option<usize>,
     },
+    /// Points by where the other station is, as in CQ WW: one score for the same
+    /// country, one for the same continent and one for another continent.
+    Region {
+        #[serde(default)]
+        same_country: f64,
+        same_continent: f64,
+        other_continent: f64,
+        /// Same-continent points that differ by continent, e.g. NA = 2.
+        #[serde(default)]
+        continent_points: BTreeMap<String, f64>,
+    },
     /// Contacts are counted and not scored.
     None,
 }
@@ -328,6 +374,14 @@ pub enum MultKind {
     Prefix,
     /// The received `number` field, e.g. NZART branch.
     Number,
+    /// The DXCC country of the call.
+    Country,
+    /// The CQ zone: the one sent in a CQ WW exchange, otherwise the country file's zone for the call.
+    CqZone,
+    /// The US state or Canadian province in an ARRL DX exchange.
+    State,
+    /// The ARRL section in a Sweepstakes exchange.
+    Section,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -344,6 +398,14 @@ pub struct Multiplier {
     /// Your own `number` (e.g. your own branch) doesn't count.
     #[serde(default)]
     pub not_own: bool,
+    /// Counts only when your own station is in a home country (true) or outside
+    /// them (false), for contests where each side has different multipliers.
+    #[serde(default)]
+    pub when_home: Option<bool>,
+    /// For country multipliers: WAE countries such as Sicily and Shetland count
+    /// separately from the DXCC country they're in, as in CQ WW.
+    #[serde(default)]
+    pub wae: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -365,6 +427,28 @@ pub struct CategoryField {
 }
 
 impl ContestDef {
+    /// Every multiplier this contest counts.
+    pub fn all_multipliers(&self) -> impl Iterator<Item = &Multiplier> {
+        self.multiplier.iter().chain(self.multipliers.iter())
+    }
+
+    /// Whether scoring needs the country file: points by country or continent,
+    /// country multipliers, or home countries.
+    pub fn needs_countries(&self) -> bool {
+        matches!(self.scoring.points, Points::Region { .. })
+            || !self.home_dxcc().is_empty()
+            || self.all_multipliers().any(|m| matches!(m.kind, MultKind::Country | MultKind::State))
+    }
+
+    /// DXCC numbers of the "home" countries for contests where they trade with
+    /// everyone else: the 48 states and Canada for ARRL DX.
+    pub fn home_dxcc(&self) -> &'static [u32] {
+        match self.number_rules {
+            NumberRules::ArrlDx => &[291, 1],
+            _ => &[],
+        }
+    }
+
     pub fn mode_group(&self, mode: &str) -> String {
         self.mode_groups
             .get(mode)
@@ -479,11 +563,20 @@ impl ContestDef {
         if self.rework.kind == ReworkKind::Block && self.blocks.is_none() {
             return Err(format!("{}: block rework needs [blocks]", self.id));
         }
-        if let Some(m) = &self.multiplier
-            && m.kind == MultKind::Number
-            && !self.has_field(ExchField::Number)
-        {
-            return Err(format!("{}: number multipliers need a number in the exchange", self.id));
+        for m in self.all_multipliers() {
+            let needs_number = matches!(m.kind, MultKind::Number | MultKind::State | MultKind::Section);
+            if needs_number && !self.has_field(ExchField::Number) {
+                return Err(format!("{}: this kind of multiplier needs a number in the exchange", self.id));
+            }
+            if m.kind == MultKind::State && self.number_rules != NumberRules::ArrlDx {
+                return Err(format!("{}: state multipliers need number_rules = \"arrl_dx\"", self.id));
+            }
+            if m.kind == MultKind::Section && self.number_rules != NumberRules::Sweepstakes {
+                return Err(format!("{}: section multipliers need number_rules = \"sweepstakes\"", self.id));
+            }
+        }
+        if self.number_rules.is_structured() && !self.has_field(ExchField::Number) {
+            return Err(format!("{}: number_rules needs a number in the exchange", self.id));
         }
         if self.number_list.is_some() && !self.has_field(ExchField::Number) {
             return Err(format!("{}: number_list needs a number in the exchange", self.id));

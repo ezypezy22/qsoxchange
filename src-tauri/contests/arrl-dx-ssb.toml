@@ -1,0 +1,75 @@
+# ARRL International DX Competition, SSB
+# https://www.arrl.org/arrl-dx
+#
+# First full weekend of March, 0000 UTC Saturday to 2359 UTC Sunday (48 hours).
+# Stations in the 48 states and Canada (W/VE) work only the rest of the world, and
+# the rest of the world works only W/VE. W/VE stations send RST and their state or
+# province, and everyone else sends RST and their power in watts. Every contact is
+# 3 points. W/VE stations' multipliers are the countries worked, and the rest of
+# the world's are the states, DC and provinces (Newfoundland and Labrador separately),
+# each once per band. Alaska and Hawaii are DX. Needs the country file (cty.csv) to tell W/VE from DX.
+id = "arrl-dx-ssb"
+name = "ARRL DX SSB"
+cabrillo_name = "ARRL-DX-SSB"
+rules_url = "https://www.arrl.org/arrl-dx"
+duration_minutes = 2880
+default_start_utc = "00:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["PH"]
+exchange = ["rst", "number"]
+number_label = "State / power"
+number_rules = "arrl_dx"
+
+# Each station once per band.
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "fixed"
+base = 3
+
+# W/VE stations count countries...
+[multiplier]
+kind = "country"
+per = ["band"]
+when_home = true
+
+# ...and the rest of the world counts states and provinces.
+[[multipliers]]
+kind = "state"
+per = ["band"]
+when_home = false
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assistance (spotting networks)"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "160M", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"

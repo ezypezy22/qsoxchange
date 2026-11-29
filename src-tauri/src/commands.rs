@@ -59,9 +59,9 @@ impl OpenLog {
         }
     }
 
-    fn evaluation(&mut self) -> &Evaluation {
+    fn evaluation(&mut self, cty: &Cty) -> &Evaluation {
         if self.eval.is_none() {
-            self.eval = Some(engine::evaluate(&self.def, &self.setup, &self.qsos));
+            self.eval = Some(engine::evaluate(&self.def, &self.setup, &self.qsos, cty));
         }
         self.eval.as_ref().unwrap()
     }
@@ -446,7 +446,7 @@ fn dx_check(log: &OpenLog, cty: &Cty, draft: &Qso) -> Option<DxCheck> {
 }
 
 fn view(log: &mut OpenLog, cty: &Cty) -> LogView {
-    let score = log.evaluation().score.clone();
+    let score = log.evaluation(cty).score.clone();
     let log = &*log;
     let qsos = rows(log, cty, &log.eval.as_ref().unwrap().results);
     LogView {
@@ -478,7 +478,10 @@ fn next_sent_nr(log: &OpenLog, band: &str) -> String {
 /// A `number` field as stored: listed codes (e.g. shires) in capitals, anything else
 /// just trimmed, since general logs keep free text there.
 fn exch_code(def: &ContestDef, s: &str) -> String {
-    if def.number_list.is_some() {
+    if def.number_rules.is_structured() {
+        // Capitals with single spaces, so "a  72 ct" and "A 72 CT" are the same.
+        s.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_uppercase()
+    } else if def.number_list.is_some() {
         contest::def::norm_code(s)
     } else {
         s.trim().to_string()
@@ -764,9 +767,9 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
             let dx = (!call.is_empty()).then(|| dx_check(log, &cty, &draft)).flatten();
             (QsoResult::default(), vec![QsoResult::default(); log.qsos.len()], dx)
         } else {
-            let result = engine::check(&log.def, &log.setup, &log.qsos, &draft);
+            let result = engine::check(&log.def, &log.setup, &log.qsos, &draft, &cty);
             // The log's own scoring is kept from the last change.
-            (result, log.evaluation().results.clone(), None)
+            (result, log.evaluation(&cty).results.clone(), None)
         };
         let previous = log
             .qsos
@@ -972,7 +975,7 @@ pub fn cabrillo_text(state: State<AppState>) -> CmdResult<String> {
         if log.def.general {
             return Err("General logs have no contest entry to export".into());
         }
-        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos);
+        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &state.cty.lock().unwrap());
         Ok(cabrillo::render(&log.def, &log.setup, &log.qsos, &eval.score, VERSION))
     })
 }
@@ -1064,7 +1067,7 @@ pub fn export_score_sheet(state: State<AppState>, path: String) -> CmdResult<()>
         if log.def.general {
             return Err("General logs have no contest entry to export".into());
         }
-        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos);
+        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &state.cty.lock().unwrap());
         Ok(scoresheet::render(&log.def, &log.setup, &log.qsos, &eval))
     })?;
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
@@ -1269,6 +1272,8 @@ fn install_cty(state: &AppState, text: &str) -> CmdResult<CtyStatus> {
     std::fs::write(&state.cty_path, text).map_err(|e| format!("{}: {e}", state.cty_path.display()))?;
     *state.cty.lock().unwrap() = cty;
     if let Some(log) = state.log.lock().unwrap().as_mut() {
+        // Contests that score by country change with the file.
+        log.changed();
         log.fill_in_countries(&state.cty.lock().unwrap())?;
     }
     Ok(cty_status_of(state))
@@ -1728,11 +1733,11 @@ mod tests {
     #[test]
     fn scoring_is_kept_until_the_log_changes() {
         let mut log = general_log(&["JA1AA"]);
-        assert_eq!(log.evaluation().score.qsos, 1);
+        assert_eq!(log.evaluation(&Cty::default()).score.qsos, 1);
         log.qsos.push(log.qsos[0].clone());
         // Still the kept scoring until told the log changed.
-        assert_eq!(log.evaluation().score.qsos, 1);
+        assert_eq!(log.evaluation(&Cty::default()).score.qsos, 1);
         log.changed();
-        assert_eq!(log.evaluation().score.qsos, 2);
+        assert_eq!(log.evaluation(&Cty::default()).score.qsos, 2);
     }
 }

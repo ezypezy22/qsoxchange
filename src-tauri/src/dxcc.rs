@@ -35,6 +35,9 @@ fn entity_of(f: &[&str], dxcc: u32) -> Entity {
 #[derive(Debug, Clone)]
 struct Hit {
     entity: usize,
+    /// The WAE-only country this prefix is in (Sicily, Shetland...), which counts as
+    /// part of `entity` for DXCC. Empty for ordinary prefixes.
+    wae: String,
     cont: String,
     cqz: u8,
     ituz: u8,
@@ -48,6 +51,8 @@ pub struct Country {
     pub cont: String,
     pub cqz: u8,
     pub ituz: u8,
+    /// The WAE country, where it's a part of this one (Sicily in Italy), else empty.
+    pub wae: String,
 }
 
 #[derive(Debug, Default)]
@@ -62,6 +67,12 @@ pub struct Cty {
 
 /// Portable and similar suffixes that don't change the country.
 const IGNORED_PARTS: &[&str] = &["P", "M", "QRP", "QRPP", "A", "B", "LH", "J", "R", "T"];
+
+/// A portable-style suffix, with or without a number after it: /P and /P1 (portable in
+/// call area 1) both leave the country as it was.
+fn ignored_part(p: &str) -> bool {
+    IGNORED_PARTS.contains(&p) || p.strip_suffix(|c: char| c.is_ascii_digit()).is_some_and(|l| IGNORED_PARTS.contains(&l))
+}
 
 /// Parse a prefix like "AA0(4)[7]" or "=N2NL/MM(7)" into the prefix and its zone overrides.
 fn parse_prefix(raw: &str, base: &Hit) -> (String, bool, Hit) {
@@ -116,6 +127,7 @@ impl Cty {
             let own = entity_of(f, dxcc);
             let base = Hit {
                 entity,
+                wae: if f[0].starts_with('*') { f[1].trim().to_string() } else { String::new() },
                 cont: own.cont,
                 cqz: own.cqz,
                 ituz: own.ituz,
@@ -162,6 +174,7 @@ impl Cty {
             cont: hit.cont.clone(),
             cqz: hit.cqz,
             ituz: hit.ituz,
+            wae: hit.wae.clone(),
         }
     }
 
@@ -182,6 +195,7 @@ impl Cty {
             cont: e.cont.clone(),
             cqz: e.cqz,
             ituz: e.ituz,
+            wae: String::new(),
         })
     }
 
@@ -203,7 +217,7 @@ impl Cty {
         }
         let parts: Vec<&str> = call
             .split('/')
-            .filter(|p| !p.is_empty() && !IGNORED_PARTS.contains(p))
+            .filter(|p| !p.is_empty() && !ignored_part(p))
             .collect();
         if call.split('/').any(|p| p == "MM" || p == "AM") {
             return None;
@@ -274,6 +288,7 @@ VK9X,Christmas Island,35,OC,29,54,-10.48,-105.62,-7.0,VK9X;
         assert_eq!(name(&cty, "VK9XX").as_deref(), Some("Christmas Island"));
         assert_eq!(name(&cty, "VK9MAV").as_deref(), Some("Australia"));
         assert_eq!(name(&cty, "VK9MAV/P").as_deref(), Some("Australia"));
+        assert_eq!(name(&cty, "VK2ABC/P1").as_deref(), Some("Australia"));
         assert_eq!(name(&cty, "3D2RR").as_deref(), Some("Rotuma Island"));
         assert_eq!(name(&cty, "3D2AB").as_deref(), Some("Fiji"));
         assert_eq!(name(&cty, "W1AW").as_deref(), Some("United States"));
@@ -287,6 +302,8 @@ VK9X,Christmas Island,35,OC,29,54,-10.48,-105.62,-7.0,VK9X;
         let shetland = cty.lookup("GM8ABC").unwrap();
         assert_eq!((shetland.country.as_str(), shetland.dxcc), ("Scotland", 279));
         assert_eq!(name(&cty, "2M0BDR").as_deref(), Some("Scotland"));
+        assert_eq!(cty.lookup("2M0BDR").unwrap().wae, "Shetland Islands");
+        assert_eq!(cty.lookup("GM3ABC").unwrap().wae, "");
         // Zone overrides on a prefix.
         let vk6 = cty.lookup("VK6ABC").unwrap();
         assert_eq!((vk6.cqz, vk6.ituz), (29, 58));

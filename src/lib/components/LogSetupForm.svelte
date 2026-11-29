@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
+  import { sentHint, sentNumberProblem } from "$lib/exchange";
   import { codeMatches, isLocator, isRover, numberMeaning, pad, type Bonus, type ContestDef, type LogSetup } from "$lib/api";
 
   let {
@@ -138,9 +139,9 @@
       error = "Enter your callsign.";
       return null;
     }
-    const codeOk = contest?.number_list ? /^[A-Za-z0-9]+$/ : /^\d+$/;
-    if (contest?.exchange.includes("number") && !codeOk.test(setup.sent_number.trim())) {
-      error = `Enter your ${contest.number_label.toLowerCase()} to send.`;
+    const sentProblem = contest?.exchange.includes("number") ? sentNumberProblem(contest, setup.sent_number) : null;
+    if (sentProblem) {
+      error = sentProblem;
       return null;
     }
     if (generic) {
@@ -203,7 +204,10 @@
     setup.start = start.toISOString();
     setup.station.callsign = setup.station.callsign.trim().toUpperCase();
     setup.station.operators = setup.station.operators.trim().toUpperCase();
-    setup.sent_number = contest?.number_list ? setup.sent_number.trim().toUpperCase() : setup.sent_number.trim();
+    setup.sent_number =
+      contest?.number_list || contest?.number_rules !== "plain"
+        ? setup.sent_number.trim().replace(/\s+/g, " ").toUpperCase()
+        : setup.sent_number.trim();
     error = "";
     return $state.snapshot(setup) as LogSetup;
   }
@@ -348,7 +352,13 @@
               onpick={(code) => (setup.sent_number = code)}
             />
           {:else}
-            <input class="mono" bind:value={setup.sent_number} inputmode="numeric" />
+            <input
+              class="mono"
+              bind:value={setup.sent_number}
+              oninput={() => contest.number_rules !== "plain" && (setup.sent_number = setup.sent_number.toUpperCase())}
+              inputmode={contest.number_rules === "plain" ? "numeric" : "text"}
+              placeholder={sentHint[contest.number_rules] ?? ""}
+            />
           {/if}
         </label>
         {#if list}

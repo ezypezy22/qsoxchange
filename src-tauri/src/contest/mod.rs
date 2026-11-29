@@ -1,6 +1,7 @@
 pub mod codes;
 pub mod def;
 pub mod engine;
+pub mod rules;
 
 pub use def::ContestDef;
 
@@ -22,6 +23,14 @@ const BUILTIN: &[(&str, &str)] = &[
     ("nzart-jwmfd.toml", include_str!("../../contests/nzart-jwmfd.toml")),
     ("nzart-memorial.toml", include_str!("../../contests/nzart-memorial.toml")),
     ("nzart-sangster.toml", include_str!("../../contests/nzart-sangster.toml")),
+    ("oceania-dx-ssb.toml", include_str!("../../contests/oceania-dx-ssb.toml")),
+    ("oceania-dx-cw.toml", include_str!("../../contests/oceania-dx-cw.toml")),
+    ("cqww-cw.toml", include_str!("../../contests/cqww-cw.toml")),
+    ("cqww-ssb.toml", include_str!("../../contests/cqww-ssb.toml")),
+    ("arrl-dx-cw.toml", include_str!("../../contests/arrl-dx-cw.toml")),
+    ("arrl-dx-ssb.toml", include_str!("../../contests/arrl-dx-ssb.toml")),
+    ("arrl-ss-cw.toml", include_str!("../../contests/arrl-ss-cw.toml")),
+    ("arrl-ss-ssb.toml", include_str!("../../contests/arrl-ss-ssb.toml")),
 ];
 
 pub fn parse(name: &str, text: &str) -> Result<ContestDef, String> {
@@ -79,9 +88,18 @@ pub fn load_with_lists(user_dir: Option<&Path>, list_dir: Option<&Path>) -> (Vec
 }
 
 #[cfg(test)]
+mod big_tests;
+
+#[cfg(test)]
 mod tests {
-    use super::engine::evaluate;
+    use super::engine::Evaluation;
     use super::*;
+    use crate::dxcc::Cty;
+
+    /// Scoring with no country file, as for contests that don't use countries.
+    fn evaluate(d: &ContestDef, s: &LogSetup, q: &[Qso]) -> Evaluation {
+        super::engine::evaluate(d, s, q, &Cty::default())
+    }
     use crate::model::{LogSetup, Qso, Station};
     use chrono::{DateTime, Duration, TimeZone, Utc};
 

@@ -27,6 +27,8 @@ export interface ContestDef {
   exchange: ExchField[];
   number_label: string;
   number_from: string[];
+  /** How the number field is read: a CQ zone, a state or power (ARRL DX), or the Sweepstakes parts. */
+  number_rules: NumberRules;
   /** An official list of codes for the number field (e.g. VK Shires), read from the contests folder. */
   number_list: NumberList | null;
   /** Listed codes and what they stand for, e.g. BU4 -> "Bundaberg, Qld". Empty if the list couldn't be read. */
@@ -507,6 +509,9 @@ export interface KeyerInfo {
   voice_dir: string;
   status: KeyerStatus;
 }
+
+/** What the number field holds, for contests whose exchange has a fixed shape. */
+export type NumberRules = "plain" | "cq_zone" | "arrl_dx" | "sweepstakes";
 
 export type KeySet = "run" | "sp";
 

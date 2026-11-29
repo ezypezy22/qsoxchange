@@ -9,6 +9,28 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **CQ WW DX (CW and SSB), ARRL DX (CW and SSB) and ARRL Sweepstakes (CW and
+  Phone)**, with scoring, dupe checking, exchange checking and Cabrillo and ADIF export.
+  - CQ WW: RST and CQ zone; 3 points to another continent, 1 on your continent
+    (2 within North America), 0 in your own country; CQ zones and countries each
+    count once per band.
+  - ARRL DX: W/VE stations work only DX and DX works only W/VE (Alaska and Hawaii are
+    DX); W/VE send a state or province and DX sends power; 3 points a contact; W/VE
+    count countries per band and DX count states, DC and provinces per band.
+  - Sweepstakes: serial, precedence, check and section, typed as `A 72 CT`; 2 points
+    a contact; the 83 sections count once each; one contact per station whatever
+    the band; QRP doubles the score.
+  - These need the country file (Settings, Lookups); contacts say so until it's loaded.
+- **Oceania DX Contest (CW and SSB)**: Oceania stations work everyone and everyone else
+  works Oceania only; 3 points outside Oceania, 1 for another Oceania country, 0 for
+  your own; the multiplier is the CQ zone of the other station once per band. A real
+  N1MM export of 338 SSB contacts scores 25,245, the same as N1MM.
+- Contest files can now have several multipliers, points by country or continent
+  (`kind = "region"`), multipliers by country, CQ zone, state or section, and an
+  exchange of fixed shape (`number_rules`).
+
 ## [26.11.5] - 2026-11-29
 
 ### Added

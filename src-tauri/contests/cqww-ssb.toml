@@ -1,0 +1,80 @@
+# CQ World Wide DX Contest, SSB
+# https://www.cqww.com/rules.htm
+#
+# Last full weekend of October, 0000 UTC Saturday to 2359 UTC Sunday (48 hours).
+# Exchange: RST and your CQ zone. A contact scores 0 points with your own country,
+# 1 with another country on your continent (2 within North America) and 3 with
+# another continent. Multipliers are CQ zones and countries, each once per band.
+# The country list is the country file (cty.csv): DXCC countries and the WAE countries
+# (Sicily, Shetland and so on) that CQ WW also counts.
+id = "cqww-ssb"
+name = "CQ WW DX SSB"
+cabrillo_name = "CQ-WW-SSB"
+rules_url = "https://www.cqww.com/rules.htm"
+duration_minutes = 2880
+default_start_utc = "00:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["PH"]
+exchange = ["rst", "number"]
+number_label = "CQ zone"
+number_rules = "cq_zone"
+
+# Each station once per band.
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "region"
+same_country = 0
+same_continent = 1
+other_continent = 3
+continent_points = { NA = 2 }
+
+[multiplier]
+kind = "cq_zone"
+per = ["band"]
+
+[[multipliers]]
+kind = "country"
+per = ["band"]
+wae = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assistance (spotting networks)"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "160M", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "LIMITED", "UNLIMITED", "SWL"]
+default = "ONE"
+
+[[categories]]
+key = "CATEGORY-OVERLAY"
+label = "Overlay"
+options = ["", "CLASSIC", "ROOKIE", "TB-WIRES", "YOUTH", "NOVICE-TECH", "OVER-50"]
+default = ""

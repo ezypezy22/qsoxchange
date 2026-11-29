@@ -1,0 +1,150 @@
+//! The fixed exchanges of the big ARRL and CQ contests: the codes they use and how
+//! a typed exchange is read.
+
+/// ARRL Sweepstakes sections: 83 of them, counted once each in the whole contest.
+pub const SS_SECTIONS: &[&str] = &[
+    // New England
+    "CT", "EMA", "ME", "NH", "RI", "VT", "WMA", // Hudson
+    "ENY", "NLI", "NNJ", // Atlantic
+    "DE", "EPA", "MDC", "NNY", "SNJ", "WNY", "WPA", // Roanoke
+    "NC", "SC", "VA", "WV", // Southeastern
+    "AL", "GA", "NFL", "SFL", "WCF", "PR", "VI", // Delta
+    "AR", "LA", "MS", "TN", // Great Lakes
+    "KY", "MI", "OH", // Central
+    "IL", "IN", "WI", // Dakota
+    "MN", "ND", "SD", // Midwest
+    "IA", "KS", "MO", "NE", // West Gulf
+    "NTX", "OK", "STX", "WTX", // Rocky Mountain
+    "CO", "NM", "UT", "WY", // Southwestern
+    "AZ", "LAX", "ORG", "SB", "SDG", // Pacific
+    "EB", "NV", "PAC", "SCV", "SF", "SJV", "SV", // Northwestern
+    "AK", "EWA", "ID", "MT", "OR", "WWA", // Canada
+    "MAR", "NL", "QC", "ONE", "ONN", "ONS", "GH", "MB", "SK", "AB", "BC", "NT",
+];
+
+/// Stations outside the United States and Canada send this as their section. It is
+/// a valid exchange but not a multiplier.
+pub const SS_DX: &str = "DX";
+
+/// Sweepstakes precedences: QRP, low power, high power, unlimited, multi-operator, school.
+pub const SS_PRECEDENCES: &[char] = &['Q', 'A', 'B', 'U', 'M', 'S'];
+
+/// The 48 contiguous states, DC and the Canadian provinces and territories for ARRL
+/// DX, which DX stations count as multipliers. Maryland and DC are separate, and so
+/// are Newfoundland ("NL", also typed "NF") and Labrador ("LB"). Alaska and Hawaii are
+/// DX stations in this contest, so they send power and aren't listed.
+pub const ARRL_STATES: &[&str] = &[
+    "AL", "AZ", "AR", "CA", "CO", "CT", "DC", "DE", "FL", "GA", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
+    "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI",
+    "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", // Canada
+    "AB", "BC", "LB", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT",
+];
+
+/// What was sent in a Sweepstakes exchange.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SsExchange {
+    pub precedence: char,
+    /// The two digits of the year first licensed.
+    pub check: String,
+    pub section: String,
+}
+
+/// Reads "A 72 CT" (any case, any spaces) as a precedence, check and section.
+/// Sections are returned as typed in capitals, and may not be on the list.
+pub fn parse_sweepstakes(s: &str) -> Option<SsExchange> {
+    let parts: Vec<String> = s.split_whitespace().map(|p| p.to_ascii_uppercase()).collect();
+    let [prec, check, section] = parts.as_slice() else {
+        return None;
+    };
+    let precedence = prec.chars().next().filter(|c| prec.len() == 1 && SS_PRECEDENCES.contains(c))?;
+    if check.len() != 2 || !check.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(SsExchange {
+        precedence,
+        check: check.clone(),
+        section: section.clone(),
+    })
+}
+
+/// Why a Sweepstakes exchange can't be used, in words.
+pub fn sweepstakes_problem(s: &str) -> Option<String> {
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    if parts.len() != 3 {
+        return Some("enter precedence, check and section, like A 72 CT".into());
+    }
+    let Some(x) = parse_sweepstakes(s) else {
+        return Some(format!("{} is not a precedence (Q A B U M S) and a two-digit check", parts[..2].join(" ").to_ascii_uppercase()));
+    };
+    (!is_ss_section(&x.section)).then(|| format!("{} is not a Sweepstakes section", x.section))
+}
+
+pub fn is_ss_section(s: &str) -> bool {
+    let s = s.to_ascii_uppercase();
+    s == SS_DX || SS_SECTIONS.contains(&s.as_str())
+}
+
+/// The ARRL DX multiplier for a state or province, as typed.
+pub fn arrl_state(s: &str) -> Option<String> {
+    let s = s.trim().to_ascii_uppercase();
+    let s = match s.as_str() {
+        "NF" => "NL",
+        "PEI" => "PE",
+        "PQ" => "QC",
+        other => other,
+    };
+    ARRL_STATES.contains(&s).then(|| s.to_string())
+}
+
+/// Power as sent in ARRL DX: watts, or "KW" for a kilowatt.
+pub fn is_power(s: &str) -> bool {
+    let s = s.trim().to_ascii_uppercase();
+    !s.is_empty() && (s.chars().all(|c| c.is_ascii_digit()) || s == "KW")
+}
+
+/// A CQ zone, 1 to 40.
+pub fn cq_zone(s: &str) -> Option<u8> {
+    s.trim().parse::<u8>().ok().filter(|z| (1..=40).contains(z))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweepstakes_has_83_unique_sections() {
+        assert_eq!(SS_SECTIONS.len(), 83);
+        let mut sorted = SS_SECTIONS.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 83);
+    }
+
+    #[test]
+    fn reads_sweepstakes_exchanges() {
+        let x = parse_sweepstakes(" a  72 ct ").unwrap();
+        assert_eq!((x.precedence, x.check.as_str(), x.section.as_str()), ('A', "72", "CT"));
+        assert!(parse_sweepstakes("A 72").is_none());
+        assert!(parse_sweepstakes("X 72 CT").is_none());
+        assert!(parse_sweepstakes("A 7 CT").is_none());
+        assert!(sweepstakes_problem("A 72 CT").is_none());
+        assert!(sweepstakes_problem("A 72 XX").unwrap().contains("XX"));
+        assert!(sweepstakes_problem("B 99 DX").is_none());
+    }
+
+    #[test]
+    fn reads_states_powers_and_zones() {
+        assert_eq!(arrl_state("dc").as_deref(), Some("DC"));
+        assert_eq!(arrl_state("MD").as_deref(), Some("MD"));
+        assert_eq!(arrl_state("nf").as_deref(), Some("NL"));
+        assert_eq!(arrl_state("LB").as_deref(), Some("LB"));
+        assert_eq!(arrl_state("on").as_deref(), Some("ON"));
+        assert!(arrl_state("ZZ").is_none());
+        assert_eq!(ARRL_STATES.len(), 48 + 1 + 14);
+        assert!(arrl_state("AK").is_none() && arrl_state("HI").is_none());
+        assert!(is_power("100") && is_power("kw") && !is_power("CT"));
+        assert_eq!(cq_zone("05"), Some(5));
+        assert_eq!(cq_zone("41"), None);
+        assert_eq!(cq_zone("0"), None);
+    }
+}

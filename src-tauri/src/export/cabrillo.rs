@@ -1,17 +1,35 @@
 use crate::bands;
 use crate::contest::ContestDef;
-use crate::contest::def::ExchField;
+use crate::contest::def::{ExchField, NumberRules};
+use crate::contest::rules;
 use crate::contest::engine::Score;
 use crate::model::{LogSetup, Qso};
 
-fn exch(def: &ContestDef, rst: &str, nr: &str, number: &str, locator: &str) -> String {
+/// A Sweepstakes exchange in Cabrillo: serial, precedence, the call again, check, section.
+fn sweepstakes_exch(call: &str, nr: &str, number: &str) -> String {
+    match rules::parse_sweepstakes(number) {
+        Some(x) => format!("{} {} {} {} {}", nr, x.precedence, call, x.check, x.section),
+        // What was typed, so a log with a mistake can still be saved and corrected.
+        None => format!("{nr} {number} {call}").trim().to_string(),
+    }
+}
+
+fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator: &str) -> String {
+    if def.number_rules == NumberRules::Sweepstakes {
+        return sweepstakes_exch(call, nr, number);
+    }
     let num = |n: &str| format!("{:<4}", if n.is_empty() { "0" } else { n });
+    let number_text = |n: &str| match def.number_rules {
+        NumberRules::CqZone => rules::cq_zone(n).map_or_else(|| num(n), |z| format!("{z:02}")),
+        NumberRules::ArrlDx => n.to_ascii_uppercase(),
+        _ => num(n),
+    };
     def.exchange
         .iter()
         .map(|f| match f {
             ExchField::Rst => format!("{rst:<3}"),
             ExchField::Serial => num(nr),
-            ExchField::Number => num(number),
+            ExchField::Number => number_text(number),
             ExchField::Locator => format!("{:<6}", locator.to_ascii_uppercase()),
             ExchField::Text => format!("{:<6}", number),
         })
@@ -26,9 +44,9 @@ pub fn qso_line(def: &ContestDef, mycall: &str, q: &Qso) -> String {
         q.mode,
         q.time.format("%Y-%m-%d %H%M"),
         mycall,
-        exch(def, &q.sent_rst, &q.sent_nr, &q.sent_exch, &q.sent_locator),
+        exch(def, mycall, &q.sent_rst, &q.sent_nr, &q.sent_exch, &q.sent_locator),
         q.call.to_ascii_uppercase(),
-        exch(def, &q.rcvd_rst, &q.rcvd_nr, &q.rcvd_exch, &q.rcvd_locator),
+        exch(def, &q.call.to_ascii_uppercase(), &q.rcvd_rst, &q.rcvd_nr, &q.rcvd_exch, &q.rcvd_locator),
     )
     .trim_end()
     .to_string()

@@ -59,7 +59,7 @@
   let hasNr = $derived(contest.exchange.includes("serial"));
   let hasExch = $derived(contest.exchange.includes("number") || contest.exchange.includes("text"));
   let hasLoc = $derived(contest.exchange.includes("locator"));
-  let hasRst = $derived(!contest.generic || contest.exchange.includes("rst"));
+  let hasRst = $derived(contest.exchange.includes("rst"));
   let general = $derived(contest.general);
   // An imported band or mode the list doesn't have stays selectable.
   let bandChoices = $derived(contest.bands.includes(r.band) ? contest.bands : [...contest.bands, r.band]);

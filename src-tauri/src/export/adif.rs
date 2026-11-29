@@ -1,6 +1,7 @@
 use crate::bands;
 use crate::contest::ContestDef;
-use crate::contest::def::ExchField;
+use crate::contest::def::{ExchField, NumberRules};
+use crate::contest::rules;
 use crate::dxcc::Cty;
 use crate::model::{LogSetup, Qso};
 use crate::modes;
@@ -64,6 +65,17 @@ pub fn render(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty, versi
             let info = |nr: &str, exch: &str| if exch.is_empty() { nr.to_string() } else { exch.to_string() };
             r.field("STX_STRING", &info(&q.sent_nr, &q.sent_exch));
             r.field("SRX_STRING", &info(&q.rcvd_nr, &q.rcvd_exch));
+        }
+        match def.number_rules {
+            NumberRules::Sweepstakes => {
+                if let Some(x) = rules::parse_sweepstakes(&q.rcvd_exch) {
+                    r.field("PRECEDENCE", &x.precedence.to_string());
+                    r.field("CHECK", &x.check);
+                    r.field("ARRL_SECT", &x.section);
+                }
+            }
+            NumberRules::CqZone => r.field("CQZ", q.rcvd_exch.trim()),
+            _ => {}
         }
         r.field("GRIDSQUARE", &q.rcvd_locator.to_ascii_uppercase());
         r.field("MY_GRIDSQUARE", &q.sent_locator.to_ascii_uppercase());
