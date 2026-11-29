@@ -900,9 +900,6 @@
           />
         </div>
       {/if}
-      {#if contests.length}
-        <p class="muted">Contests: {contests.map((c) => c.name).join(" · ")}</p>
-      {/if}
       {#each contestErrors as err}
         <p class="error">{err}</p>
       {/each}

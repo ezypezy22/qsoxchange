@@ -266,9 +266,11 @@
   .empty {
     margin: 8px 0;
     color: var(--muted);
+    text-align: center;
   }
   .bar {
     display: flex;
+    justify-content: center;
     gap: 8px;
   }
   .offer {
@@ -284,6 +286,7 @@
   }
   .db {
     margin: 0;
+    text-align: center;
     font-size: 0.8rem;
     overflow: hidden;
     text-overflow: ellipsis;
