@@ -77,18 +77,6 @@
     );
   });
 
-  // Long logs show a page at a time: thousands of rows make the table slow.
-  const PAGE = 500;
-  let limit = $state(PAGE);
-  $effect(() => {
-    query;
-    typed;
-    range.from;
-    range.to;
-    sort;
-    limit = PAGE;
-  });
-
   /** The right-click menu: which contact, where, and whether Delete was clicked once. */
   let menu = $state<{ row: QsoRow; x: number; y: number; confirming: boolean } | null>(null);
   let menuEl: HTMLDivElement | undefined = $state();
@@ -292,6 +280,51 @@
     });
   });
 
+  // Only the rows on screen (and a few either side) are drawn, with blank space
+  // standing in for the rest, so a log of 20,000 contacts scrolls as smoothly as 200.
+  const OVERSCAN = 12;
+  let wrapEl = $state<HTMLElement>();
+  let scrollTop = $state(0);
+  let viewH = $state(600);
+  /** Every row is the same height; measured from the first one drawn. */
+  let rowH = $state(24);
+  let headH = $state(28);
+  let start = $derived(Math.max(0, Math.floor((scrollTop - headH) / rowH) - OVERSCAN));
+  let end = $derived(Math.min(shown.length, Math.ceil((scrollTop + viewH - headH) / rowH) + OVERSCAN));
+  let visible = $derived(shown.slice(start, end));
+
+  // A new search, call or sort starts again from the newest.
+  $effect(() => {
+    query;
+    typed;
+    range.from;
+    range.to;
+    sort;
+    if (wrapEl) wrapEl.scrollTop = 0;
+    scrollTop = 0;
+  });
+
+  let scrollFrame = 0;
+  function onscroll() {
+    closeMenu();
+    // At most once a frame.
+    if (scrollFrame || !wrapEl) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      scrollTop = wrapEl?.scrollTop ?? 0;
+    });
+  }
+
+  // Measure the real row and header heights, which follow the font size.
+  $effect(() => {
+    visible;
+    columns;
+    const row = wrapEl?.querySelector<HTMLElement>("tbody tr[data-row]");
+    const head = wrapEl?.querySelector<HTMLElement>("thead");
+    if (row && Math.abs(row.getBoundingClientRect().height - rowH) > 0.05) rowH = row.getBoundingClientRect().height;
+    if (head && Math.abs(head.getBoundingClientRect().height - headH) > 0.05) headH = head.getBoundingClientRect().height;
+  });
+
   function sortTitle(c: Column) {
     if (sort?.key !== c.key) return `Sort by ${c.label}`;
     return sort.dir === 1
@@ -356,7 +389,7 @@
       <span class="count">{matching.length.toLocaleString()} of {rows.length.toLocaleString()}</span>
     {/if}
   </div>
-  <div class="wrap" onscroll={closeMenu}>
+  <div class="wrap" bind:this={wrapEl} bind:clientHeight={viewH} {onscroll}>
     <table class="fit">
       <colgroup>
         {#each columns as c (c.key)}<col style:width={widths[c.key] ? `${widths[c.key]}px` : c.width} />{/each}
@@ -381,9 +414,14 @@
         </tr>
       </thead>
       <tbody>
-        {#each shown.slice(0, limit) as { r, n } (r.id)}
+        {#if start > 0}
+          <tr class="pad" aria-hidden="true"><td colspan={columns.length} style:height="{start * rowH}px"></td></tr>
+        {/if}
+        {#each visible as { r, n }, k (r.id)}
           {@const s = status(r)}
           <tr
+            data-row
+            class:stripe={(start + k) % 2 === 1}
             class:dim={r.dupe || !!r.invalid}
             class:hl={highlight && r.call === highlight}
             class:menu-row={menu?.row.id === r.id}
@@ -446,14 +484,8 @@
             </td>
           </tr>
         {/each}
-        {#if shown.length > limit}
-          <tr>
-            <td colspan={columns.length} class="more">
-              Showing {limit.toLocaleString()} of {shown.length.toLocaleString()} contacts.
-              <button onclick={() => (limit += PAGE)}>Show {PAGE} more</button>
-              <button onclick={() => (limit = shown.length)}>Show all</button>
-            </td>
-          </tr>
+        {#if end < shown.length}
+          <tr class="pad" aria-hidden="true"><td colspan={columns.length} style:height="{(shown.length - end) * rowH}px"></td></tr>
         {/if}
       </tbody>
     </table>
@@ -514,9 +546,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  table.fit td.more {
-    white-space: normal;
-  }
   .new {
     margin-right: 6px;
     padding: 0 5px;
@@ -525,14 +554,6 @@
     color: var(--accent);
     font-size: 0.75rem;
     font-weight: 700;
-  }
-  .more {
-    text-align: center;
-    color: var(--muted);
-    padding: 10px;
-  }
-  .more button {
-    margin-left: 8px;
   }
   .wrap {
     overflow: auto;
@@ -580,7 +601,13 @@
     border-top: 1px solid var(--border);
     white-space: nowrap;
   }
-  tbody tr:nth-child(even) td {
+  /* The blank space standing in for rows that aren't drawn. */
+  tr.pad td {
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  tbody tr.stripe td {
     background: color-mix(in srgb, var(--panel-2) 45%, transparent);
   }
   /* As specific as the striping, so hover and highlights win on even rows too. */

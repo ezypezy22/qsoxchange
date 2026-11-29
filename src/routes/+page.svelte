@@ -13,6 +13,7 @@
     rangeTest,
     RIG_STATUS_EVENT,
     OPEN_FILE_EVENT,
+    GO_TO_BAND_EVENT,
     LOG_CHANGED_EVENT,
     USE_SPOT_EVENT,
     CLUBLOG_ERROR_EVENT,
@@ -144,6 +145,28 @@
     if (popped.length) emit(LOG_CHANGED_EVENT);
   }
 
+  /** The band on the entry line, for the conditions to outline. */
+  let entryBand = $state("");
+
+  /**
+   * A band clicked in the conditions: over TCI, tune the radio to where you last
+   * operated on it; else change the entry line's band, unless the radio sets that.
+   */
+  async function goToBand(b: string) {
+    if (!view) return;
+    const last = [...view.qsos].reverse().find((q) => q.band === b && q.freq_khz);
+    const khz = last?.freq_khz ?? null;
+    if (khz != null) {
+      try {
+        if (await api.rigTune(khz * 1000, view.contest.general ? last!.mode : null)) return;
+      } catch {
+        // Fall through to changing the band on the entry line.
+      }
+    }
+    if (!entry?.chooseBand(b)) say(`Change band on the radio: ${b} can't be set here while following it.`);
+    else refocus();
+  }
+
   /** Panels in windows of their own, so the side column leaves them out. */
   let popped = $state<PanelId[]>([]);
 
@@ -238,6 +261,7 @@
     const unlistenCluster = listen<ClusterStatus>(CLUSTER_STATUS_EVENT, (e) => (clusterStatus = e.payload));
     const unlistenClubLog = listen<string>(CLUBLOG_ERROR_EVENT, (e) => say(e.payload, true));
     const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
+    const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
     (async () => {
       try {
         const list = await api.listContests();
@@ -278,6 +302,7 @@
       unlistenCluster.then((f) => f());
       unlistenClubLog.then((f) => f());
       unlistenUseSpot.then((f) => f());
+      unlistenBand.then((f) => f());
     };
   });
 
@@ -703,6 +728,7 @@
           bind:call={typedCall}
           {spots}
           qsos={view.qsos}
+          bind:band={entryBand}
           contest={view.contest}
           setup={view.setup}
           {rig}
@@ -751,6 +777,8 @@
         {clusterStatus}
         hidden={popped}
         onpopout={popOut}
+        band={entryBand}
+        onband={goToBand}
         chat={settings?.chat ?? null}
         stationCall={view.setup.station.callsign}
         oncall={(c) => entry?.useSpot(c, null)}

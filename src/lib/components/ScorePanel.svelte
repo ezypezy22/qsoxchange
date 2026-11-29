@@ -1,11 +1,12 @@
 <script lang="ts" module>
   /** The general-log panels that can be popped out into windows of their own. */
-  export type PanelId = "dxcc" | "bands" | "cluster" | "dxped" | "chat";
+  export type PanelId = "dxcc" | "bands" | "cluster" | "dxped" | "conditions" | "chat";
   export const PANEL_TITLES: Record<PanelId, string> = {
     dxcc: "DXCC countries",
     bands: "By band",
     cluster: "DX cluster",
     dxped: "DXpeditions",
+    conditions: "Conditions",
     chat: "Chat",
   };
 </script>
@@ -30,6 +31,7 @@
   import DxpeditionPanel from "./DxpeditionPanel.svelte";
   import PopOutButton from "./PopOutButton.svelte";
   import ChatPanel from "./ChatPanel.svelte";
+  import ConditionsPanel from "./ConditionsPanel.svelte";
   import ContestTiming from "./ContestTiming.svelte";
 
   let {
@@ -46,6 +48,8 @@
     chat = null,
     stationCall = "",
     oncall,
+    band = "",
+    onband,
   }: {
     view: LogView;
     check: CheckResult | null;
@@ -66,6 +70,10 @@
     stationCall?: string;
     /** A callsign clicked in the chat. */
     oncall?: (call: string) => void;
+    /** The band on the entry line, outlined in the conditions. */
+    band?: string;
+    /** A band clicked in the conditions: go there. */
+    onband?: (band: string) => void;
   } = $props();
 
   const shows = (p: PanelId) => (only ? only === p : !hidden.includes(p));
@@ -137,6 +145,17 @@
   }
 </script>
 
+{#snippet conditionsPanel()}
+  {#if shows("conditions")}
+    <ConditionsPanel
+      locator={view.setup.station.locator}
+      {band}
+      {onband}
+      onpopout={pop("conditions")}
+    />
+  {/if}
+{/snippet}
+
 <aside class:alone={!!only}>
   {#if general}
     {#if shows("dxcc")}
@@ -177,13 +196,17 @@
         </table>
       </section>
     {/if}
+    {@render conditionsPanel()}
     {#if shows("cluster")}
       <ClusterPanel {spots} status={clusterStatus} qsos={view.qsos} {onspot} onpopout={pop("cluster")} />
     {/if}
     {#if shows("dxped")}
       <DxpeditionPanel {spots} qsos={view.qsos} {onspot} onpopout={pop("dxped")} />
     {/if}
-  {:else if !only}
+  {:else if only}
+    {@render conditionsPanel()}
+  {:else}
+    {@render conditionsPanel()}
     {#if view.contest.generic}
       <section>
         <h3>Contacts</h3>

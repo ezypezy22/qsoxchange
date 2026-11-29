@@ -3,6 +3,7 @@ mod callsign;
 mod cluster;
 mod clublog;
 mod commands;
+mod conditions;
 mod confirm;
 mod contest;
 mod dxcc;
@@ -66,13 +67,18 @@ pub fn run() {
                 let cfg = state.settings.lock().unwrap().qrz.clone();
                 state.qrz.warm_up(&cfg, &commands::qrz_agent()).await;
             });
-            // Keep the DXpedition list fresh: now if it's old, then twice a day.
+            // Keep the DXpedition list and the conditions fresh: now if old, then as they age.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
                 loop {
                     if commands::dxped_stale(&state)
                         && let Err(e) = commands::refresh_dxpeditions(&state).await
+                    {
+                        eprintln!("{e}");
+                    }
+                    if commands::conditions_stale(&state)
+                        && let Err(e) = commands::refresh_conditions(&state).await
                     {
                         eprintln!("{e}");
                     }
@@ -136,6 +142,8 @@ pub fn run() {
             commands::import_confirmations,
             commands::dxped_status,
             commands::dxped_download,
+            commands::conditions_status,
+            commands::conditions_download,
             commands::cluster_connect,
             commands::cluster_status,
             commands::cluster_spots,

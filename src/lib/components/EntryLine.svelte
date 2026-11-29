@@ -48,6 +48,7 @@
     call = $bindable(""),
     spots = [],
     qsos = [],
+    band = $bindable(""),
   }: {
     contest: ContestDef;
     setup: LogSetup;
@@ -69,6 +70,8 @@
     /** Recent cluster spots and the log, for the band spectrum in general logs. */
     spots?: Spot[];
     qsos?: QsoRow[];
+    /** The band on the entry line. */
+    band?: string;
   } = $props();
   let sentRst = $state("");
   let rcvdRst = $state("");
@@ -78,7 +81,6 @@
   let rcvdLoc = $state("");
   let name = $state("");
   let comment = $state("");
-  let band = $state("");
   let mode = $state("");
   let freqKhz = $state<number | null>(null);
   let followRig = $state(true);
@@ -242,6 +244,13 @@
     openUrl(`https://www.qrz.com/db/${encodeURIComponent(callKey)}`);
   }
 
+  /** Go to a band; false if it can't be changed here (the radio sets it, or the log doesn't offer it). */
+  export function chooseBand(b: string): boolean {
+    if (rigDriven || !contest.bands.includes(b)) return false;
+    band = b;
+    return true;
+  }
+
   export function focusCall() {
     callInput?.focus();
   }
@@ -262,22 +271,18 @@
 
   /** A spot clicked on the band spectrum: tune the radio to it (where it can) and work it. */
   export async function workSpot(s: Spot) {
-    useSpot(s.call, s.band, s.comment);
     // The spot's mode, from its comment, frequency or the band plan.
     const m = general && s.band ? spotMode(s.band, s.freq_khz, s.comment) : null;
     const wanted = m && contest.modes.includes(m) ? m : null;
     const following = rigDriven;
+    // The radio first, so nothing on the screen can hold up the tune.
+    const tuning = api.rigTune(s.freq_khz * 1000, wanted).catch(() => false);
+    useSpot(s.call, s.band, s.comment);
     // Not following a radio: the entry line takes the spot's mode now.
     if (wanted && !following) mode = wanted;
-    let tuned = false;
-    try {
-      tuned = await api.rigTune(s.freq_khz * 1000, wanted);
-    } catch {
-      // Not tuned: the call is filled in all the same.
-    }
     // Following a radio that was tuned: take the mode too, as the radio reports
     // only "data" for FT8, FT4 and the like. One that can't be tuned keeps its own.
-    if (wanted && following && tuned) mode = wanted;
+    if (wanted && following && (await tuning)) mode = wanted;
   }
 
   export function clear() {

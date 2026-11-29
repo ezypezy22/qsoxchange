@@ -360,7 +360,7 @@
       class="scope"
       bind:clientHeight={scopeH}
       style:height="min({height}px, max({HEIGHT_MIN}px, 30vh))"
-      title="Scroll to zoom in or out; drag, or scroll sideways, to move along the band; double-click for the whole band"
+      title="Illustrative: peaks are drawn where cluster spots are, not from the radio. Scroll to zoom in or out; drag, or scroll sideways, to move along the band; double-click for the whole band"
       ondblclick={() => (range = null)}
     >
       <svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">

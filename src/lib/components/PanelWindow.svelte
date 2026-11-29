@@ -6,6 +6,7 @@
     api,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
+    GO_TO_BAND_EVENT,
     LOG_CHANGED_EVENT,
     USE_SPOT_EVENT,
     type ClusterStatus,
@@ -56,6 +57,7 @@
     chat={settings?.chat ?? null}
     stationCall={view.setup.station.callsign}
     onspot={(s) => emit(USE_SPOT_EVENT, s)}
+    onband={(b) => emit(GO_TO_BAND_EVENT, b)}
   />
 {:else}
   <p class="empty">No log is open.</p>

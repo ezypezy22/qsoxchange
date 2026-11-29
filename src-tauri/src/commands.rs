@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use crate::clublog::{self, ClubLogConfig};
+use crate::conditions::{self, Conditions};
 use crate::dxped::{self, Dxpedition};
 
 /// A contact couldn't be sent to Club Log as it was logged.
@@ -118,6 +119,9 @@ pub struct AppState {
     /// Announced DX operations, from NG3K, and where they're kept.
     pub dxpeditions: Mutex<Vec<Dxpedition>>,
     pub dxped_path: PathBuf,
+    /// Propagation conditions, from HamQSL, and where they're kept.
+    pub conditions: Mutex<Option<Conditions>>,
+    pub conditions_path: PathBuf,
     pub qrz: Qrz,
     pub cluster: Cluster,
 }
@@ -130,6 +134,7 @@ impl AppState {
         let scp_path = config_dir.join("MASTER.SCP");
         let cty_path = config_dir.join("cty.csv");
         let dxped_path = config_dir.join("adxo.html");
+        let conditions_path = config_dir.join("conditions.xml");
         AppState {
             log: Mutex::new(None),
             contests: Mutex::new(defs),
@@ -149,6 +154,8 @@ impl AppState {
                 std::fs::read(&dxped_path).map(|b| dxped::parse(&dxped::decode(&b))).unwrap_or_default(),
             ),
             dxped_path,
+            conditions: Mutex::new(std::fs::read(&conditions_path).ok().and_then(|b| conditions::parse(&dxped::decode(&b)))),
+            conditions_path,
             qrz: Qrz::default(),
             pending_open: Mutex::new(None),
             cluster: Cluster::default(),
@@ -596,7 +603,8 @@ pub fn update_setup(state: State<AppState>, setup: LogSetup) -> CmdResult<LogVie
     })
 }
 
-#[tauri::command]
+// Off the window's main thread: it runs as you type or click, so a slow one mustn't freeze the screen.
+#[tauri::command(async)]
 pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResult> {
     with_log(&state, |log| {
         let mut draft = draft_qso(log, &input);
@@ -943,7 +951,8 @@ pub fn rig_connect(app: AppHandle, state: State<AppState>, config: RigConfig) ->
 
 /// Tune the radio to `hz`, and to `mode` (a general log's mode) if given, where
 /// the connection can (TCI). Returns whether it did.
-#[tauri::command]
+// Off the window's main thread: it runs as you type or click, so a slow one mustn't freeze the screen.
+#[tauri::command(async)]
 pub fn rig_tune(state: State<AppState>, hz: u64, mode: Option<String>) -> bool {
     let kind = state.settings.lock().unwrap().rig.kind.clone();
     match kind {
@@ -1090,7 +1099,8 @@ pub fn scp_import(state: State<AppState>, path: String) -> CmdResult<ScpStatus> 
 }
 
 /// Calls from MASTER.SCP and the open log that match what has been typed so far.
-#[tauri::command]
+// Off the window's main thread: it runs as you type or click, so a slow one mustn't freeze the screen.
+#[tauri::command(async)]
 pub fn scp_lookup(state: State<AppState>, partial: String) -> ScpMatches {
     let log_calls: Vec<String> = state
         .log
@@ -1233,6 +1243,59 @@ pub fn dxped_stale(state: &AppState) -> bool {
 pub async fn dxped_download(state: State<'_, AppState>) -> CmdResult<DxpedStatus> {
     refresh_dxpeditions(&state).await?;
     Ok(dxped_status(state))
+}
+
+#[derive(Serialize)]
+pub struct ConditionsStatus {
+    conditions: Option<Conditions>,
+    /// When it was last downloaded.
+    fetched: Option<DateTime<Utc>>,
+}
+
+/// HamQSL asks programs to fetch its feed no more than every few hours.
+pub const CONDITIONS_STALE: std::time::Duration = std::time::Duration::from_secs(3 * 3600);
+
+fn conditions_fetched(state: &AppState) -> Option<DateTime<Utc>> {
+    std::fs::metadata(&state.conditions_path).and_then(|m| m.modified()).ok().map(DateTime::<Utc>::from)
+}
+
+#[tauri::command]
+pub fn conditions_status(state: State<AppState>) -> ConditionsStatus {
+    ConditionsStatus { conditions: state.conditions.lock().unwrap().clone(), fetched: conditions_fetched(&state) }
+}
+
+/// Download the propagation feed again, keep it and start using it.
+pub async fn refresh_conditions(state: &AppState) -> CmdResult<()> {
+    let fail = |e: reqwest::Error| format!("Downloading the conditions failed: {e}");
+    let bytes = reqwest::Client::new()
+        .get(conditions::DOWNLOAD_URL)
+        .header(reqwest::header::USER_AGENT, qrz_agent())
+        .timeout(std::time::Duration::from_secs(30))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(fail)?
+        .bytes()
+        .await
+        .map_err(fail)?;
+    let parsed = conditions::parse(&dxped::decode(&bytes)).ok_or("HamQSL's reply wasn't the solar data feed")?;
+    if let Some(dir) = state.conditions_path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&state.conditions_path, &bytes).map_err(|e| format!("{}: {e}", state.conditions_path.display()))?;
+    *state.conditions.lock().unwrap() = Some(parsed);
+    Ok(())
+}
+
+/// Whether the saved conditions are missing or older than `CONDITIONS_STALE`.
+pub fn conditions_stale(state: &AppState) -> bool {
+    conditions_fetched(state).is_none_or(|t| (Utc::now() - t).to_std().is_ok_and(|age| age > CONDITIONS_STALE))
+}
+
+#[tauri::command]
+pub async fn conditions_download(state: State<'_, AppState>) -> CmdResult<ConditionsStatus> {
+    refresh_conditions(&state).await?;
+    Ok(conditions_status(state))
 }
 
 pub fn qrz_agent() -> String {

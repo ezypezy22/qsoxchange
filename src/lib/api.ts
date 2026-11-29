@@ -586,6 +586,34 @@ export interface Dxpedition {
   info: string;
 }
 
+/** A forecast for a group of bands, e.g. "30m-20m" by day. */
+export interface BandCondition {
+  bands: string;
+  time: "day" | "night";
+  rating: "Good" | "Fair" | "Poor";
+}
+
+/** HF propagation, from HamQSL's solar data feed. */
+export interface Conditions {
+  /** When the feed says it was updated, e.g. "29 Nov 2026 0017 GMT". */
+  updated: string;
+  solar_flux: string;
+  sunspots: string;
+  a_index: string;
+  k_index: string;
+  xray: string;
+  solar_wind: string;
+  bz: string;
+  geomagnetic: string;
+  noise: string;
+  bands: BandCondition[];
+}
+
+export interface ConditionsStatus {
+  conditions: Conditions | null;
+  fetched: string | null;
+}
+
 export type DxpedRow = Dxpedition & { dxcc: number | null };
 
 export interface DxpedStatus {
@@ -687,6 +715,8 @@ export const api = {
   clusterSpots: () => invoke<Spot[]>("cluster_spots"),
   /** Tune the radio, and set its mode if given, where its connection allows (TCI); false if it couldn't. */
   rigTune: (hz: number, mode: string | null = null) => invoke<boolean>("rig_tune", { hz: Math.round(hz), mode }),
+  conditionsStatus: () => invoke<ConditionsStatus>("conditions_status"),
+  conditionsDownload: () => invoke<ConditionsStatus>("conditions_download"),
   dxpedStatus: () => invoke<DxpedStatus>("dxped_status"),
   dxpedDownload: () => invoke<DxpedStatus>("dxped_download"),
 };
@@ -697,6 +727,8 @@ export const OPEN_FILE_EVENT = "open-file";
 export const CLUSTER_SPOT_EVENT = "cluster-spot";
 export const CLUSTER_STATUS_EVENT = "cluster-status";
 /** The main window's log changed: popped-out panels fetch it again. */
+/** A band clicked in a popped-out panel, for the main window to go to. */
+export const GO_TO_BAND_EVENT = "go-to-band";
 export const LOG_CHANGED_EVENT = "log-changed";
 /** A spot clicked in a popped-out panel, for the main window's entry line to work. */
 export const USE_SPOT_EVENT = "use-spot";
