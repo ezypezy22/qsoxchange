@@ -1,0 +1,63 @@
+# ARRL 10 Meter Contest
+# https://contests.arrl.org/ContestRules/10M-Rules.pdf
+#
+# Second full weekend of December, 0000 UTC Saturday to 2359 UTC Sunday, 28 MHz only, CW and phone
+# (single operators may work 36 of the 48 hours; that isn't checked). Exchange: RST and, from W/VE
+# and Mexican stations, a state, province or Mexican state; every other station sends a serial
+# number. Points: 2 on phone, 4 on CW. Multipliers, counted once on each mode: each US state and DC
+# (Hawaii and Alaska count as states), Canadian province or territory, Mexican state, and DXCC
+# country (W, VE and XE aren't countries here, only their states). Two DX stations can't work
+# each other. ITU-region multipliers for maritime mobile stations aren't handled. Needs the country
+# file (cty.csv).
+id = "arrl-10"
+name = "ARRL 10 Meter"
+cabrillo_name = "ARRL-10"
+aliases = ["ARRL10", "10METER"]
+rules_url = "https://contests.arrl.org/ContestRules/10M-Rules.pdf"
+duration_minutes = 2880
+default_start_utc = "00:00"
+bands = ["10m"]
+modes = ["PH", "CW"]
+exchange = ["rst", "serial", "number"]
+number_label = "State (W/VE/XE only)"
+number_rules = "arrl10"
+trade = "no_away_to_away"
+
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "fixed"
+base = 2
+mode_points = { CW = 4, PH = 2 }
+
+[multiplier]
+kind = "state"
+per = ["mode"]
+
+[[multipliers]]
+kind = "country"
+per = ["mode"]
+exclude_home = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"

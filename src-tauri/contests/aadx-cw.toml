@@ -1,0 +1,66 @@
+# All Asian DX Contest, CW
+# https://www.jarl.org/English/4_Library/A-4-3_Contests/AA_rule_en.htm
+#
+# Fourth full weekend of June, 0000 UTC Saturday to 2400 UTC Sunday (48 hours). Asian stations work everyone
+# and everyone else works Asian stations. Exchange: RST and your age (two digits).
+# Written for stations outside Asia, as checked against a real log: only a contact with an
+# Asian station scores (160 m 3 points, 80 and 10 m 2, other bands 1), and the multiplier is
+# each Asian callsign prefix, counted as in CQ WPX, once per band. Contacts with stations
+# outside Asia still count as contacts, for no points. Which stations are Asian comes from the
+# country file (cty.csv), which puts Asiatic Russia and Ogasawara in Asia and Minami
+# Torishima in Oceania, as the rules do. Scoring from an Asian station isn't checked.
+id = "aadx-cw"
+name = "All Asian DX CW"
+cabrillo_name = "AADX-CW"
+aliases = ["ALLASIACW"]
+rules_url = "https://www.jarl.org/English/4_Library/A-4-3_Contests/AA_rule_en.htm"
+duration_minutes = 2880
+default_start_utc = "00:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["CW"]
+exchange = ["rst", "number"]
+number_label = "Age"
+number_rules = "age"
+
+# Each station once per band.
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+only_continent = "AS"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+band = { "160m" = 3, "80m" = 2, "10m" = 2 }
+
+# Each Asian prefix, once per band.
+[multiplier]
+kind = "prefix"
+per = ["band"]
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "160M", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"

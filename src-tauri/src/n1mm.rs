@@ -137,6 +137,7 @@ fn read_copy(path: &Path) -> Result<Vec<N1mmContest>, String> {
             put("STX", nonzero(&v[11]));
             let section = text(&v[7]);
             put("ARRL_SECT", section.clone());
+            put("SECTION", section.clone());
             put("STATE", section);
             put("PRECEDENCE", text(&v[8]));
             put("CHECK", nonzero(&v[9]).parse::<u32>().map(|c| format!("{c:02}")).unwrap_or_default());

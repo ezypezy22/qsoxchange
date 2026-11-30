@@ -120,7 +120,7 @@
   let hasRst = $derived(contest.exchange.includes("rst"));
   /** A fixed-shape exchange (zone, state or power, Sweepstakes parts): capitals, and spaces are typed. */
   let structured = $derived(contest.number_rules !== "plain");
-  const exchHint: Record<string, string> = { cq_zone: "zone", arrl_dx: "state / power", sweepstakes: "A 72 CT" };
+  const exchHint: Record<string, string> = { cq_zone: "zone", arrl_dx: "state / power", sweepstakes: "A 72 CT", jidx: "pref / zone", age: "age", cq160: "state / zone", iaru: "zone / HQ", arrl10: "state", field_day: "3A CT", cwt: "NAME 1234" };
   let general = $derived(contest.general);
   let defaultRst = $derived(rstFor(mode));
 
@@ -667,14 +667,14 @@
       </label>
     {/if}
     {#if hasExch}
-      <label class="nr" class:coded class:wide={contest.number_rules === "sweepstakes"}>
+      <label class="nr" class:coded class:wide={["sweepstakes", "field_day", "cwt"].includes(contest.number_rules)}>
         {contest.number_label}
         <input
           class="mono"
           bind:this={exchInput}
           bind:value={rcvdExch}
           oninput={() => (coded || structured) && (rcvdExch = rcvdExch.toUpperCase())}
-          data-text={contest.number_rules === "sweepstakes" ? "1" : undefined}
+          data-text={["sweepstakes", "field_day", "cwt"].includes(contest.number_rules) ? "1" : undefined}
           onkeydown={(e) => exchSuggest?.key(e)}
           onfocus={() => (exchFocused = true)}
           onblur={() => (exchFocused = false)}

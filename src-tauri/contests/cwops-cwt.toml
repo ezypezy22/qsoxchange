@@ -1,0 +1,46 @@
+# CWops CWT mini-test
+# https://cwops.org/cwops-tests/
+#
+# One hour on Wednesdays, at 1300, 1900 UTC and 0300 and 0700 UTC the next day (set the start for the
+# session you're in). Exchange: your name and CWops member number, typed as "BOB 1234" (a
+# non-member sends name and state, province or DX prefix). 1 point for each contact, each
+# station once per band, multiplied by the number of different callsigns worked: the first time you
+# work a call earns a multiplier, working it again on another band is points only.
+id = "cwops-cwt"
+name = "CWops CWT"
+cabrillo_name = "CWOPS-CWT"
+aliases = ["CWT"]
+rules_url = "https://cwops.org/cwops-tests/"
+duration_minutes = 60
+default_start_utc = "13:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["CW"]
+exchange = ["number"]
+number_label = "Name and number"
+number_rules = "cwt"
+
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+
+[multiplier]
+kind = "callsign"
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"

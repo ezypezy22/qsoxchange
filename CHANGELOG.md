@@ -9,6 +9,37 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **JIDX (CW and SSB)**: Japanese stations and DX stations work only each other. RST and
+  a number: a Japanese station's prefecture (01 to 50, the JD1 islands being 48 to 50) and
+  everyone else's CQ zone. 4 points on 160 m, 2 on 80 and 10 m, 1 on 40, 20 and 15 m. A DX
+  station's multiplier is each prefecture per band. A real N1MM export of 191 SSB contacts
+  scores 8,272, the same as N1MM. Scoring from a Japanese station isn't checked.
+- **All Asian DX (CW and Phone)**: RST and your age. Only contacts with Asian stations score
+  (160 m 3 points, 80 and 10 m 2, others 1) and the multiplier is each Asian callsign prefix
+  per band; other contacts count for no points. A real N1MM export of 443 Phone contacts
+  scores 139,461, the same as N1MM. Scoring from an Asian station isn't checked.
+- Importing from N1MM+ reads these exchanges too (the JIDX prefecture, the All Asian age).
+- **IARU HF World Championship**: RST and your ITU zone (or, for a headquarters station, its
+  society's abbreviation). 1 point for your own zone or a headquarters station, 3 for another
+  zone on your continent, 5 for another continent; multipliers are each ITU zone and each
+  headquarters station, once per band. A real N1MM export scores the same as N1MM (120 points
+  and 3 zones in the example log).
+- **CQ 160 (CW and SSB)**: RST and a state, province or CQ zone; 2, 5 and 10 points by
+  country and continent; multipliers are US states, Canadian provinces and DX countries, once
+  for the contest. From the published rules, not yet checked against a real log.
+- **ARRL 10 Meter**: W, VE and Mexican stations send a state, province or Mexican state and
+  everyone else a serial number; 2 points on phone, 4 on CW; multipliers (counted on each
+  mode) are states, provinces, Mexican states and DX countries, with W, VE, XE, Hawaii and
+  Alaska counted only as states. Two DX stations can't work each other. From the published
+  rules, not yet checked against a real log.
+- **ARRL Field Day**: class and section, typed as `3A CT`; 1 point for phone and 2 for CW or
+  digital, times the power multiplier (5 for QRP, 2 for 100 W or less). Bonus points are not
+  included. Not yet checked against a real log.
+- **CWops CWT**: name and number, typed as `BOB 1234`; 1 point a contact, times the number of
+  different callsigns worked. Not yet checked against a real log.
+
 ## [26.11.11] - 2026-11-30
 
 ### Changed

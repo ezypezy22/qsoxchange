@@ -1,0 +1,66 @@
+# ARRL Field Day
+# https://www.arrl.org/field-day-rules
+#
+# Fourth full weekend of June, 1800 UTC Saturday to 2100 UTC Sunday (27 hours). Exchange: your class
+# (number of transmitters and category, like 3A) and ARRL or RAC section, typed as "3A CT" (stations
+# outside them send DX). Points: 1 for a phone contact and 2 for CW or digital, multiplied by
+# the power multiplier (5 for QRP, 2 for 100 W or less, 1 above that). Each station once per band
+# and mode group (phone, CW, digital). Bonus points (100 for a formal message, 100 for a satellite
+# contact and so on) are added by you on the entry form and aren't in the score here.
+id = "arrl-fd"
+name = "ARRL Field Day"
+cabrillo_name = "ARRL-FD"
+aliases = ["FIELDDAY", "ARRLFD"]
+rules_url = "https://www.arrl.org/field-day-rules"
+duration_minutes = 1620
+default_start_utc = "18:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m", "6m", "2m", "1.25m", "70cm"]
+modes = ["PH", "CW", "RY", "DG"]
+exchange = ["number"]
+number_label = "Class and section"
+number_rules = "field_day"
+
+# Digital counts as one mode group, RTTY included.
+[mode_groups]
+RY = "DG"
+
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "sum_points"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+mode_points = { PH = 1, CW = 2, RY = 2, DG = 2 }
+
+# Power multiplier: one applies, the highest power you used.
+[[scoring.bonus]]
+category = "CATEGORY-POWER"
+value = "QRP"
+factor = 5
+
+[[scoring.bonus]]
+category = "CATEGORY-POWER"
+value = "LOW"
+factor = 2
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "MULTI-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (QRP 5 W or less, LOW 100 W or less)"
+options = ["HIGH", "LOW", "QRP"]
+default = "LOW"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"

@@ -1,0 +1,79 @@
+# CQ World Wide 160-Meter Contest, SSB
+# https://www.cq160.com/rules/
+#
+# Last full weekend of February, from 2200 UTC Friday to 2200 UTC Sunday (check the dates in the year's rules). Exchange: RST and,
+# from W/VE stations, state or province, and from everyone else, CQ zone (zones don't count as
+# multipliers). Points: 2 for a station in your own country, 5 for another country on your
+# continent, 10 for another continent. Multipliers: each US state and Canadian province and each
+# DX country (W and VE aren't countries here), once for the contest. Anyone can work anyone.
+# Needs the country file (cty.csv). Maritime mobile stations aren't handled.
+id = "cq160-ssb"
+name = "CQ 160 SSB"
+cabrillo_name = "CQ-160-SSB"
+rules_url = "https://www.cq160.com/rules/"
+duration_minutes = 2880
+default_start_utc = "22:00"
+bands = ["160m"]
+modes = ["PH"]
+exchange = ["rst", "number"]
+number_label = "State / CQ zone"
+number_rules = "cq160"
+trade = "any"
+
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "region"
+same_country = 2
+same_continent = 5
+other_continent = 10
+
+# A US state or Canadian province from W/VE stations...
+[multiplier]
+kind = "state"
+
+# ...and a country for the rest, W and VE excluded.
+[[multipliers]]
+kind = "country"
+exclude_home = true
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assistance (spotting networks)"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["160M"]
+default = "160M"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["SSB"]
+default = "SSB"
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"

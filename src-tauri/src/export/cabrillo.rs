@@ -21,11 +21,23 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
     let num = |n: &str| format!("{:<4}", if n.is_empty() { "0" } else { n });
     let number_text = |n: &str| match def.number_rules {
         NumberRules::CqZone => rules::cq_zone(n).map_or_else(|| num(n), |z| format!("{z:02}")),
-        NumberRules::ArrlDx => n.to_ascii_uppercase(),
+        NumberRules::ArrlDx
+        | NumberRules::Cq160
+        | NumberRules::Iaru
+        | NumberRules::Arrl10
+        | NumberRules::FieldDay
+        | NumberRules::Cwt => n.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_uppercase(),
+        NumberRules::Jidx | NumberRules::Age => n.trim().parse::<u8>().map_or_else(|_| num(n), |v| format!("{v:02}")),
         _ => num(n),
     };
     def.exchange
         .iter()
+        // ARRL 10 Meter: a station sends a state or a serial number, not both.
+        .filter(|f| match (def.number_rules, f) {
+            (NumberRules::Arrl10, ExchField::Serial) => number.is_empty(),
+            (NumberRules::Arrl10, ExchField::Number) => !number.is_empty(),
+            _ => true,
+        })
         .map(|f| match f {
             ExchField::Rst => format!("{rst:<3}"),
             ExchField::Serial => num(nr),

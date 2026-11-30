@@ -194,6 +194,58 @@ fn n1mm_exchange(rec: &Record, def: &ContestDef) -> String {
             .map(|k| get(rec, k))
             .find(|s| !s.is_empty())
             .unwrap_or_default(),
+        // A Japanese station's prefecture, as N1MM keeps it, or a DX station's zone.
+        NumberRules::Jidx => ["APP_N1MM_EXCHANGE1", "SECTION", "CQZ"]
+            .iter()
+            .map(|k| get(rec, k))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default(),
+        NumberRules::Age => ["AGE", "APP_N1MM_EXCHANGE1"]
+            .iter()
+            .map(|k| get(rec, k))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default(),
+        // State or province from W/VE, or the zone N1MM keeps in its zone column from the rest.
+        NumberRules::Cq160 => ["STATE", "VE_PROV", "SECTION", "APP_N1MM_EXCHANGE1", "CQZ"]
+            .iter()
+            .map(|k| get(rec, k))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default(),
+        // N1MM keeps an IARU HQ's abbreviation as text, and the ITU zone in its zone column (ITUZ in ADIF).
+        NumberRules::Iaru => {
+            let text = ["APP_N1MM_EXCHANGE1", "SECTION"]
+                .iter()
+                .map(|k| get(rec, k))
+                .find(|s| !s.is_empty() && s.parse::<u32>().is_err());
+            text.or_else(|| ["ITUZ", "CQZ"].iter().map(|k| get(rec, k)).find(|s| !s.is_empty()))
+                .unwrap_or_default()
+        }
+        // A state or province from W/VE/XE; DX stations' serial numbers come in as SRX.
+        NumberRules::Arrl10 => ["STATE", "VE_PROV", "SECTION"]
+            .iter()
+            .map(|k| get(rec, k))
+            .find(|s| !s.is_empty())
+            .or_else(|| Some(get(rec, "APP_N1MM_EXCHANGE1")).filter(|s| !s.is_empty() && s.parse::<u32>().is_err()))
+            .unwrap_or_default(),
+        NumberRules::FieldDay => {
+            let class = ["CLASS", "APP_N1MM_EXCHANGE1"].iter().map(|k| get(rec, k)).find(|s| !s.is_empty());
+            let section = ["ARRL_SECT", "SECTION"].iter().map(|k| get(rec, k)).find(|s| !s.is_empty());
+            [class.unwrap_or_default(), section.unwrap_or_default()]
+                .iter()
+                .filter(|p| !p.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        NumberRules::Cwt => {
+            let other = ["SRX_STRING", "APP_N1MM_EXCHANGE1", "SRX"].iter().map(|k| get(rec, k)).find(|s| !s.is_empty());
+            [get(rec, "NAME"), other.unwrap_or_default()]
+                .iter()
+                .filter(|p| !p.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
         NumberRules::Plain => String::new(),
     }
 }

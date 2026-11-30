@@ -1,0 +1,73 @@
+# IARU HF World Championship
+# https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+#
+# Second full weekend of July, 1200 UTC Saturday to 1200 UTC Sunday, CW and phone. Exchange: RST
+# and your ITU zone, or, from a headquarters station of an IARU member society, its abbreviation
+# (ARRL, WIA, RSGB...); IARU officials send AC, R1, R2 or R3. Points: 1 for a contact in your own ITU
+# zone or with a headquarters station, 3 for another zone on your continent, 5 for another continent.
+# Multipliers: each ITU zone and each headquarters station, once per band (zones and societies
+# don't count together). Dupes are once per band and mode. Needs the country file (cty.csv).
+id = "iaru-hf"
+name = "IARU HF World Championship"
+cabrillo_name = "IARU-HF"
+aliases = ["IARU"]
+rules_url = "https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf"
+duration_minutes = 1440
+default_start_utc = "12:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["PH", "CW"]
+exchange = ["rst", "number"]
+number_label = "ITU zone / society"
+number_rules = "iaru"
+
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "itu_zone"
+own_zone = 1
+same_continent = 3
+other_continent = 5
+headquarters = 1
+
+[multiplier]
+kind = "itu_zone"
+per = ["band"]
+
+[[multipliers]]
+kind = "society"
+per = ["band"]
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["MIXED", "SSB", "CW"]
+default = "MIXED"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "160M", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"

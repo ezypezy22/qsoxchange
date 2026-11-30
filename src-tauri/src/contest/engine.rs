@@ -1,4 +1,4 @@
-use super::def::{Bonus, ContestDef, Dim, ExchField, Formula, MultKind, Multiplier, NumberRules, Points, ReworkKind, norm_code};
+use super::def::{Bonus, ContestDef, Dim, ExchField, Formula, MultKind, Multiplier, NumberRules, Points, ReworkKind, Trade, norm_code};
 use super::rules;
 use crate::dxcc::{Country, Cty};
 use crate::model::{LogSetup, Qso};
@@ -146,13 +146,23 @@ fn station_invalid(def: &ContestDef, q: &Qso, places: &Places) -> Option<String>
     // and the rest of the world works only them.
     if let (Some(mine), Some(theirs)) = (places.me_home(def), places.of(&q.call))
         && !def.home_dxcc().is_empty()
-        && mine == def.home_dxcc().contains(&theirs.dxcc)
     {
-        return Some(if mine {
-            "W/VE stations work DX stations only".into()
-        } else {
-            "DX stations work W/VE stations only".into()
-        });
+        let theirs_home = def.home_dxcc().contains(&theirs.dxcc);
+        let home = def.home_name();
+        match def.trade {
+            Trade::Any => {}
+            Trade::Cross if mine == theirs_home => {
+                return Some(if mine {
+                    format!("{home} stations work DX stations only")
+                } else {
+                    format!("DX stations work {home} stations only")
+                });
+            }
+            Trade::NoAwayToAway if !mine && !theirs_home => {
+                return Some("Two DX stations can't work each other".into());
+            }
+            _ => {}
+        }
     }
     None
 }
@@ -160,7 +170,10 @@ fn station_invalid(def: &ContestDef, q: &Qso, places: &Places) -> Option<String>
 fn exchange_warning(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) -> Option<String> {
     let mut problems = Vec::new();
     let numeric = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-    if def.has_field(ExchField::Serial) && !numeric(&q.rcvd_nr) {
+    // ARRL 10 Meter: only the stations outside W/VE/XE send a serial number.
+    let sends_state = def.number_rules == NumberRules::Arrl10
+        && places.of(&q.call).is_some_and(|c| def.home_dxcc().contains(&c.dxcc));
+    if def.has_field(ExchField::Serial) && !numeric(&q.rcvd_nr) && !sends_state {
         problems.push("received serial number missing".to_string());
     }
     if def.has_field(ExchField::Number) && def.number_rules.is_structured() {
@@ -225,6 +238,53 @@ fn structured_problem(def: &ContestDef, q: &Qso, places: &Places) -> Option<Stri
             }
         }
         NumberRules::Sweepstakes => rules::sweepstakes_problem(x).map(|p| format!("received exchange: {p}")),
+        NumberRules::Jidx => {
+            let theirs_home = places.of(&q.call).map(|c| def.home_dxcc().contains(&c.dxcc));
+            match theirs_home {
+                Some(true) => rules::prefecture(x)
+                    .is_none()
+                    .then(|| "received prefecture missing or not 1 to 50".to_string()),
+                Some(false) => rules::cq_zone(x)
+                    .is_none()
+                    .then(|| "received CQ zone missing or not 1 to 40".to_string()),
+                None => (rules::prefecture(x).is_none() && rules::cq_zone(x).is_none())
+                    .then(|| "received prefecture or CQ zone missing".to_string()),
+            }
+        }
+        NumberRules::Age => (!rules::age(x)).then(|| "received age missing".to_string()),
+        NumberRules::Cq160 => {
+            let theirs_home = places.of(&q.call).map(|c| def.home_dxcc().contains(&c.dxcc));
+            match theirs_home {
+                Some(true) => rules::arrl_state(x)
+                    .is_none()
+                    .then(|| "received state or province missing".to_string()),
+                Some(false) => rules::cq_zone(x)
+                    .is_none()
+                    .then(|| "received CQ zone missing or not 1 to 40".to_string()),
+                None => (rules::arrl_state(x).is_none() && rules::cq_zone(x).is_none())
+                    .then(|| "received state, province or CQ zone missing".to_string()),
+            }
+        }
+        NumberRules::Iaru => rules::iaru(x)
+            .is_none()
+            .then(|| "received ITU zone (1 to 90) or society missing".to_string()),
+        // A state, province or Mexican state from W/VE/XE; the rest send a serial number, checked above.
+        NumberRules::Arrl10 => {
+            let theirs = places.of(&q.call);
+            match theirs {
+                Some(c) if def.home_dxcc().contains(&c.dxcc) => {
+                    let ok = if c.dxcc == 50 { rules::mexican_state(x).is_some() } else { rules::ten_state(x).is_some() };
+                    (!ok).then(|| "received state or province missing".to_string())
+                }
+                _ => None,
+            }
+        }
+        NumberRules::FieldDay => rules::field_day(x)
+            .is_none()
+            .then(|| "received class and section missing, like 3A CT".to_string()),
+        NumberRules::Cwt => rules::cwt(x)
+            .is_none()
+            .then(|| "received name and number missing, like BOB 1234".to_string()),
     }
 }
 
@@ -288,7 +348,17 @@ fn bonus_factor(bonuses: &[AppliedBonus], band: &str) -> f64 {
 }
 
 /// Points for a valid, non-dupe contact, plus distance for distance-scored contests.
+/// Whether a contact can score points and multipliers: in contests such as All Asian DX only
+/// contacts with a station on `only_continent` do, though the others are still contacts.
+fn scores(def: &ContestDef, q: &Qso, places: &Places) -> bool {
+    def.scoring.only_continent.is_empty()
+        || places.of(&q.call).is_some_and(|c| c.cont == def.scoring.only_continent)
+}
+
 fn points(def: &ContestDef, setup: &LogSetup, bonuses: &[AppliedBonus], q: &Qso, places: &Places) -> (f64, Option<f64>) {
+    if !scores(def, q, places) {
+        return (0.0, None);
+    }
     let (p, dist) = basic_points(def, setup, q, places);
     (def.scoring.round.apply(p * bonus_factor(bonuses, &q.band)), dist)
 }
@@ -384,6 +454,28 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
                 .unwrap_or(1.0);
             (basic * mode_factor, Some(d))
         }
+        Points::ItuZone {
+            own_zone,
+            same_continent,
+            other_continent,
+            headquarters,
+        } => {
+            let (Some(me), Some(them)) = (&places.me, places.of(&q.call)) else {
+                return (0.0, None);
+            };
+            // Your zone is the one you send, or the country file's for your callsign if you're a society.
+            let mine = rules::iaru(&setup.sent_number)
+                .and_then(|x| if let rules::IaruExchange::Zone(z) = x { Some(z) } else { None })
+                .unwrap_or(me.ituz);
+            let p = match rules::iaru(&q.rcvd_exch) {
+                Some(rules::IaruExchange::Society(_)) => *headquarters,
+                Some(rules::IaruExchange::Zone(z)) if z == mine => *own_zone,
+                Some(rules::IaruExchange::Zone(_)) if me.cont == them.cont => *same_continent,
+                Some(rules::IaruExchange::Zone(_)) => *other_continent,
+                None => 0.0,
+            };
+            (p, None)
+        }
         Points::None => (0.0, None),
     }
 }
@@ -429,7 +521,7 @@ fn norm_number(s: &str) -> String {
 
 /// The multiplier a contact counts towards, before splitting by band/mode/block.
 fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefix: &str, places: &Places) -> Option<String> {
-    if !callsign::matches_any(&q.call, &m.only) {
+    if !callsign::matches_any(&q.call, &m.only) || !scores(def, q, places) {
         return None;
     }
     if let Some(home) = m.when_home
@@ -456,11 +548,14 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
         }
         MultKind::Country => {
             let c = places.of(&q.call)?;
+            if m.exclude_home && def.home_dxcc().contains(&c.dxcc) {
+                return None;
+            }
             if m.wae && !c.wae.is_empty() { c.wae } else { c.country }
         }
         MultKind::CqZone => {
             // CQ WW sends the zone; elsewhere it's the country file's zone for the call.
-            let zone = if def.number_rules == NumberRules::CqZone {
+            let zone = if matches!(def.number_rules, NumberRules::CqZone | NumberRules::Jidx) {
                 rules::cq_zone(&q.rcvd_exch)?
             } else {
                 places.of(&q.call)?.cqz
@@ -473,7 +568,28 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
             if !def.home_dxcc().contains(&theirs.dxcc) {
                 return None;
             }
-            rules::arrl_state(&q.rcvd_exch)?
+            match def.number_rules {
+                NumberRules::Arrl10 if theirs.dxcc == 50 => format!("XE {}", rules::mexican_state(&q.rcvd_exch)?),
+                NumberRules::Arrl10 => rules::ten_state(&q.rcvd_exch)?,
+                _ => rules::arrl_state(&q.rcvd_exch)?,
+            }
+        }
+        MultKind::ItuZone => match rules::iaru(&q.rcvd_exch)? {
+            rules::IaruExchange::Zone(z) => format!("ITU {z}"),
+            rules::IaruExchange::Society(_) => return None,
+        },
+        MultKind::Society => match rules::iaru(&q.rcvd_exch)? {
+            rules::IaruExchange::Society(s) => s,
+            rules::IaruExchange::Zone(_) => return None,
+        },
+        MultKind::Callsign => callsign::normalize(&q.call),
+        MultKind::Prefecture => {
+            // Only a Japanese station sends a prefecture; everyone else sends their zone.
+            let theirs = places.of(&q.call)?;
+            if !def.home_dxcc().contains(&theirs.dxcc) {
+                return None;
+            }
+            rules::prefecture(&q.rcvd_exch)?
         }
         MultKind::Section => {
             let section = rules::parse_sweepstakes(&q.rcvd_exch)?.section;

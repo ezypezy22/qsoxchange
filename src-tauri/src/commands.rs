@@ -752,7 +752,7 @@ fn log_from_records(
     }
     // A CQ WW zone isn't in an ADIF file; the country file's zone for your callsign is a good start.
     let sent_number = match def.number_rules {
-        contest::def::NumberRules::CqZone => zone.unwrap_or_else(|| {
+        contest::def::NumberRules::CqZone | contest::def::NumberRules::Jidx => zone.unwrap_or_else(|| {
             state
                 .cty
                 .guard()
@@ -760,6 +760,13 @@ fn log_from_records(
                 .map(|c| c.cqz.to_string())
                 .unwrap_or_default()
         }),
+        // The ITU zone of your callsign, for IARU HF.
+        contest::def::NumberRules::Iaru => state
+            .cty
+            .guard()
+            .lookup(&station.callsign)
+            .map(|c| c.ituz.to_string())
+            .unwrap_or_default(),
         _ => String::new(),
     };
     let setup = LogSetup {

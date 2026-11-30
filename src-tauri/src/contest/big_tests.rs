@@ -19,6 +19,11 @@ DL,Germany,230,EU,14,28,51.00,-10.00,-1.0,DL DA DB DC DD DF DG DH DJ DK DM;
 G,England,223,EU,14,27,52.77,1.47,0.0,G M 2E;
 ZS,South Africa,462,AF,38,57,-29.00,-24.00,-2.0,ZS;
 PY,Brazil,108,SA,11,15,-12.00,53.00,3.0,PY PP PU;
+JD/o,Ogasawara,192,AS,27,45,27.05,-142.20,-9.0,JD1;
+BY,China,318,AS,24,44,36.00,-103.00,-8.0,BY BA BD;
+UA9,Asiatic Russia,15,AS,17,30,55.88,-84.08,-7.0,R8 R9 UA9;
+YB,Indonesia,327,OC,28,51,-2.00,-110.00,-7.0,YB YC YD;
+XE,Mexico,50,NA,6,10,23.00,102.00,6.0,XE XF;
 ";
 
 fn def(id: &str) -> ContestDef {
@@ -309,7 +314,12 @@ fn n1mm_cqww() {
     }
     let d = def(&id);
     let mut s = setup(&id, &call, &zone);
-    s.start = qsos[0].time.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
+    // The contacts as the import makes them, exchange included, in the file's order.
+    let records = crate::import::parse(text.as_bytes());
+    s.start = crate::import::start_of(&d, &records).unwrap();
+    let (imported, _) = crate::import::select(&records, &d, &s, &[], None, None);
+    assert_eq!(imported.len(), qsos.len(), "the import dropped contacts");
+    let qsos = imported;
     let e = evaluate(&d, &s, &qsos, &Cty::load(std::path::Path::new(&cty)));
     let mut pts_diff: Vec<String> = Vec::new();
     let mut mult_diff: Vec<String> = Vec::new();
@@ -531,4 +541,262 @@ fn n1mm_database_scores_like_the_adif() {
     assert_eq!(ea.score.total, eb.score.total);
     assert_eq!(a.len(), b.len());
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn jidx_scores_prefectures_for_a_dx_station() {
+    let d = def("jidx-ssb");
+    let s = setup("jidx-ssb", "VK3AAA", "30");
+    let q = [
+        qso(1, 1, "JA1ABC", "15m", "PH", "30", "13"),    // prefecture 13, 1 point on 15 m
+        qso(2, 2, "JA3ABC", "15m", "PH", "30", "25"),    // another prefecture
+        qso(3, 3, "JA2ABC", "15m", "PH", "30", "13"),    // the same prefecture on the same band: no new multiplier
+        qso(4, 4, "JA1XYZ", "80m", "PH", "30", "13"),    // 2 points on 80 m, and 13 counts again on a new band
+        qso(5, 5, "JD1ABC", "160m", "PH", "30", "49"),   // the JD1 islands are Japanese: 4 points, prefecture 49
+        qso(6, 6, "DL1ABC", "15m", "PH", "30", "14"),    // DX to DX: not a JIDX contact
+        qso(7, 7, "JA4ABC", "15m", "PH", "30", ""),      // no prefecture sent: a warning, no multiplier
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [1.0, 1.0, 1.0, 2.0, 4.0, 0.0, 1.0]);
+    assert_eq!(e.results[5].invalid.as_deref(), Some("DX stations work Japanese stations only"));
+    assert!(e.results[6].warning.as_deref().unwrap().contains("prefecture"));
+    // 15 m: 13, 25; 80 m: 13; 160 m: 49.
+    assert_eq!(e.score.groups[0].mults, 4);
+    assert_eq!(e.score.total, 10.0 * 4.0);
+    assert_eq!(e.results[0].mult, "13");
+    // A Japanese station works DX only, and counts countries and zones.
+    let ja = setup("jidx-ssb", "JA1ZZZ", "13");
+    let e = run(&d, &ja, &[qso(1, 1, "DL1ABC", "15m", "PH", "13", "14"), qso(2, 2, "JA3ABC", "15m", "PH", "13", "25")]);
+    assert_eq!(e.results[0].points, 1.0);
+    assert_eq!(e.results[0].mult, "Germany, Zone 14");
+    assert!(e.results[1].invalid.as_deref().unwrap().contains("Japanese stations work DX"));
+}
+
+#[test]
+fn all_asian_scores_only_asian_contacts_and_counts_prefixes_per_band() {
+    let d = def("aadx-ssb");
+    let s = setup("aadx-ssb", "VK3AAA", "44");
+    let q = [
+        qso(1, 1, "JA1ABC", "15m", "PH", "44", "50"),   // Asian: 1 point, prefix JA1
+        qso(2, 2, "JA1XYZ", "15m", "PH", "44", "33"),   // the same prefix on the same band: no new multiplier
+        qso(3, 3, "JA1XYZ", "10m", "PH", "44", "33"),   // 10 m is 2 points and JA1 counts again there
+        qso(4, 4, "BY1AB", "80m", "PH", "44", "20"),    // 80 m: 2 points
+        qso(5, 5, "R9XYZ", "20m", "PH", "44", "45"),    // Asiatic Russia is Asian
+        qso(6, 6, "YB1ABC", "10m", "PH", "44", "30"),   // Indonesia is in Oceania: a contact for no points
+        qso(7, 7, "JD1ABC", "20m", "PH", "44", "31"),   // Ogasawara is Asian
+        qso(8, 8, "JA2ABC", "15m", "PH", "44", ""),     // no age sent: a warning
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [1.0, 1.0, 2.0, 2.0, 1.0, 0.0, 1.0, 1.0]);
+    // All eight count as contacts, the Indonesian one for nothing.
+    assert_eq!(e.score.qsos, 8);
+    assert!(e.results[5].mult.is_empty() && !e.results[5].new_mult);
+    assert!(e.results[7].warning.as_deref().unwrap().contains("age"));
+    // Prefixes: JA1 on 15 m and 10 m, BY1 on 80 m, R9 on 20 m, JD1 on 20 m, JA2 on 15 m.
+    assert_eq!(e.score.groups[0].mults, 6);
+    assert_eq!(e.score.total, 9.0 * 6.0);
+}
+
+#[test]
+fn imports_n1mm_jidx_and_all_asian_exchanges() {
+    let jidx = "Contest Name: JIDXSSB - 2025-11-08\n<EOH>\n <CALL:6>JA6FEG <QSO_DATE:8>20251108 <TIME_ON:6>120824 <BAND:3>15M <STATION_CALLSIGN:5>VK2YI <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <CQZ:2>25 <STX:1>1 <APP_N1MM_EXCHANGE1:2>43 <CONTEST_ID:8>JIDX-SSB <EOR>\n";
+    let (d, s, qsos, summary) = import_adif(jidx.as_bytes(), "VK2YI");
+    assert_eq!(d.id, "jidx-ssb");
+    assert_eq!(s.start, Utc.with_ymd_and_hms(2025, 11, 8, 7, 0, 0).unwrap());
+    assert_eq!(summary.imported, 1);
+    assert_eq!(qsos[0].rcvd_exch, "43");
+    let aadx = "Contest Name: ALLASIASSB - 2025-09-06\n<EOH>\n <CALL:6>JM7SKE <QSO_DATE:8>20250906 <TIME_ON:6>010011 <BAND:3>15M <STATION_CALLSIGN:5>VK2YI <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <AGE:2>46 <CQZ:2>25 <STX:1>2 <CONTEST_ID:8>AADX-SSB <EOR>\n";
+    let (d, _, qsos, _) = import_adif(aadx.as_bytes(), "VK2YI");
+    assert_eq!(d.id, "aadx-ssb");
+    assert_eq!(qsos[0].rcvd_exch, "46");
+}
+
+#[test]
+fn jidx_and_all_asian_cabrillo_lines() {
+    let jidx = qso(1, 1, "JA1ABC", "15m", "PH", "30", "7");
+    let line = squeeze(&cabrillo::qso_line(&def("jidx-ssb"), "VK3AAA", &jidx));
+    assert!(line.ends_with("VK3AAA 59 30 JA1ABC 59 07"), "{line}");
+    let aadx = qso(1, 1, "JA1ABC", "15m", "PH", "44", "50");
+    let line = squeeze(&cabrillo::qso_line(&def("aadx-ssb"), "VK3AAA", &aadx));
+    assert!(line.ends_with("VK3AAA 59 44 JA1ABC 59 50"), "{line}");
+}
+
+#[test]
+fn iaru_scores_by_zone_and_counts_zones_and_societies_per_band() {
+    let d = def("iaru-hf");
+    let s = setup("iaru-hf", "VK3AAA", "59");
+    let q = [
+        qso(1, 1, "VK2XYZ", "20m", "PH", "59", "59"),   // your own ITU zone: 1 point
+        qso(2, 2, "ZL1ABC", "20m", "PH", "59", "60"),   // another zone on your continent: 3
+        qso(3, 3, "JA1ABC", "20m", "PH", "59", "45"),   // another continent: 5
+        qso(4, 4, "DL1HQ", "20m", "PH", "59", "ARRL"),  // a headquarters station: 1, and a society multiplier
+        qso(5, 5, "JA1ABC", "20m", "CW", "59", "45"),   // the same station on another mode: a contact, but the zone is already counted
+        qso(6, 6, "JA2ABC", "40m", "PH", "59", "45"),   // zone 45 counts again on a new band
+        qso(7, 7, "JA3ABC", "20m", "PH", "59", "100"),  // not a zone
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(&points[..6], &[1.0, 3.0, 5.0, 1.0, 5.0, 5.0]);
+    assert!(e.results[6].warning.as_deref().unwrap().contains("ITU zone"));
+    // 20m: zones 59, 60, 45 and society ARRL; 40m: zone 45.
+    assert_eq!(e.score.groups[0].mults, 5);
+    assert!(e.results[3].new_mult && e.results[3].mult == "ARRL");
+    assert!(!e.results[4].new_mult);
+}
+
+#[test]
+fn cq160_scores_by_country_and_counts_states_and_countries() {
+    let d = def("cq160-ssb");
+    let s = setup("cq160-ssb", "W1AW", "CT");
+    let q = [
+        qso(1, 1, "K1ABC", "160m", "PH", "CT", "MA"),    // your own country: 2, and the state MA
+        qso(2, 2, "VE3ABC", "160m", "PH", "CT", "ON"),   // another country, same continent: 5, and the province ON
+        qso(3, 3, "DL1ABC", "160m", "PH", "CT", "14"),   // another continent: 10, and the country Germany
+        qso(4, 4, "KL7ABC", "160m", "PH", "CT", "1"),    // Alaska is a DX country: 5 (North America), and a country multiplier
+        qso(5, 5, "K2ABC", "160m", "PH", "CT", "MA"),    // MA again: no new multiplier
+        qso(6, 6, "JA1ABC", "160m", "PH", "CT", ""),     // no zone sent: a warning
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [2.0, 5.0, 10.0, 5.0, 2.0, 10.0]);
+    // MA, ON, Germany, Alaska, Japan.
+    assert_eq!(e.score.groups[0].mults, 5);
+    assert!(e.results[5].warning.as_deref().unwrap().contains("CQ zone"));
+    // From Australia: W is a state, not a country, and anyone can be worked.
+    let vk = setup("cq160-ssb", "VK3AAA", "30");
+    let e = run(&d, &vk, &[qso(1, 1, "K1ABC", "160m", "PH", "30", "CT"), qso(2, 2, "ZL1ABC", "160m", "PH", "30", "32"), qso(3, 3, "VK2XYZ", "160m", "PH", "30", "30")]);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [10.0, 5.0, 2.0]);
+    assert_eq!(e.score.groups[0].mults, 3);
+}
+
+#[test]
+fn arrl_10_counts_states_countries_and_modes() {
+    let d = def("arrl-10");
+    let s = setup("arrl-10", "VK3AAA", "");
+    let mut with_serial = |id: i64, minute: i64, call: &str, mode: &str, exch: &str, nr: &str| {
+        let mut x = qso(id, minute, call, "10m", mode, "", exch);
+        x.rcvd_nr = nr.into();
+        x
+    };
+    let q = [
+        with_serial(1, 1, "K1ABC", "PH", "CT", ""),     // a state: 2 points on phone, and CT
+        with_serial(2, 2, "K2ABC", "PH", "CT", ""),     // CT again on phone: no new multiplier
+        with_serial(3, 3, "K1XYZ", "CW", "CT", ""),     // CT on CW is another multiplier, and 4 points
+        with_serial(4, 4, "KH6ABC", "PH", "HI", ""),    // Hawaii is a state here
+        with_serial(5, 5, "XE1ABC", "PH", "JAL", ""),   // a Mexican state
+        with_serial(6, 6, "JA1ABC", "PH", "", "1"),     // DX to DX doesn't count
+        with_serial(7, 7, "VE3ABC", "PH", "", ""),      // no state sent: a warning
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [2.0, 2.0, 4.0, 2.0, 2.0, 0.0, 2.0]);
+    assert_eq!(e.results[5].invalid.as_deref(), Some("Two DX stations can't work each other"));
+    assert!(e.results[6].warning.as_deref().unwrap().contains("state"));
+    // CT (phone), CT (CW), HI, XE JAL: W, VE and XE aren't counted as countries, KH6 neither.
+    assert_eq!(e.score.groups[0].mults, 4);
+    // A W station works DX stations, which send a serial number, and counts their countries.
+    let w = setup("arrl-10", "W1AW", "CT");
+    let mut x = qso(1, 1, "JA1ABC", "10m", "PH", "CT", "");
+    x.rcvd_nr = "7".into();
+    let e = run(&d, &w, &[x, qso(2, 2, "JA2ABC", "10m", "PH", "CT", "")]);
+    assert!(e.results[0].warning.is_none() && e.results[0].mult == "Japan");
+    assert!(e.results[1].warning.as_deref().unwrap().contains("serial"));
+}
+
+#[test]
+fn arrl_10_cabrillo_sends_a_state_or_a_serial() {
+    let d = def("arrl-10");
+    let mut x = qso(1, 1, "K1ABC", "10m", "PH", "", "CT");
+    x.sent_nr = "12".into();
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &x));
+    assert!(line.ends_with("VK3AAA 59 12 K1ABC 59 CT"), "{line}");
+    let mut y = qso(2, 2, "JA1ABC", "10m", "PH", "CT", "");
+    y.rcvd_nr = "7".into();
+    let line = squeeze(&cabrillo::qso_line(&d, "W1AW", &y));
+    assert!(line.ends_with("W1AW 59 CT JA1ABC 59 7"), "{line}");
+}
+
+#[test]
+fn field_day_scores_by_mode_and_power() {
+    let d = def("arrl-fd");
+    let mut s = setup("arrl-fd", "W1AW", "3A CT");
+    s.categories.insert("CATEGORY-POWER".into(), "QRP".into());
+    let q = [
+        qso(1, 1, "K1ABC", "20m", "PH", "3A CT", "2B EMA"),  // phone: 1
+        qso(2, 2, "K2ABC", "20m", "CW", "3A CT", "1D ENY"),  // CW: 2
+        qso(3, 3, "K3ABC", "40m", "RY", "3A CT", "5A EPA"),  // digital: 2
+        qso(4, 4, "K3ABC", "40m", "DG", "3A CT", "5A EPA"),  // RTTY and other digital are one group: a dupe
+        qso(5, 5, "K4ABC", "40m", "PH", "3A CT", "XX"),      // a bad exchange: a warning
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    // QRP multiplies by 5.
+    assert_eq!(points, [5.0, 10.0, 10.0, 0.0, 5.0]);
+    assert!(e.results[3].dupe);
+    assert!(e.results[4].warning.as_deref().unwrap().contains("class and section"));
+    assert_eq!(e.score.total, 30.0);
+    // A station running more than 100 W scores 1 a phone contact, and 2 with 100 W or less.
+    s.categories.insert("CATEGORY-POWER".into(), "HIGH".into());
+    assert_eq!(run(&d, &s, &q).score.total, 6.0);
+    s.categories.insert("CATEGORY-POWER".into(), "LOW".into());
+    assert_eq!(run(&d, &s, &q).score.total, 12.0);
+}
+
+#[test]
+fn cwt_counts_each_call_once_as_a_multiplier() {
+    let d = def("cwops-cwt");
+    let s = setup("cwops-cwt", "VK3AAA", "TOM 1234");
+    let q = [
+        qso(1, 1, "K1ABC", "20m", "CW", "TOM 1234", "BOB 2222"),
+        qso(2, 2, "K1ABC", "40m", "CW", "TOM 1234", "BOB 2222"),  // the same call on another band: points, not a multiplier
+        qso(3, 3, "K1ABC", "40m", "CW", "TOM 1234", "BOB 2222"),  // a dupe
+        qso(4, 4, "DL1ABC", "20m", "CW", "TOM 1234", "HANS DL"),
+        qso(5, 5, "JA1ABC", "20m", "CW", "TOM 1234", "5555"),     // no name: a warning
+    ];
+    let e = run(&d, &s, &q);
+    assert!(e.results[2].dupe);
+    assert!(e.results[4].warning.as_deref().unwrap().contains("name"));
+    // Four contacts count, and three different calls.
+    assert_eq!(e.score.qsos, 4);
+    assert_eq!(e.score.groups[0].mults, 3);
+    assert_eq!(e.score.total, 4.0 * 3.0);
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &q[0]));
+    assert!(line.ends_with("VK3AAA TOM 1234 K1ABC BOB 2222"), "{line}");
+}
+
+#[test]
+fn imports_n1mm_iaru_exchanges() {
+    let adi = "Contest Name: IARU - 2026-07-11\n<EOH>\n <CALL:5>DA0HQ <QSO_DATE:8>20260711 <TIME_ON:6>233133 <ITUZ:2>28 <BAND:3>20M <STATION_CALLSIGN:5>VK2YI <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <STX:1>1 <CONTEST_ID:7>IARU-HF <EOR>\n <CALL:5>K1HQ <QSO_DATE:8>20260711 <TIME_ON:6>233233 <APP_N1MM_EXCHANGE1:4>ARRL <ITUZ:2>8 <BAND:3>20M <STATION_CALLSIGN:5>VK2YI <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <STX:1>2 <CONTEST_ID:7>IARU-HF <EOR>\n";
+    let (d, s, qsos, _) = import_adif(adi.as_bytes(), "VK2YI");
+    assert_eq!(d.id, "iaru-hf");
+    assert_eq!(s.start, Utc.with_ymd_and_hms(2026, 7, 11, 12, 0, 0).unwrap());
+    assert_eq!(qsos[0].rcvd_exch, "28");
+    assert_eq!(qsos[1].rcvd_exch, "ARRL");
+}
+
+/// Scratch check of a pasted CQ 160 log: scores it and shows the Cabrillo written for it.
+#[test]
+#[ignore]
+fn pasted_cq160_log() {
+    let Ok(cty) = std::env::var("QSOX_CTY") else { return };
+    let cty = Cty::load(std::path::Path::new(&cty));
+    let d = def("cq160-ssb");
+    let mut s = setup("cq160-ssb", "VK2XYZ", "30");
+    s.start = Utc.with_ymd_and_hms(2027, 2, 26, 22, 0, 0).unwrap();
+    let mut a = qso(1, 0, "K1ABC", "160m", "PH", "30", "MA");
+    a.time = Utc.with_ymd_and_hms(2027, 2, 27, 11, 15, 0).unwrap();
+    a.freq_khz = Some(1845.0);
+    let mut b = qso(2, 0, "JA1XYZ", "160m", "PH", "30", "25");
+    b.time = Utc.with_ymd_and_hms(2027, 2, 27, 11, 22, 0).unwrap();
+    b.freq_khz = Some(1852.0);
+    let qsos = [a, b];
+    let e = evaluate(&d, &s, &qsos, &cty);
+    for (q, r) in qsos.iter().zip(&e.results) {
+        println!("{} points {} mult {:?} warn {:?} invalid {:?}", q.call, r.points, r.mult, r.warning, r.invalid);
+    }
+    println!("score {:?}", e.score);
+    println!("{}", cabrillo::render(&d, &s, &qsos, &e.score, "test"));
 }

@@ -102,6 +102,81 @@ pub fn is_power(s: &str) -> bool {
     !s.is_empty() && (s.chars().all(|c| c.is_ascii_digit()) || s == "KW")
 }
 
+/// A JIDX prefecture number, 1 to 50, as the two digits it's logged with ("07").
+pub fn prefecture(s: &str) -> Option<String> {
+    s.trim().parse::<u8>().ok().filter(|n| (1..=50).contains(n)).map(|n| format!("{n:02}"))
+}
+
+/// An All Asian DX age: one or two digits (YLs send 00).
+pub fn age(s: &str) -> bool {
+    let s = s.trim();
+    (1..=2).contains(&s.len()) && s.chars().all(|c| c.is_ascii_digit())
+}
+
+/// A state, province or territory for the ARRL 10 Meter Contest: the 50 states and DC (Hawaii
+/// and Alaska count as states), and the Canadian provinces and territories, with Newfoundland and
+/// Labrador as one ("NL"). Mexican states are checked by `mexican_state`.
+pub fn ten_state(s: &str) -> Option<String> {
+    let s = s.trim().to_ascii_uppercase();
+    let s = match s.as_str() {
+        "LB" | "NF" => "NL",
+        "PEI" => "PE",
+        "PQ" => "QC",
+        other => other,
+    };
+    (s == "AK" || s == "HI" || ARRL_STATES.contains(&s) && s != "LB").then(|| s.to_string())
+}
+
+/// A Mexican state abbreviation as a Mexican station sends it: letters only, two to four of them.
+pub fn mexican_state(s: &str) -> Option<String> {
+    let s = s.trim().to_ascii_uppercase();
+    ((2..=4).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphabetic())).then_some(s)
+}
+
+/// What an IARU HF exchange holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IaruExchange {
+    /// An ITU zone, 1 to 90.
+    Zone(u8),
+    /// A society (or official) abbreviation: "ARRL", "WIA", "R1".
+    Society(String),
+}
+
+pub fn iaru(s: &str) -> Option<IaruExchange> {
+    let s = s.trim().to_ascii_uppercase();
+    if let Ok(z) = s.parse::<u8>() {
+        return (1..=90).contains(&z).then_some(IaruExchange::Zone(z));
+    }
+    let ok = (2..=6).contains(&s.len())
+        && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && s.chars().all(|c| c.is_ascii_alphanumeric());
+    ok.then_some(IaruExchange::Society(s))
+}
+
+/// An ARRL Field Day exchange, "3A CT": the class (transmitters and category) and the section.
+pub fn field_day(s: &str) -> Option<(String, String)> {
+    let parts: Vec<String> = s.split_whitespace().map(|p| p.to_ascii_uppercase()).collect();
+    let [class, section] = parts.as_slice() else {
+        return None;
+    };
+    let digits = class.len() - 1;
+    let ok = (1..=2).contains(&digits)
+        && class[..digits].chars().all(|c| c.is_ascii_digit())
+        && class[digits..].chars().all(|c| ('A'..='G').contains(&c))
+        && class[..digits].parse::<u8>().is_ok_and(|n| n >= 1);
+    (ok && is_ss_section(section)).then(|| (class.clone(), section.clone()))
+}
+
+/// A CWT exchange, "BOB 1234": a name, then a member number, state, province or prefix.
+pub fn cwt(s: &str) -> Option<(String, String)> {
+    let parts: Vec<String> = s.split_whitespace().map(|p| p.to_ascii_uppercase()).collect();
+    let [name, other] = parts.as_slice() else {
+        return None;
+    };
+    let ok = name.chars().all(|c| c.is_ascii_alphabetic() || c == '-') && other.chars().all(|c| c.is_ascii_alphanumeric());
+    ok.then(|| (name.clone(), other.clone()))
+}
+
 /// A CQ zone, 1 to 40.
 pub fn cq_zone(s: &str) -> Option<u8> {
     s.trim().parse::<u8>().ok().filter(|z| (1..=40).contains(z))
@@ -143,6 +218,10 @@ mod tests {
         assert_eq!(ARRL_STATES.len(), 48 + 1 + 14);
         assert!(arrl_state("AK").is_none() && arrl_state("HI").is_none());
         assert!(is_power("100") && is_power("kw") && !is_power("CT"));
+        assert_eq!(prefecture("7").as_deref(), Some("07"));
+        assert_eq!(prefecture("50").as_deref(), Some("50"));
+        assert!(prefecture("0").is_none() && prefecture("51").is_none() && prefecture("CT").is_none());
+        assert!(age("44") && age("00") && !age("") && !age("123") && !age("4x"));
         assert_eq!(cq_zone("05"), Some(5));
         assert_eq!(cq_zone("41"), None);
         assert_eq!(cq_zone("0"), None);

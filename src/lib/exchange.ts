@@ -5,6 +5,13 @@ export const sentHint: Record<string, string> = {
   cq_zone: "CQ zone, 1 to 40",
   arrl_dx: "State, or power",
   sweepstakes: "A 72 CT",
+  jidx: "Prefecture 01-50, or CQ zone",
+  age: "Your age, 2 digits",
+  cq160: "State, or CQ zone",
+  iaru: "ITU zone, or society",
+  arrl10: "State (W/VE/XE only)",
+  field_day: "3A CT",
+  cwt: "NAME 1234",
 };
 
 /** What's wrong with the exchange you send, if anything. The full lists of states and
@@ -21,6 +28,26 @@ export function sentNumberProblem(contest: ContestDef, value: string): string | 
       return /^[A-Z]{2}$/.test(v) || /^\d{1,4}$/.test(v) || v === "KW"
         ? null
         : "Enter your state or province (like CT), or your power in watts if you're outside the 48 states and Canada.";
+    case "jidx":
+      // A Japanese station sends its prefecture (1 to 50); everyone else their CQ zone (1 to 40).
+      return /^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 50 ? null : "Enter your CQ zone (or, in Japan, your prefecture number, 1 to 50).";
+    case "cq160":
+      return /^[A-Z]{2}$/.test(v) || (/^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 40)
+        ? null
+        : "Enter your state or province (like CT) if you're in the 48 states or Canada, otherwise your CQ zone (1 to 40).";
+    case "iaru":
+      return (/^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 90) || /^[A-Z][A-Z0-9]{1,5}$/.test(v)
+        ? null
+        : "Enter your ITU zone (1 to 90), or your society's abbreviation if you're a headquarters station.";
+    case "arrl10":
+      // DX stations send a serial number, which is added for them, so there is nothing to enter.
+      return v === "" || /^[A-Z]{2,4}$/.test(v) ? null : "Enter your state or province (like CT) if you're in W, VE or Mexico, otherwise leave it empty.";
+    case "field_day":
+      return /^\d{1,2}[A-G] [A-Z]{2,3}$/.test(v) ? null : "Enter your class and section, like 3A CT.";
+    case "cwt":
+      return /^[A-Z-]+ [A-Z0-9]+$/.test(v) ? null : "Enter your name and CWops member number, like BOB 1234.";
+    case "age":
+      return /^\d{1,2}$/.test(v) ? null : "Enter your age, two digits (00 for a YL).";
     case "sweepstakes":
       return /^[QABUMS] \d{2} [A-Z]{2,3}$/.test(v)
         ? null

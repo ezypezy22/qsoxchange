@@ -75,6 +75,9 @@ pub struct ContestDef {
     /// fixed shape (a CQ zone, a state or a power, or the Sweepstakes parts).
     #[serde(default)]
     pub number_rules: NumberRules,
+    /// Who may work whom, when stations are home or away.
+    #[serde(default)]
+    pub trade: Trade,
     /// A continent ("OC") at least one of the two stations must be on: Oceania DX
     /// stations work anyone, and everyone else works only Oceania.
     #[serde(default)]
@@ -161,6 +164,33 @@ pub enum NumberRules {
     ArrlDx,
     /// ARRL Sweepstakes: precedence, check and section, as in "A 72 CT".
     Sweepstakes,
+    /// JIDX: a Japanese station sends its prefecture number (1 to 50), everyone else their CQ zone.
+    Jidx,
+    /// All Asian DX: the operator's age, two digits.
+    Age,
+    /// CQ 160: a US state or Canadian province from W/VE stations, a CQ zone from everyone else.
+    Cq160,
+    /// IARU HF: an ITU zone, or an IARU member society's abbreviation from its headquarters station.
+    Iaru,
+    /// ARRL 10 Meter: a state, province or Mexican state from W/VE/XE stations, a serial number from the rest.
+    Arrl10,
+    /// ARRL Field Day: class and section, as in "3A CT".
+    FieldDay,
+    /// CWops CWT: a name, then a member number (or, for a non-member, state, province or prefix).
+    Cwt,
+}
+
+/// Who may work whom, in contests where stations are "home" or "away" (W/VE and the rest, or Japan and DX).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trade {
+    /// Home stations work only away stations and the other way round (ARRL DX, JIDX).
+    #[default]
+    Cross,
+    /// Anyone works anyone (CQ 160).
+    Any,
+    /// Only two away stations can't work each other (ARRL 10 Meter).
+    NoAwayToAway,
 }
 
 impl NumberRules {
@@ -245,6 +275,10 @@ pub struct Scoring {
     /// Prefixes whose contacts score points. Empty means all workable stations.
     #[serde(default)]
     pub count_only: Vec<String>,
+    /// A continent ("AS") the other station must be on for the contact to score points
+    /// and multipliers; other contacts still count as contacts, as in All Asian DX.
+    #[serde(default)]
+    pub only_continent: String,
     /// Rounding of each contact's basic distance score, and of its points after
     /// mode factors and bonuses.
     #[serde(default)]
@@ -348,6 +382,14 @@ pub enum Points {
         #[serde(default)]
         band_factor: BTreeMap<String, f64>,
     },
+    /// IARU HF: by ITU zone. The same zone as yours is one point, another zone on your continent
+    /// three, another continent five, and a headquarters station one.
+    ItuZone {
+        own_zone: f64,
+        same_continent: f64,
+        other_continent: f64,
+        headquarters: f64,
+    },
     /// Contacts are counted and not scored.
     None,
 }
@@ -389,6 +431,14 @@ pub enum MultKind {
     State,
     /// The ARRL section in a Sweepstakes exchange.
     Section,
+    /// The Japanese prefecture, 01 to 50, in a JIDX exchange.
+    Prefecture,
+    /// An ITU zone sent in an IARU HF exchange.
+    ItuZone,
+    /// An IARU member society (or official) sent in place of a zone by its headquarters station.
+    Society,
+    /// Each different callsign worked, as in CWT.
+    Callsign,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -409,6 +459,10 @@ pub struct Multiplier {
     /// them (false), for contests where each side has different multipliers.
     #[serde(default)]
     pub when_home: Option<bool>,
+    /// For country multipliers: stations in the home countries don't count (W and VE are
+    /// counted by state and province in CQ 160 and ARRL 10 Meter).
+    #[serde(default)]
+    pub exclude_home: bool,
     /// For country multipliers: WAE countries such as Sicily and Shetland count
     /// separately from the DXCC country they're in, as in CQ WW.
     #[serde(default)]
@@ -439,11 +493,20 @@ impl ContestDef {
         self.multiplier.iter().chain(self.multipliers.iter())
     }
 
+    /// What the home side is called, for messages.
+    pub fn home_name(&self) -> &'static str {
+        match self.number_rules {
+            NumberRules::Jidx => "Japanese",
+            _ => "W/VE",
+        }
+    }
+
     /// Whether scoring needs the country file: points by country or continent,
     /// country multipliers, or home countries.
     pub fn needs_countries(&self) -> bool {
         matches!(self.scoring.points, Points::Region { .. })
             || !self.home_dxcc().is_empty()
+            || !self.scoring.only_continent.is_empty()
             || self.all_multipliers().any(|m| matches!(m.kind, MultKind::Country | MultKind::State))
     }
 
@@ -452,6 +515,11 @@ impl ContestDef {
     pub fn home_dxcc(&self) -> &'static [u32] {
         match self.number_rules {
             NumberRules::ArrlDx => &[291, 1],
+            // Japan, and the JD1 islands (Ogasawara and Minami Torishima), whose prefectures are 48 to 50.
+            NumberRules::Jidx => &[339, 192, 177],
+            NumberRules::Cq160 => &[291, 1],
+            // W, VE and XE send a state or province; Hawaii and Alaska count as states here too.
+            NumberRules::Arrl10 => &[291, 1, 50, 110, 6],
             _ => &[],
         }
     }
@@ -571,12 +639,23 @@ impl ContestDef {
             return Err(format!("{}: block rework needs [blocks]", self.id));
         }
         for m in self.all_multipliers() {
-            let needs_number = matches!(m.kind, MultKind::Number | MultKind::State | MultKind::Section);
+            let needs_number = matches!(
+                m.kind,
+                MultKind::Number | MultKind::State | MultKind::Section | MultKind::Prefecture | MultKind::ItuZone | MultKind::Society
+            );
             if needs_number && !self.has_field(ExchField::Number) {
                 return Err(format!("{}: this kind of multiplier needs a number in the exchange", self.id));
             }
-            if m.kind == MultKind::State && self.number_rules != NumberRules::ArrlDx {
-                return Err(format!("{}: state multipliers need number_rules = \"arrl_dx\"", self.id));
+            if m.kind == MultKind::State
+                && !matches!(self.number_rules, NumberRules::ArrlDx | NumberRules::Cq160 | NumberRules::Arrl10)
+            {
+                return Err(format!("{}: state multipliers need number_rules arrl_dx, cq160 or arrl10", self.id));
+            }
+            if matches!(m.kind, MultKind::ItuZone | MultKind::Society) && self.number_rules != NumberRules::Iaru {
+                return Err(format!("{}: zone and society multipliers need number_rules = \"iaru\"", self.id));
+            }
+            if m.kind == MultKind::Prefecture && self.number_rules != NumberRules::Jidx {
+                return Err(format!("{}: prefecture multipliers need number_rules = \"jidx\"", self.id));
             }
             if m.kind == MultKind::Section && self.number_rules != NumberRules::Sweepstakes {
                 return Err(format!("{}: section multipliers need number_rules = \"sweepstakes\"", self.id));
