@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.11] - 2026-11-30
+
 ### Changed
 
 - Popped-out panels are told what changed when you log, edit or delete a contact, instead of
