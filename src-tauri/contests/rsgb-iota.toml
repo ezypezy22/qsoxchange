@@ -1,0 +1,74 @@
+# RSGB IOTA Contest
+# https://www.rsgbcc.org/hf/rules/2026/riota.shtml
+#
+# Last full weekend of July, 1200 UTC Saturday to 1200 UTC Sunday, CW and SSB. Exchange: RST, a serial
+# number and, from a station on an island, its IOTA reference (OC-001; world stations send
+# none). Set the log's "IOTA reference" to yours if you are on an island, and leave it empty if
+# you are not. Points: an island station scores 5 for a world station or another station on its own
+# reference and 15 for a station on a different reference; a world station scores 2 for another
+# world station and 15 for any island station. Multipliers: each IOTA reference, once on each band and
+# mode. Each station once per band and mode. Written from the rules and your own IOTA analysis plugin; not
+# yet checked against a real N1MM log.
+id = "rsgb-iota"
+name = "RSGB IOTA Contest"
+cabrillo_name = "RSGB-IOTA"
+aliases = ["IOTA", "IOTACONTEST"]
+rules_url = "https://www.rsgbcc.org/hf/rules/2026/riota.shtml"
+duration_minutes = 1440
+default_start_utc = "12:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["PH", "CW"]
+exchange = ["rst", "serial", "number"]
+number_label = "IOTA reference"
+number_rules = "iota"
+
+# Each station once per band and mode.
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "island"
+island_to_world = 5
+island_same_ref = 5
+island_other_ref = 15
+world_to_world = 2
+world_to_island = 15
+
+# Each IOTA reference, once on each band and mode.
+[multiplier]
+kind = "iota"
+per = ["band", "mode"]
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "160M", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["MIXED", "SSB", "CW"]
+default = "MIXED"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"

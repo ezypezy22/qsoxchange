@@ -800,3 +800,62 @@ fn pasted_cq160_log() {
     println!("score {:?}", e.score);
     println!("{}", cabrillo::render(&d, &s, &qsos, &e.score, "test"));
 }
+
+#[test]
+fn iota_scores_island_and_world_stations_differently() {
+    let d = def("rsgb-iota");
+    // An island station on OC-001.
+    let island = setup("rsgb-iota", "VK4SN", "OC-001");
+    let mut n = 0;
+    let mut mk = |call: &str, band: &str, mode: &str, sent: &str, rcvd: &str| {
+        n += 1;
+        let mut x = qso(n, n, call, band, mode, sent, rcvd);
+        x.rcvd_nr = n.to_string();
+        x
+    };
+    let q = [
+        mk("DL1ABC", "20m", "PH", "OC-001", ""),         // a world station: 5
+        mk("ZL1ABC", "20m", "PH", "OC-001", "OC-001"),   // the same reference as yours: 5
+        mk("VK9XY", "20m", "PH", "OC-001", "oc003"),     // another reference: 15, typed without the hyphen
+        mk("VK9XY", "20m", "CW", "OC-001", "OC-003"),    // the same station on CW: 15, and OC-003 counts again on CW
+        mk("JA1ABC", "40m", "PH", "OC-001", "AS-007"),   // 15, a new band
+        mk("JA2ABC", "40m", "PH", "OC-001", "AS-007"),   // the same reference on the same band and mode: points, no new multiplier
+        mk("DL2ABC", "20m", "PH", "OC-001", "XX-9"),     // not a reference: a warning
+    ];
+    let e = run(&d, &island, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [5.0, 5.0, 15.0, 15.0, 15.0, 15.0, 5.0]);
+    assert!(e.results[6].warning.as_deref().unwrap().contains("IOTA reference"));
+    // 20m phone: OC-001, OC-003; 20m CW: OC-003; 40m phone: AS-007.
+    assert_eq!(e.score.groups[0].mults, 4);
+    assert_eq!(e.results[2].mult, "OC-003");
+    assert!(!e.results[5].new_mult);
+    // A world station scores 2 for a world station and 15 for any island station.
+    let world = setup("rsgb-iota", "VK3AAA", "");
+    let mut a = qso(1, 1, "DL1ABC", "20m", "PH", "", "");
+    a.rcvd_nr = "1".into();
+    let mut b = qso(2, 2, "VK9XY", "20m", "PH", "", "OC-003");
+    b.rcvd_nr = "2".into();
+    let e = run(&d, &world, &[a, b]);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [2.0, 15.0]);
+    assert!(e.results[0].warning.is_none());
+}
+
+#[test]
+fn iota_cabrillo_and_import() {
+    let d = def("rsgb-iota");
+    let mut x = qso(1, 1, "VK9XY", "20m", "PH", "OC-001", "oc003");
+    x.sent_nr = "12".into();
+    x.rcvd_nr = "34".into();
+    let line = squeeze(&cabrillo::qso_line(&d, "VK4SN", &x));
+    assert!(line.ends_with("VK4SN 59 12 OC-001 VK9XY 59 34 OC-003"), "{line}");
+    let adi = "Contest Name: IOTA - 2025-07-26\n<EOH>\n <CALL:5>VK9XY <QSO_DATE:8>20250726 <TIME_ON:6>130000 <BAND:3>20M <STATION_CALLSIGN:5>VK4SN <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <SRX:2>34 <STX:2>12 <SECTION:5>OC003 <CONTEST_ID:4>IOTA <EOR>\n <CALL:6>DL1ABC <QSO_DATE:8>20250726 <TIME_ON:6>130100 <BAND:3>20M <STATION_CALLSIGN:5>VK4SN <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <SRX:2>35 <STX:2>13 <CONTEST_ID:4>IOTA <EOR>\n";
+    let (def, s, qsos, summary) = import_adif(adi.as_bytes(), "VK4SN");
+    assert_eq!(def.id, "rsgb-iota");
+    assert_eq!(s.start, Utc.with_ymd_and_hms(2025, 7, 26, 12, 0, 0).unwrap());
+    assert_eq!(summary.imported, 2);
+    assert_eq!(qsos[0].rcvd_exch, "OC-003");
+    assert_eq!(qsos[0].rcvd_nr, "34");
+    assert_eq!(qsos[1].rcvd_exch, "");
+}

@@ -153,6 +153,18 @@ pub fn iaru(s: &str) -> Option<IaruExchange> {
     ok.then_some(IaruExchange::Society(s))
 }
 
+/// An IOTA reference as "OC-001": a continent group (AF AN AS EU NA OC SA) and three digits, typed
+/// with or without the hyphen. Returns it in the form with the hyphen.
+pub fn iota_ref(s: &str) -> Option<String> {
+    let s = s.trim().to_ascii_uppercase();
+    let (group, number) = s.split_at_checked(2)?;
+    let number = number.strip_prefix('-').unwrap_or(number);
+    (["AF", "AN", "AS", "EU", "NA", "OC", "SA"].contains(&group)
+        && number.len() == 3
+        && number.chars().all(|c| c.is_ascii_digit()))
+    .then(|| format!("{group}-{number}"))
+}
+
 /// An ARRL Field Day exchange, "3A CT": the class (transmitters and category) and the section.
 pub fn field_day(s: &str) -> Option<(String, String)> {
     let parts: Vec<String> = s.split_whitespace().map(|p| p.to_ascii_uppercase()).collect();
@@ -222,6 +234,9 @@ mod tests {
         assert_eq!(prefecture("50").as_deref(), Some("50"));
         assert!(prefecture("0").is_none() && prefecture("51").is_none() && prefecture("CT").is_none());
         assert!(age("44") && age("00") && !age("") && !age("123") && !age("4x"));
+        assert_eq!(iota_ref("oc001").as_deref(), Some("OC-001"));
+        assert_eq!(iota_ref(" EU-005 ").as_deref(), Some("EU-005"));
+        assert!(iota_ref("XX-001").is_none() && iota_ref("OC-01").is_none() && iota_ref("OC--001").is_none() && iota_ref("").is_none());
         assert_eq!(cq_zone("05"), Some(5));
         assert_eq!(cq_zone("41"), None);
         assert_eq!(cq_zone("0"), None);

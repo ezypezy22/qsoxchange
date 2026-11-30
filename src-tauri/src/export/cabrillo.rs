@@ -21,6 +21,7 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
     let num = |n: &str| format!("{:<4}", if n.is_empty() { "0" } else { n });
     let number_text = |n: &str| match def.number_rules {
         NumberRules::CqZone => rules::cq_zone(n).map_or_else(|| num(n), |z| format!("{z:02}")),
+        NumberRules::Iota => rules::iota_ref(n).unwrap_or_default(),
         NumberRules::ArrlDx
         | NumberRules::Cq160
         | NumberRules::Iaru

@@ -237,6 +237,12 @@ fn n1mm_exchange(rec: &Record, def: &ContestDef) -> String {
                 .collect::<Vec<_>>()
                 .join(" ")
         }
+        // The reference an island station sent: ADIF's IOTA field, or where N1MM keeps it ("OC001").
+        NumberRules::Iota => ["IOTA", "SECTION", "ARRL_SECT", "APP_N1MM_EXCHANGE1", "COMMENT"]
+            .iter()
+            .map(|k| get(rec, k))
+            .find_map(|s| s.split_whitespace().find_map(crate::contest::rules::iota_ref))
+            .unwrap_or_default(),
         NumberRules::Cwt => {
             let other = ["SRX_STRING", "APP_N1MM_EXCHANGE1", "SRX"].iter().map(|k| get(rec, k)).find(|s| !s.is_empty());
             [get(rec, "NAME"), other.unwrap_or_default()]

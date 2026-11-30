@@ -178,6 +178,8 @@ pub enum NumberRules {
     FieldDay,
     /// CWops CWT: a name, then a member number (or, for a non-member, state, province or prefix).
     Cwt,
+    /// RSGB IOTA: an island station's IOTA reference (OC-001); world stations send none.
+    Iota,
 }
 
 /// Who may work whom, in contests where stations are "home" or "away" (W/VE and the rest, or Japan and DX).
@@ -390,6 +392,17 @@ pub enum Points {
         other_continent: f64,
         headquarters: f64,
     },
+    /// RSGB IOTA: points by whether you and the other station are on islands. An island station
+    /// (one that sends an IOTA reference) scores for a world station, for another station on its
+    /// own reference, and for one on a different reference; a world station scores for another
+    /// world station and for any island station.
+    Island {
+        island_to_world: f64,
+        island_same_ref: f64,
+        island_other_ref: f64,
+        world_to_world: f64,
+        world_to_island: f64,
+    },
     /// Contacts are counted and not scored.
     None,
 }
@@ -439,6 +452,8 @@ pub enum MultKind {
     Society,
     /// Each different callsign worked, as in CWT.
     Callsign,
+    /// An IOTA reference, as in the RSGB IOTA contest.
+    Iota,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -641,7 +656,7 @@ impl ContestDef {
         for m in self.all_multipliers() {
             let needs_number = matches!(
                 m.kind,
-                MultKind::Number | MultKind::State | MultKind::Section | MultKind::Prefecture | MultKind::ItuZone | MultKind::Society
+                MultKind::Number | MultKind::State | MultKind::Section | MultKind::Prefecture | MultKind::ItuZone | MultKind::Society | MultKind::Iota
             );
             if needs_number && !self.has_field(ExchField::Number) {
                 return Err(format!("{}: this kind of multiplier needs a number in the exchange", self.id));
@@ -650,6 +665,9 @@ impl ContestDef {
                 && !matches!(self.number_rules, NumberRules::ArrlDx | NumberRules::Cq160 | NumberRules::Arrl10)
             {
                 return Err(format!("{}: state multipliers need number_rules arrl_dx, cq160 or arrl10", self.id));
+            }
+            if m.kind == MultKind::Iota && self.number_rules != NumberRules::Iota {
+                return Err(format!("{}: IOTA multipliers need number_rules = \"iota\"", self.id));
             }
             if matches!(m.kind, MultKind::ItuZone | MultKind::Society) && self.number_rules != NumberRules::Iaru {
                 return Err(format!("{}: zone and society multipliers need number_rules = \"iaru\"", self.id));

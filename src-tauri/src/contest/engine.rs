@@ -282,6 +282,9 @@ fn structured_problem(def: &ContestDef, q: &Qso, places: &Places) -> Option<Stri
         NumberRules::FieldDay => rules::field_day(x)
             .is_none()
             .then(|| "received class and section missing, like 3A CT".to_string()),
+        // Island stations send a reference and world stations nothing, so empty is fine.
+        NumberRules::Iota => (!x.is_empty() && rules::iota_ref(x).is_none())
+            .then(|| format!("{} is not an IOTA reference, like OC-001", x.to_ascii_uppercase())),
         NumberRules::Cwt => rules::cwt(x)
             .is_none()
             .then(|| "received name and number missing, like BOB 1234".to_string()),
@@ -476,6 +479,24 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             };
             (p, None)
         }
+        Points::Island {
+            island_to_world,
+            island_same_ref,
+            island_other_ref,
+            world_to_world,
+            world_to_island,
+        } => {
+            let mine = rules::iota_ref(&setup.sent_number);
+            let theirs = rules::iota_ref(&q.rcvd_exch);
+            let p = match (&mine, &theirs) {
+                (Some(_), None) => *island_to_world,
+                (Some(a), Some(b)) if a == b => *island_same_ref,
+                (Some(_), Some(_)) => *island_other_ref,
+                (None, None) => *world_to_world,
+                (None, Some(_)) => *world_to_island,
+            };
+            (p, None)
+        }
         Points::None => (0.0, None),
     }
 }
@@ -583,6 +604,7 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
             rules::IaruExchange::Zone(_) => return None,
         },
         MultKind::Callsign => callsign::normalize(&q.call),
+        MultKind::Iota => rules::iota_ref(&q.rcvd_exch)?,
         MultKind::Prefecture => {
             // Only a Japanese station sends a prefecture; everyone else sends their zone.
             let theirs = places.of(&q.call)?;

@@ -12,6 +12,7 @@ export const sentHint: Record<string, string> = {
   arrl10: "State (W/VE/XE only)",
   field_day: "3A CT",
   cwt: "NAME 1234",
+  iota: "Your IOTA ref, or empty",
 };
 
 /** What's wrong with the exchange you send, if anything. The full lists of states and
@@ -42,6 +43,9 @@ export function sentNumberProblem(contest: ContestDef, value: string): string | 
     case "arrl10":
       // DX stations send a serial number, which is added for them, so there is nothing to enter.
       return v === "" || /^[A-Z]{2,4}$/.test(v) ? null : "Enter your state or province (like CT) if you're in W, VE or Mexico, otherwise leave it empty.";
+    case "iota":
+      // A world station has no reference to send, so empty is right for it.
+      return v === "" || /^(AF|AN|AS|EU|NA|OC|SA)-?\d{3}$/.test(v) ? null : "Enter your IOTA reference, like OC-001, or leave it empty if you are not on an island.";
     case "field_day":
       return /^\d{1,2}[A-G] [A-Z]{2,3}$/.test(v) ? null : "Enter your class and section, like 3A CT.";
     case "cwt":

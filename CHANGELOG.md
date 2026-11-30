@@ -9,6 +9,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **RSGB IOTA Contest**: RST, a serial number and, from an island station, its IOTA reference
+  (OC-001, typed with or without the hyphen). Set the log's IOTA reference to yours if you're on
+  an island and leave it empty if you're not. An island station scores 5 for a world station or
+  one on its own reference and 15 for a different reference; a world station scores 2 for a world
+  station and 15 for any island station. The multiplier is each IOTA reference, once on each
+  band and mode. Written from the rules and checked only against worked examples, not yet
+  against a real N1MM log.
+
 ## [26.11.12] - 2026-11-30
 
 ### Added
