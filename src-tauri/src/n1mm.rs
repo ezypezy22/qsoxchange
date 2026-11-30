@@ -137,10 +137,11 @@ fn read_copy(path: &Path) -> Result<Vec<N1mmContest>, String> {
     let mut contacts = conn
         .prepare(&format!(
             "SELECT TS, Call, Freq, Mode, SNT, RCV, NR, Sect, Prec, CK, ZN, SentNr, Band, Exchange1, \
-             Operator, Name, QTH, Comment, GridSquare, {}, {}, {} FROM DXLOG WHERE ContestNR = ?1 ORDER BY TS",
+             Operator, Name, QTH, Comment, GridSquare, {}, {}, {}, {} FROM DXLOG WHERE ContestNR = ?1 ORDER BY TS",
             optional("Points"),
             optional("IsMultiplier1"),
-            optional("IsMultiplier2")
+            optional("IsMultiplier2"),
+            optional("MiscText")
         ))
         .map_err(err)?;
     let mut out = Vec::new();
@@ -148,7 +149,7 @@ fn read_copy(path: &Path) -> Result<Vec<N1mmContest>, String> {
         let mut records = Vec::new();
         let mut rows = contacts.query([nr]).map_err(err)?;
         while let Some(row) = rows.next().map_err(err)? {
-            let v: Vec<Value> = (0..22).map(|i| row.get::<_, Value>(i).unwrap_or(Value::Null)).collect();
+            let v: Vec<Value> = (0..23).map(|i| row.get::<_, Value>(i).unwrap_or(Value::Null)).collect();
             let Some((date, time)) = date_time(&text(&v[0])) else { continue };
             let mut rec = Record::new();
             let mut put = |k: &str, val: String| {
@@ -166,10 +167,27 @@ fn read_copy(path: &Path) -> Result<Vec<N1mmContest>, String> {
             }
             let mode = text(&v[3]).to_ascii_uppercase();
             put("MODE", if mode == "USB" || mode == "LSB" { "SSB".into() } else { mode });
-            put("RST_SENT", text(&v[4]));
-            put("RST_RCVD", text(&v[5]));
-            put("SRX", nonzero(&v[6]));
-            put("STX", nonzero(&v[11]));
+            // A QTC row (WAE) isn't a contact: it reports earlier ones. N1MM keeps the time in the sent
+            // report column, the reported call in the received one, the reported serial in SentNr, the
+            // place in the series in NR and the series ("1/10") in MiscText.
+            let qtc = match text(&v[13]).as_str() {
+                "SQTC" => Some("S"),
+                "RQTC" => Some("R"),
+                _ => None,
+            };
+            if let Some(direction) = qtc {
+                put("APP_QSOX_QTC", direction.into());
+                put("APP_QSOX_QTC_TIME", text(&v[4]));
+                put("APP_QSOX_QTC_CALL", text(&v[5]));
+                put("APP_QSOX_QTC_SERIAL", nonzero(&v[11]));
+                put("APP_QSOX_QTC_INDEX", nonzero(&v[6]));
+                put("APP_QSOX_QTC_SERIES", text(&v[22]));
+            } else {
+                put("RST_SENT", text(&v[4]));
+                put("RST_RCVD", text(&v[5]));
+                put("SRX", nonzero(&v[6]));
+                put("STX", nonzero(&v[11]));
+            }
             let section = text(&v[7]);
             put("ARRL_SECT", section.clone());
             put("SECTION", section.clone());
@@ -177,7 +195,10 @@ fn read_copy(path: &Path) -> Result<Vec<N1mmContest>, String> {
             put("PRECEDENCE", text(&v[8]));
             put("CHECK", nonzero(&v[9]).parse::<u32>().map(|c| format!("{c:02}")).unwrap_or_default());
             put("CQZ", nonzero(&v[10]));
-            put("APP_N1MM_EXCHANGE1", text(&v[13]));
+            // "QSO" is just N1MM's marker for an ordinary contact in WAE.
+            if qtc.is_none() && text(&v[13]) != "QSO" {
+                put("APP_N1MM_EXCHANGE1", text(&v[13]));
+            }
             put("OPERATOR", text(&v[14]));
             put("NAME", text(&v[15]));
             put("QTH", text(&v[16]));

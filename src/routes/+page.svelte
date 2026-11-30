@@ -60,6 +60,7 @@
   import LogChooser from "$lib/components/LogChooser.svelte";
   import Modal from "$lib/components/Modal.svelte";
   import StationLookupDialog from "$lib/components/StationLookupDialog.svelte";
+  import QtcDialog from "$lib/components/QtcDialog.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { spotAllowed } from "$lib/spotfilter";
 
@@ -131,6 +132,8 @@
 
   /** The station being looked up, from a right-click on a spot. */
   let lookupSpot = $state<Spot | null>(null);
+  /** The QTC window (WAE) is open. */
+  let qtcDialog = $state(false);
 
   /** Spots of your own call, oldest first: marked in the cluster list, and in the info tile. */
   let ownSpots = $state<Spot[]>([]);
@@ -773,7 +776,17 @@
       say(errorText(e), true);
     }
   }
+  /** Ctrl+Z opens the QTC window in a contest with QTCs (WAE), as it does in N1MM+. */
+  function onWindowKeydown(e: KeyboardEvent) {
+    const hasQtc = (view?.contest.scoring.qtc_points ?? 0) > 0;
+    if (hasQtc && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyZ" && !qtcDialog && !document.querySelector("[role=dialog]")) {
+      e.preventDefault();
+      qtcDialog = true;
+    }
+  }
 </script>
+
+<svelte:window onkeydown={onWindowKeydown} />
 
 <div class="app">
   <header>
@@ -843,6 +856,9 @@
     {/if}
     <button onclick={chooseAdifImport} disabled={!view} title="Add contacts from an ADIF file to this log">Import ADIF…</button>
     <button onclick={() => (adifDialog = { kind: "export" })} disabled={!view}>Export ADIF…</button>
+    {#if view && (view.contest.scoring.qtc_points ?? 0) > 0}
+      <button onclick={() => (qtcDialog = true)} title="Send QTCs: report earlier contacts to a European station for extra points (Ctrl+Z)">QTC…</button>
+    {/if}
     {#if !general}
       <button onclick={exportScoreSheet} disabled={!view} title="Per-band sheet with distance and points for each contact">
         Score sheet
@@ -1002,6 +1018,24 @@
     </section>
   {/if}
 </div>
+
+{#if qtcDialog && view}
+  <QtcDialog
+    defaultTo={[...view.qsos].reverse().find((r) => !r.mult?.startsWith("QTC"))?.call ?? ""}
+    bands={view.contest.bands}
+    modes={view.contest.modes}
+    band={rig.connected && rig.band && view.contest.bands.includes(rig.band) ? rig.band : (view.qsos.at(-1)?.band ?? view.contest.bands[0])}
+    mode={view.contest.modes[0]}
+    freqKhz={rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null}
+    onsent={(change) => {
+      if (view) setView(applyChange(view, change), change);
+    }}
+    onclose={() => {
+      qtcDialog = false;
+      refocus();
+    }}
+  />
+{/if}
 
 {#if lookupSpot}
   <StationLookupDialog

@@ -299,7 +299,10 @@ pub fn station_call(records: &[Record]) -> Option<String> {
 
 /// Same station, minute, band and mode: the same contact.
 fn dupe_key(q: &Qso) -> (String, i64, String, String) {
-    (q.call.clone(), q.time.timestamp() / 60, q.band.clone(), q.mode.clone())
+    // The QTCs of a series, all to one station within a minute or two, are not the same contact.
+    let qtc = q.details.adif.get("APP_QSOX_QTC_INDEX").cloned().unwrap_or_default();
+    let series = q.details.adif.get("APP_QSOX_QTC_SERIES").cloned().unwrap_or_default();
+    (format!("{}|{series}|{qtc}", q.call), q.time.timestamp() / 60, q.band.clone(), q.mode.clone())
 }
 
 /// The contacts in `records` to add to a log already holding `existing`, between

@@ -275,6 +275,9 @@
           {/each}
         </tbody>
       </table>
+      {#if view.score.qtcs}
+        <p class="muted">{view.score.qtcs.toLocaleString()} QTCs</p>
+      {/if}
       {#if view.score.dupes || view.score.invalid}
         <p class="muted">{view.score.dupes} dupes, {view.score.invalid} invalid</p>
       {/if}

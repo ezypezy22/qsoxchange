@@ -64,6 +64,8 @@ export interface ContestDef {
     bonus: Bonus[];
     /** Only "fixed" points have `local_time`: a points factor between two local times (e.g. RD's 01:00-06:00 x3). */
     points: { kind: string; local_time?: { from: string; to: string; factor: number } | null };
+    /** Points for each QTC, in contests with QTC traffic (WAE). */
+    qtc_points?: number;
   };
 }
 
@@ -315,6 +317,8 @@ export interface Score {
   dupes: number;
   invalid: number;
   by_band: [string, number][];
+  /** QTCs sent or received, in contests with QTC traffic (WAE). */
+  qtcs?: number;
 }
 
 /** A log in the operator's database, as the chooser lists it. */
@@ -438,6 +442,26 @@ export interface CtyStatus {
   count: number;
   path: string;
   updated: string | null;
+}
+
+/** A contact that can go into a QTC. */
+export interface QtcCandidate {
+  id: number;
+  /** HHMM. */
+  time: string;
+  call: string;
+  /** The serial number the other station sent. */
+  serial: string;
+  band: string;
+}
+
+/** What can be sent to one station as QTCs. */
+export interface QtcOffer {
+  /** The number the next series will have. */
+  series: number;
+  /** How many more QTCs the station can be sent (ten in all). */
+  allowance: number;
+  eligible: QtcCandidate[];
 }
 
 export interface ImportSummary {
@@ -735,6 +759,11 @@ export const api = {
   /** Add a single-log .qsox (or OpenVKCL .ovkcl) file as a new log; the file is left as it was. */
   logImport: (path: string) => invoke<Imported>("log_import", { path }),
   logImportAdif: (path: string) => invoke<ImportedAdif>("log_import_adif", { path }),
+  /** Say a QTC line (or header) over the radio with the computer's own speech, through the voice keyer. */
+  qtcSpeak: (text: string) => invoke<void>("qtc_speak", { text }),
+  qtcOffer: (to: string) => invoke<QtcOffer>("qtc_offer", { to }),
+  qtcSend: (to: string, ids: number[], band: string, mode: string, freqKhz: number | null) =>
+    invoke<Changed>("qtc_send", { to, ids, band, mode, freqKhz }).then(fillChanged),
   logImportN1mm: (path: string) => invoke<ImportedN1mm>("log_import_n1mm", { path }),
   /** A file the system asked to open (a double-clicked .qsodb or .qsox), once. */
   takePendingOpen: () => invoke<string | null>("take_pending_open"),

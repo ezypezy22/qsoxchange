@@ -64,6 +64,13 @@ pub struct Score {
     pub dupes: u32,
     pub invalid: u32,
     pub by_band: Vec<(String, u32)>,
+    /// QTCs sent or received, in contests with QTC traffic.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub qtcs: u32,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -77,8 +84,16 @@ pub struct Evaluation {
 struct Tally {
     qsos: u32,
     points: f64,
-    mults: HashSet<String>,
+    /// The multipliers worked, each with what it's worth (1, unless the contest weights it by band).
+    mults: HashMap<String, f64>,
+    qtcs: u32,
     blocks: BTreeMap<i64, (f64, HashSet<String>)>,
+}
+
+/// The QTC series ("1/10") a QTC row belongs to, or None for an ordinary contact. A QTC is a record of
+/// earlier contacts sent to another station, as in WAE; it's kept as a row of its own in the log.
+pub fn qtc_series(q: &Qso) -> Option<String> {
+    q.details.adif.get("APP_QSOX_QTC").map(|_| q.details.adif.get("APP_QSOX_QTC_SERIES").cloned().unwrap_or_default())
 }
 
 /// Where the stations are, for contests that score by country, continent or zone.
@@ -129,7 +144,8 @@ fn station_invalid(def: &ContestDef, q: &Qso, places: &Places) -> Option<String>
     if !def.one_station_on.is_empty()
         && let (Some(mine), Some(theirs)) = (&places.me, places.of(&q.call))
         && mine.cont != def.one_station_on
-        && theirs.cont != def.one_station_on
+        // African Italy and other WAE-only countries count as Europe in WAE.
+        && (theirs.cont != def.one_station_on && !(def.one_station_on == "EU" && !theirs.wae.is_empty()))
     {
         let name = match def.one_station_on.as_str() {
             "OC" => "Oceania",
@@ -661,6 +677,7 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
     let mut last_index: HashMap<String, usize> = HashMap::new();
     let mut results = vec![QsoResult::default(); qsos.len()];
     let mut dupes = 0;
+    let mut qtc_count = 0;
     let mut invalid_count = 0;
     let mut by_band: BTreeMap<String, u32> = BTreeMap::new();
     let bonuses = applied_bonuses(def, setup);
@@ -678,6 +695,17 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
             ..Default::default()
         };
 
+        // A QTC reports earlier contacts: it scores its points and nothing else.
+        if let Some(series) = qtc_series(q) {
+            r.points = def.scoring.qtc_points;
+            r.mult = format!("QTC {series}");
+            let tally = &mut tallies[group_of(def, &q.band)];
+            tally.points += r.points;
+            tally.qtcs += 1;
+            qtc_count += 1;
+            results[i] = r;
+            continue;
+        }
         if let Some(reason) = station_invalid(def, q, &places) {
             r.invalid = Some(reason);
             invalid_count += 1;
@@ -754,7 +782,8 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
             if let Some(value) = mult_value(def, m, setup, q, &prefix, &places) {
                 let mk = mult_key(def, m, index, setup, q, &value, block);
                 block_tally.1.insert(mk.clone());
-                r.new_mult |= tally.mults.insert(mk);
+                let weight = m.band_value.get(&q.band).copied().unwrap_or(1.0);
+                r.new_mult |= tally.mults.insert(mk, weight).is_none();
                 counted.push(value);
             }
         }
@@ -766,6 +795,7 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
         dupes,
         invalid: invalid_count,
         by_band: by_band.into_iter().collect(),
+        qtcs: qtc_count,
         ..Default::default()
     };
     for (gi, t) in tallies.iter().enumerate() {
@@ -776,7 +806,7 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
             .unwrap_or_else(|| "Total".into());
         let value = match def.scoring.formula {
             Formula::SumPoints => t.points,
-            Formula::PointsTimesMults => t.points * t.mults.len() as f64,
+            Formula::PointsTimesMults => t.points * t.mults.values().sum::<f64>(),
             Formula::BlockPointsTimesMults => t
                 .blocks
                 .values()
@@ -790,7 +820,7 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
             name,
             qsos: t.qsos,
             points: t.points,
-            mults: t.mults.len() as u32,
+            mults: t.mults.values().sum::<f64>().round() as u32,
             score: value,
         });
     }

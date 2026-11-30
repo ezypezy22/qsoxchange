@@ -9,6 +9,29 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **WAE DX Contest (SSB and CW)**, for stations outside Europe. Exchange: RST and a serial number.
+  1 point for each contact and 1 for each QTC; the multiplier is each WAE country (Sicily, Shetland,
+  African Italy and the rest of the WAE list as well as the DXCC countries of Europe) once on each band,
+  worth 4 on 80 m, 3 on 40 m and 2 on 20, 15 and 10 m, with the total of those values as the
+  multiplier. Two of three real N1MM+ SSB logs score exactly the same as N1MM+ (34,968 and 75,168); in
+  the third, N1MM+'s own multiplier marks look inconsistent. The ADIF of the 2026 log gives every contact the same
+  points and multiplier as N1MM+.
+- **QTCs**: for WAE a **QTC…** button opens a window to send QTCs to a European station: it lists the
+  contacts not yet reported (not with that station), up to ten at a time and ten in all to each station,
+  ticks the oldest, shows the series (1/10) and what to read out (time, call and serial number), and
+  logs them as rows of their own. **Ctrl+Z** opens the window, as in N1MM+, and a box takes the number
+  of QTCs to send (the oldest contacts are taken).
+  An option, **Use voice**, adds Snd buttons (R U QRV, Snd Hdr and Snd 1 to Snd 10) that speak
+  each QTC over the radio: the computer's own speech (`say` on a Mac, Windows speech, or espeak on
+  Linux) says the time and serial in digits and the call in the phonetic alphabet, and it's played
+  through the voice keyer's output and key. It's off unless you turn it on. They score a point each, show in the score as QTCs, and are in the
+  Cabrillo file as QTC lines, not in the ADIF. The QTC line layout hasn't been checked against the DARC
+  specification.
+- Importing an N1MM+ database brings in WAE QTCs as well (N1MM+'s ADIF export leaves them out).
+- A contest file can weight a multiplier by band (`band_value`) and give points for QTCs (`qtc_points`).
+
 ## [26.11.15] - 2026-11-30
 
 ### Changed

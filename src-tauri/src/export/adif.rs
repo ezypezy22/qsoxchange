@@ -36,7 +36,8 @@ pub fn render(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty, versi
 
     let mycall = setup.station.callsign.to_ascii_uppercase();
     let serial = def.has_field(ExchField::Serial);
-    for q in qsos {
+    // A QTC (WAE) reports earlier contacts and isn't one itself: it's not in the ADIF.
+    for q in qsos.iter().filter(|q| crate::contest::engine::qtc_series(q).is_none()) {
         let d = &q.details;
         let mut r = Record {
             out: &mut out,

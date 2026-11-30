@@ -24,6 +24,7 @@ mod rig;
 mod scp;
 mod settings;
 mod store;
+mod tts;
 
 use crate::lock::LockExt;
 use commands::AppState;
@@ -109,6 +110,9 @@ pub fn run() {
             commands::log_import,
             commands::log_import_adif,
             commands::log_import_n1mm,
+            commands::qtc_offer,
+            commands::qtc_send,
+            commands::qtc_speak,
             commands::log_open,
             commands::take_pending_open,
             commands::close_log,

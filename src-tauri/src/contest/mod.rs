@@ -38,6 +38,8 @@ const BUILTIN: &[(&str, &str)] = &[
     ("arrl-fd.toml", include_str!("../../contests/arrl-fd.toml")),
     ("cwops-cwt.toml", include_str!("../../contests/cwops-cwt.toml")),
     ("rsgb-iota.toml", include_str!("../../contests/rsgb-iota.toml")),
+    ("wae-ssb.toml", include_str!("../../contests/wae-ssb.toml")),
+    ("wae-cw.toml", include_str!("../../contests/wae-cw.toml")),
     ("cqww-cw.toml", include_str!("../../contests/cqww-cw.toml")),
     ("cqww-ssb.toml", include_str!("../../contests/cqww-ssb.toml")),
     ("arrl-dx-cw.toml", include_str!("../../contests/arrl-dx-cw.toml")),

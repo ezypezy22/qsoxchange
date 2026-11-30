@@ -859,6 +859,199 @@ pub fn log_import_n1mm(state: State<AppState>, path: String) -> CmdResult<Import
     })
 }
 
+/// A contact that can go into a QTC (WAE): one that hasn't been reported yet.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct QtcCandidate {
+    id: i64,
+    /// When it was made, HHMM.
+    time: String,
+    call: String,
+    /// The serial number the other station sent.
+    serial: String,
+    band: String,
+}
+
+/// What can be sent to one station as QTCs.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct QtcOffer {
+    /// The number the next series will have.
+    series: u32,
+    /// How many more QTCs this station can be sent.
+    allowance: u32,
+    eligible: Vec<QtcCandidate>,
+}
+
+/// The most QTCs one station can be sent, in all.
+const QTC_LIMIT: u32 = 10;
+
+/// The contacts that could be reported to `to`: counted ones that haven't been reported, and aren't
+/// with `to` itself; and the number of the next series and how many more `to` may be sent.
+fn qtc_offer_for(log: &mut OpenLog, cty: &Cty, to: &str) -> QtcOffer {
+    log.evaluation(cty);
+    let results = &log.eval.as_ref().unwrap().results;
+    let note = |q: &Qso, k: &str| q.details.adif.get(k).cloned().unwrap_or_default();
+    let (mut series, mut sent_to) = (0u32, 0u32);
+    let mut reported = std::collections::HashSet::new();
+    for q in log.qsos.iter().filter(|q| q.details.adif.get("APP_QSOX_QTC").is_some_and(|d| d == "S")) {
+        // The series is "n/k": the n-th sent, with k QTCs in it.
+        series = series.max(note(q, "APP_QSOX_QTC_SERIES").split('/').next().and_then(|n| n.parse().ok()).unwrap_or(0));
+        if q.call == to {
+            sent_to += 1;
+        }
+        reported.insert((note(q, "APP_QSOX_QTC_CALL"), note(q, "APP_QSOX_QTC_SERIAL"), note(q, "APP_QSOX_QTC_TIME")));
+    }
+    let eligible = log
+        .qsos
+        .iter()
+        .zip(results)
+        .filter(|(q, r)| engine::qtc_series(q).is_none() && !r.dupe && r.invalid.is_none() && q.call != to)
+        .filter(|(q, _)| !reported.contains(&(q.call.clone(), q.rcvd_nr.clone(), q.time.format("%H%M").to_string())))
+        .map(|(q, _)| QtcCandidate {
+            id: q.id,
+            time: q.time.format("%H%M").to_string(),
+            call: q.call.clone(),
+            serial: q.rcvd_nr.clone(),
+            band: q.band.clone(),
+        })
+        .collect();
+    QtcOffer {
+        series: series + 1,
+        allowance: QTC_LIMIT.saturating_sub(sent_to),
+        eligible,
+    }
+}
+
+/// The rows for a series of QTCs to `to`, one for each of the contacts `ids` (all of which must be on offer).
+fn build_qtc_rows(
+    offer: &QtcOffer,
+    ids: &[i64],
+    to: &str,
+    band: &str,
+    mode: &str,
+    freq_khz: Option<f64>,
+    now: DateTime<Utc>,
+) -> Result<Vec<Qso>, String> {
+    if ids.is_empty() {
+        return Err("Choose the contacts to report".into());
+    }
+    if ids.len() as u32 > offer.allowance.min(QTC_LIMIT) {
+        return Err(format!("{to} can be sent {} more QTCs", offer.allowance.min(QTC_LIMIT)));
+    }
+    let mut picked = Vec::new();
+    for id in ids {
+        let c = offer
+            .eligible
+            .iter()
+            .find(|c| c.id == *id)
+            .ok_or("One of those contacts can't be reported: it's been reported already, or is with that station")?;
+        picked.push(c);
+    }
+    let series = format!("{}/{}", offer.series, picked.len());
+    Ok(picked
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let mut q = Qso {
+                id: 0,
+                time: now + chrono::Duration::seconds(i as i64),
+                call: to.to_string(),
+                band: crate::bands::canonical(band),
+                mode: mode.to_string(),
+                freq_khz,
+                sent_rst: String::new(),
+                sent_nr: String::new(),
+                sent_locator: String::new(),
+                rcvd_rst: String::new(),
+                rcvd_nr: String::new(),
+                rcvd_locator: String::new(),
+                operator: String::new(),
+                sent_exch: String::new(),
+                rcvd_exch: String::new(),
+                details: Default::default(),
+            };
+            for (k, v) in [
+                ("APP_QSOX_QTC", "S".to_string()),
+                ("APP_QSOX_QTC_SERIES", series.clone()),
+                ("APP_QSOX_QTC_INDEX", (i + 1).to_string()),
+                ("APP_QSOX_QTC_TIME", c.time.clone()),
+                ("APP_QSOX_QTC_CALL", c.call.clone()),
+                ("APP_QSOX_QTC_SERIAL", c.serial.clone()),
+            ] {
+                q.details.adif.insert(k.into(), v);
+            }
+            q
+        })
+        .collect())
+}
+
+/// Say a QTC line (or the header, or "are you ready") over the radio, as the voice keyer plays a message: the
+/// computer's own speech is made into a .wav, which is played through the keyer's output and key. An
+/// option for those who send QTCs by voice; it needs the keyer set up as for the F-key messages.
+#[tauri::command(async)]
+pub fn qtc_speak(app: AppHandle, state: State<AppState>, text: String) -> CmdResult<()> {
+    let spoken = crate::tts::speakable(&text);
+    if spoken.is_empty() {
+        return Err("Nothing to say".into());
+    }
+    let dir = std::env::temp_dir().join("qsoxchange-speech");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // The same words are made once.
+    let name = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        spoken.hash(&mut h);
+        format!("{:016x}.wav", h.finish())
+    };
+    let path = dir.join(name);
+    if !path.exists() {
+        crate::tts::synthesize(&spoken, &path)?;
+    }
+    let cfg = state.settings.guard().keyer.clone();
+    state.keyer.play(app, state.rig.clone(), cfg, path);
+    Ok(())
+}
+
+/// What QTCs could be sent to `to`, a station worked in a contest with QTC traffic (WAE).
+#[tauri::command(async)]
+pub fn qtc_offer(state: State<AppState>, to: String) -> CmdResult<QtcOffer> {
+    let to = callsign::normalize(&to);
+    with_log(&state, |log| {
+        if log.def.scoring.qtc_points <= 0.0 {
+            return Err("This contest has no QTCs".into());
+        }
+        Ok(qtc_offer_for(log, &state.cty.guard(), &to))
+    })
+}
+
+/// Record a series of QTCs sent to `to`: one row for each contact reported, as N1MM keeps them. Each
+/// scores its points. Returns the rows and the new score.
+#[tauri::command(async)]
+pub fn qtc_send(
+    state: State<AppState>,
+    to: String,
+    ids: Vec<i64>,
+    band: String,
+    mode: String,
+    freq_khz: Option<f64>,
+) -> CmdResult<Changed> {
+    let to = callsign::normalize(&to);
+    with_log(&state, |log| {
+        if log.def.scoring.qtc_points <= 0.0 {
+            return Err("This contest has no QTCs".into());
+        }
+        let cty = state.cty.guard();
+        let offer = qtc_offer_for(log, &cty, &to);
+        let mut rows = build_qtc_rows(&offer, &ids, &to, &band, &mode, freq_khz, Utc::now())?;
+        let before = scored_by_id(log, &cty);
+        log.store.insert_all(&mut rows)?;
+        log.qsos.extend(rows);
+        log.qsos.sort_by_key(|q| (q.time, q.id));
+        log.changed();
+        let (rows, score) = scored_changes(log, &cty, &before, None);
+        Ok(Changed::Rows { rows, removed: None, score: Some(score) })
+    })
+}
+
 /// The log the system asked QSOXchange to open, if any, once.
 #[tauri::command]
 pub fn take_pending_open(state: State<AppState>) -> Option<String> {
@@ -935,7 +1128,8 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
             .qsos
             .iter()
             .zip(results)
-            .filter(|(q, _)| !call.is_empty() && q.call == call)
+            // A QTC sent to this station isn't an earlier contact with it.
+            .filter(|(q, _)| !call.is_empty() && q.call == call && engine::qtc_series(q).is_none())
             .map(|(qso, result)| QsoRow {
                 country: log.def.general.then(|| country_of(&cty, qso)).flatten(),
                 confirmed: confirmed(qso),
@@ -1938,6 +2132,44 @@ mod tests {
     }
 
     #[test]
+    fn qtcs_are_offered_once_and_limited_to_ten_a_station() {
+        let cty = Cty::parse("DL,Germany,230,EU,14,28,51.00,-10.00,-1.0,DL DA DB;\nG,England,223,EU,14,27,52.77,1.47,0.0,G M;\nVK,Australia,150,OC,30,59,-23.70,-132.33,-10.0,VK AX;\n");
+        let calls = ["DL1AAA", "DL2BBB", "G3CCC", "DL4DDD", "DL5EEE"];
+        let mut log = log_of("wae-ssb", &calls);
+        for (i, q) in log.qsos.iter_mut().enumerate() {
+            q.band = "20m".into();
+            q.rcvd_nr = (i + 1).to_string();
+        }
+        log.setup.station.callsign = "VK2YI".into();
+        let offer = qtc_offer_for(&mut log, &cty, "DL1AAA");
+        // Everything except the station itself; the first series; room for ten.
+        assert_eq!(offer.eligible.iter().map(|c| c.call.as_str()).collect::<Vec<_>>(), ["DL2BBB", "G3CCC", "DL4DDD", "DL5EEE"]);
+        assert_eq!((offer.series, offer.allowance), (1, 10));
+        // Two contacts reported to DL1AAA: they're not offered again, and the next series is 2.
+        let ids = [offer.eligible[0].id, offer.eligible[1].id];
+        let mut rows = build_qtc_rows(&offer, &ids, "DL1AAA", "20m", "PH", None, Utc::now()).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].details.adif["APP_QSOX_QTC_SERIES"], "1/2");
+        assert_eq!((rows[0].details.adif["APP_QSOX_QTC_CALL"].as_str(), rows[0].details.adif["APP_QSOX_QTC_SERIAL"].as_str()), ("DL2BBB", "2"));
+        log.store.insert_all(&mut rows).unwrap();
+        log.qsos.extend(rows);
+        log.changed();
+        let again = qtc_offer_for(&mut log, &cty, "DL1AAA");
+        assert_eq!((again.series, again.allowance), (2, 8));
+        assert_eq!(again.eligible.iter().map(|c| c.call.as_str()).collect::<Vec<_>>(), ["DL4DDD", "DL5EEE"]);
+        // Another station is offered the unreported contacts, and has its full allowance.
+        let other = qtc_offer_for(&mut log, &cty, "DL4DDD");
+        assert_eq!((other.series, other.allowance), (2, 10));
+        assert_eq!(other.eligible.iter().map(|c| c.call.as_str()).collect::<Vec<_>>(), ["DL1AAA", "DL5EEE"]);
+        // A reported contact, or too many, is refused.
+        assert!(build_qtc_rows(&again, &[ids[0]], "DL1AAA", "20m", "PH", None, Utc::now()).is_err());
+        assert!(build_qtc_rows(&again, &[], "DL1AAA", "20m", "PH", None, Utc::now()).is_err());
+        // The QTCs score as points, and aren't contacts.
+        let e = log.evaluation(&cty).clone();
+        assert_eq!((e.score.qsos, e.score.qtcs), (5, 2));
+    }
+
+    #[test]
     fn countries_are_stored_once() {
         let cty = Cty::parse(CTY);
         let mut log = general_log(&["JA1AA", "W1AW", "ZZ9ZZ"]);
@@ -1992,3 +2224,4 @@ mod tests {
         assert_eq!(log.evaluation(&Cty::default()).score.qsos, 2);
     }
 }
+

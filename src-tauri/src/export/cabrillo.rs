@@ -56,6 +56,27 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
         .join(" ")
 }
 
+/// A QTC line (WAE): the contacts reported to the station, one a line. Laid out as the QSO line is, then
+/// the series ("1/10"), and the time, call and serial number of the contact reported. The exact layout
+/// the DARC checker wants hasn't been checked against its specification.
+pub fn qtc_line(mycall: &str, q: &Qso) -> String {
+    let a = |k: &str| q.details.adif.get(k).cloned().unwrap_or_default();
+    format!(
+        "QTC: {:>5} {:<2} {} {:<13} {:<13} {} {} {:<13} {}",
+        bands::cabrillo_freq(&q.band, q.freq_khz),
+        q.mode,
+        q.time.format("%Y-%m-%d %H%M"),
+        mycall,
+        q.call.to_ascii_uppercase(),
+        a("APP_QSOX_QTC_SERIES"),
+        a("APP_QSOX_QTC_TIME"),
+        a("APP_QSOX_QTC_CALL"),
+        a("APP_QSOX_QTC_SERIAL"),
+    )
+    .trim_end()
+    .to_string()
+}
+
 pub fn qso_line(def: &ContestDef, mycall: &str, q: &Qso) -> String {
     format!(
         "QSO: {:>5} {:<2} {} {:<13} {} {:<13} {}",
@@ -109,7 +130,11 @@ pub fn render(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], score: &Score, v
         header("SOAPBOX", line);
     }
     for q in qsos {
-        out.push(qso_line(def, &mycall, q));
+        out.push(if crate::contest::engine::qtc_series(q).is_some() {
+            qtc_line(&mycall, q)
+        } else {
+            qso_line(def, &mycall, q)
+        });
     }
     out.push("END-OF-LOG:".into());
     let mut text = out.join("\r\n");

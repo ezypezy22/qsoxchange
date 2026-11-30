@@ -281,6 +281,9 @@ pub struct Scoring {
     /// Prefixes whose contacts score points. Empty means all workable stations.
     #[serde(default)]
     pub count_only: Vec<String>,
+    /// Points for each QTC sent or received, in contests with QTC traffic (WAE).
+    #[serde(default)]
+    pub qtc_points: f64,
     /// A continent ("AS") the other station must be on for the contact to score points
     /// and multipliers; other contacts still count as contacts, as in All Asian DX.
     #[serde(default)]
@@ -478,6 +481,10 @@ pub struct Multiplier {
     /// them (false), for contests where each side has different multipliers.
     #[serde(default)]
     pub when_home: Option<bool>,
+    /// What a multiplier is worth on some bands, as in WAE (80 m 4, 40 m 3, 20, 15 and 10 m 2). Bands not
+    /// listed are worth 1. The multiplier total is the sum of what's been worked.
+    #[serde(default)]
+    pub band_value: BTreeMap<String, f64>,
     /// For country multipliers: stations in the home countries don't count (W and VE are
     /// counted by state and province in CQ 160 and ARRL 10 Meter).
     #[serde(default)]

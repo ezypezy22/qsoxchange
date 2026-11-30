@@ -310,7 +310,7 @@ fn n1mm_cqww() {
         q.rcvd_nr = g("SRX");
         q.time = Utc.from_utc_datetime(&t);
         qsos.push(q);
-        n1mm.push((g("APP_N1MM_POINTS").parse().unwrap_or(0.0), g("APP_N1MM_MULT1") == "1", g("APP_N1MM_MULT2") == "1"));
+        n1mm.push((g("APP_N1MM_POINTS").parse().unwrap_or(0.0), g("APP_N1MM_MULT1").parse::<u32>().unwrap_or(0) > 0, g("APP_N1MM_MULT2").parse::<u32>().unwrap_or(0) > 0));
     }
     let d = def(&id);
     let mut s = setup(&id, &call, &zone);
@@ -870,8 +870,9 @@ fn real_s3db_scores_like_n1mm() {
     let cty = Cty::load(std::path::Path::new(&cty));
     let (defs, _) = load_all(None);
     let scratch = std::env::temp_dir();
+    let only = std::env::var("QSOX_ONLY").ok();
     for c in crate::n1mm::read(std::path::Path::new(&db), &scratch).unwrap() {
-        if c.records.is_empty() {
+        if c.records.is_empty() || only.as_deref().is_some_and(|o| !c.name.eq_ignore_ascii_case(o)) {
             continue;
         }
         let Some(d) = crate::import::find_contest(&defs, b"", &c.records) else {
@@ -894,7 +895,8 @@ fn real_s3db_scores_like_n1mm() {
             let n: f64 = rec.get("APP_N1MM_POINTS").and_then(|p| p.parse().ok()).unwrap_or(0.0);
             theirs_pts += n;
             mine_pts += r.points;
-            flags += (rec.get("APP_N1MM_MULT1").map(String::as_str) == Some("1")) as u32;
+            // N1MM's multiplier flag is what the multiplier is worth (1, or 2 to 4 in WAE).
+            flags += rec.get("APP_N1MM_MULT1").and_then(|f| f.parse::<u32>().ok()).unwrap_or(0);
             if r.points != n {
                 diff.push(format!("#{} {} mine {} N1MM {n} exch {:?}", i + 1, qsos[i].call, r.points, qsos[i].rcvd_exch));
             }
@@ -904,7 +906,83 @@ fn real_s3db_scores_like_n1mm() {
             println!("    {l}");
         }
         println!("  multipliers: mine {} N1MM {flags}; score mine {} N1MM {}", e.score.groups[0].mults, e.score.total, theirs_pts * flags as f64);
-        println!("  Cabrillo: {}", cabrillo::qso_line(d, "VK4SN", &qsos[0]));
-        println!("  Cabrillo: {}", cabrillo::qso_line(d, "VK4SN", &qsos[4]));
+        println!("  QSOs {} QTCs {} dupes {}", e.score.qsos, e.score.qtcs, e.score.dupes);
+        let mut per_band: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
+        for ((r, rec), q) in e.results.iter().zip(&c.records).zip(&qsos) {
+            let b = per_band.entry(q.band.clone()).or_default();
+            b.0 += r.new_mult as u32;
+            b.1 += rec.get("APP_N1MM_MULT1").and_then(|f| f.parse::<u32>().ok()).is_some_and(|f| f > 0) as u32;
+        }
+        println!("  per band (my new mults, N1MM new mults): {per_band:?}");
+        for ((r, rec), q) in e.results.iter().zip(&c.records).zip(&qsos) {
+            let n1 = rec.get("APP_N1MM_MULT1").and_then(|f| f.parse::<u32>().ok()).unwrap_or(0) > 0;
+            if r.new_mult != n1 && !r.mult.starts_with("QTC") {
+                println!("    mult differs: {} {} mine {:?} new {} | N1MM new {} | inv {:?}", q.call, q.band, r.mult, r.new_mult, n1, r.invalid);
+            }
+        }
     }
+}
+
+fn qtc_row(id: i64, minute: i64, to: &str, series: &str, index: &str, time: &str, call: &str, serial: &str) -> Qso {
+    let mut x = qso(id, minute, to, "20m", "PH", "", "");
+    x.sent_rst.clear();
+    x.rcvd_rst.clear();
+    for (k, v) in [
+        ("APP_QSOX_QTC", "S"),
+        ("APP_QSOX_QTC_SERIES", series),
+        ("APP_QSOX_QTC_INDEX", index),
+        ("APP_QSOX_QTC_TIME", time),
+        ("APP_QSOX_QTC_CALL", call),
+        ("APP_QSOX_QTC_SERIAL", serial),
+    ] {
+        x.details.adif.insert(k.into(), v.into());
+    }
+    x
+}
+
+#[test]
+fn wae_scores_qsos_qtcs_and_band_weighted_countries() {
+    let d = def("wae-ssb");
+    let s = setup("wae-ssb", "VK2YI", "");
+    let eu = |id: i64, minute: i64, call: &str, band: &str| {
+        let mut x = qso(id, minute, call, band, "PH", "", "");
+        x.rcvd_nr = id.to_string();
+        x
+    };
+    let mut q = vec![
+        eu(1, 1, "DL1ABC", "20m"),   // Germany on 20m: worth 2
+        eu(2, 2, "DL2ABC", "20m"),   // the same country on the same band: a contact only
+        eu(3, 3, "DL3ABC", "40m"),   // Germany on 40m: worth 3
+        eu(4, 4, "G3ABC", "80m"),    // England on 80m: worth 4
+        eu(5, 5, "DL1ABC", "20m"),   // a repeat
+        eu(6, 6, "JA1ABC", "20m"),   // Japan to Australia: not a WAE contact
+    ];
+    // A series of three QTCs to DL1ABC: each a point, no multiplier, and none are repeats of each other.
+    for (n, (t, c, sn)) in [("0001", "DL2ABC", "2"), ("0002", "DL3ABC", "3"), ("0003", "G3ABC", "4")].iter().enumerate() {
+        q.push(qtc_row(7 + n as i64, 10, "DL1ABC", "1/3", &(n + 1).to_string(), t, c, sn));
+    }
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+    assert!(e.results[4].dupe);
+    assert!(e.results[5].invalid.as_deref().unwrap().contains("Europe"));
+    assert_eq!(e.results[6].mult, "QTC 1/3");
+    // 4 contacts and 3 QTCs make 7 points. Multipliers: Germany 20m 2, Germany 40m 3, England 80m 4 = 9.
+    assert_eq!((e.score.qsos, e.score.qtcs), (4, 3));
+    assert_eq!(e.score.groups[0].mults, 9);
+    assert_eq!(e.score.total, 7.0 * 9.0);
+    assert!(e.results[0].new_mult && !e.results[1].new_mult);
+}
+
+#[test]
+fn wae_counts_african_italy_and_cabrillo_writes_qtc_lines() {
+    let d = def("wae-ssb");
+    let s = setup("wae-ssb", "VK2YI", "");
+    let line = squeeze(&cabrillo::qtc_line("VK2YI", &qtc_row(1, 1, "DL1ABC", "1/10", "1", "0814", "S56B", "7")));
+    assert!(line.ends_with("VK2YI DL1ABC 1/10 0814 S56B 7"), "{line}");
+    let text = cabrillo::render(&d, &s, &[qtc_row(1, 1, "DL1ABC", "1/10", "1", "0814", "S56B", "7")], &run(&d, &s, &[]).score, "test");
+    assert!(text.contains("QTC: "));
+    // QTC rows stay out of the ADIF export.
+    let adif = crate::export::adif::render(&d, &s, &[qtc_row(1, 1, "DL1ABC", "1/10", "1", "0814", "S56B", "7")], &Cty::parse(CTY), "test");
+    assert!(!adif.contains("DL1ABC"));
 }

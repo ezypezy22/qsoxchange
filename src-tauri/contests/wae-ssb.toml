@@ -1,0 +1,73 @@
+# Worked All Europe DX Contest, SSB
+# https://www.darc.de/der-club/referate/conteste/wae-dx-contest/en/wae-rules/
+#
+# Second full weekend of September, 0000 UTC Saturday to 2359 UTC Sunday (48 hours). Exchange: RST and a serial number. Written for
+# stations outside Europe, who work European stations. Points: 1 for each contact and 1 for each QTC (a
+# report of earlier contacts: time, call and serial number, sent to a European station, up to 10 to
+# each). Multiplier: each WAE country (the DXCC countries of Europe, and WAE-only ones such as Sicily,
+# Shetland and African Italy) worked on each band, worth 4 on 80 m, 3 on 40 m and 2 on 20, 15 and 10 m; the
+# multiplier is the total of their values. Each station once per band. Scoring from a station in
+# Europe isn't covered. Needs the country file (cty.csv). QTCs are stored as rows of their own;
+# importing an N1MM+ database brings them in. Checked against three real N1MM+ SSB logs.
+id = "wae-ssb"
+name = "WAE DX SSB"
+region = "Europe"
+cabrillo_name = "DARC-WAEDC-SSB"
+aliases = ["WAESSB"]
+rules_url = "https://www.darc.de/der-club/referate/conteste/wae-dx-contest/en/wae-rules/"
+duration_minutes = 2880
+default_start_utc = "00:00"
+bands = ["80m", "40m", "20m", "15m", "10m"]
+modes = ["PH"]
+exchange = ["rst", "serial"]
+one_station_on = "EU"
+
+# Each station once per band.
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+qtc_points = 1
+
+[scoring.points]
+kind = "fixed"
+base = 1
+
+# Each WAE country once per band, worth more on the low bands.
+[multiplier]
+kind = "country"
+per = ["band"]
+wae = true
+band_value = { "80m" = 4, "40m" = 3, "20m" = 2, "15m" = 2, "10m" = 2 }
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assistance (spotting networks)"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"
