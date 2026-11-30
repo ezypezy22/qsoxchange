@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.8] - 2026-11-30
+
 ### Added
 
 - An **accent colour slider** in the title bar: drag to change the colour of the
