@@ -70,7 +70,7 @@
   let pendingImport = $state<string | null>(null);
   const DB_FILTER = [{ name: "QSOXchange database", extensions: ["qsodb"] }];
   const LOG_FILE_FILTER = [
-    { name: "Log file: QSOXchange, OpenVKCL or ADIF from N1MM+", extensions: ["qsox", "ovkcl", "adi", "adif"] },
+    { name: "Log file: QSOXchange, OpenVKCL, or ADIF or database (.s3db) from N1MM+", extensions: ["qsox", "ovkcl", "adi", "adif", "s3db"] },
   ];
   const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
   const folderName = (p: string) => p.split(/[\\/]/).slice(0, -1).pop() ?? "its folder";
@@ -499,6 +499,21 @@
   /** Add a single-log file to the database as a new log, and open it. */
   async function importLog(path: string) {
     try {
+      if (/\.s3db$/i.test(path)) {
+        const done = await api.logImportN1mm(path);
+        database = done.database;
+        const contacts = done.logs.reduce((n, l) => n + l.summary.imported, 0);
+        const names = done.logs.map((l) => `“${l.name}”`).join(", ");
+        say(
+          `Imported ${contacts} contacts into ${done.logs.length} log${done.logs.length === 1 ? "" : "s"}: ${names}.` +
+            (done.skipped.length ? ` Skipped: ${done.skipped.join("; ")}.` : "") +
+            " The database itself is unchanged.",
+          done.skipped.length > 0,
+        );
+        // The newest contest is the one to look at; the rest are in the list.
+        await openLogById(done.logs[done.logs.length - 1].id);
+        return;
+      }
       if (/\.adi[f]?$/i.test(path)) {
         const done = await api.logImportAdif(path);
         database = done.database;

@@ -9,6 +9,17 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **Import an N1MM+ database.** Import log file… now takes an N1MM+ database (`.s3db`) as
+  well as an ADIF file: a new log is made for each contest in it that QSOXchange has,
+  with the callsign and CQ zone from the database, and the contacts added. The database
+  is read from a copy and left as it was. Contests QSOXchange doesn't have are listed as
+  skipped.
+- **Search in the Open log window**: type to narrow the list by name, contest, callsign,
+  date or number of contacts; the arrow keys and Enter work on what's shown, and
+  Escape clears the search.
+
 ## [26.11.8] - 2026-11-30
 
 ### Added

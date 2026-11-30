@@ -215,7 +215,7 @@ pub fn find_contest<'a>(defs: &'a [ContestDef], bytes: &[u8], records: &[Record]
     let ids = records.iter().find_map(|r| r.get("CONTEST_ID").cloned()).into_iter().chain(from_header);
     for id in ids {
         let id = squash(&id);
-        if let Some(d) = defs.iter().find(|d| !d.general && !d.generic && (squash(&d.cabrillo_name) == id || squash(&d.id) == id)) {
+        if let Some(d) = defs.iter().find(|d| !d.general && !d.generic && (squash(&d.cabrillo_name) == id || squash(&d.id) == id || d.aliases.iter().any(|a| squash(a) == id))) {
             return Some(d);
         }
     }

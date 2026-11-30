@@ -15,6 +15,7 @@ mod import;
 mod keyer;
 mod migrate;
 mod model;
+mod n1mm;
 mod modes;
 mod open_file;
 mod qrz;
@@ -105,6 +106,7 @@ pub fn run() {
             commands::log_delete,
             commands::log_import,
             commands::log_import_adif,
+            commands::log_import_n1mm,
             commands::log_open,
             commands::take_pending_open,
             commands::close_log,

@@ -14,6 +14,9 @@ pub struct ContestDef {
     #[serde(default)]
     pub generic: bool,
     pub cabrillo_name: String,
+    /// Other names loggers call this contest, e.g. N1MM's "OCEANIASSB".
+    #[serde(default)]
+    pub aliases: Vec<String>,
     #[serde(default)]
     pub rules_url: String,
     pub duration_minutes: i64,

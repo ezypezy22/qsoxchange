@@ -11,6 +11,7 @@
 id = "oceania-dx-ssb"
 name = "Oceania DX SSB"
 cabrillo_name = "OCEANIA-DX-SSB"
+aliases = ["OCEANIASSB"]
 rules_url = "https://www.oceaniadxcontest.com/"
 duration_minutes = 1440
 default_start_utc = "08:00"

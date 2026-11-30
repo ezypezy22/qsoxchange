@@ -6,6 +6,7 @@ use crate::dxcc::{self, Country, Cty};
 use crate::export::{adif, cabrillo, scoresheet};
 use crate::import::{self, ImportSummary};
 use crate::model::{LogSetup, Qso, QsoInput};
+use crate::n1mm;
 use crate::qrz::{Qrz, QrzConfig, QrzInfo};
 use crate::keyer::{self, Devices, Keyer, KeyerStatus};
 use crate::rig::hamlib::{self, RigModel, SerialPort};
@@ -708,46 +709,56 @@ pub fn log_import(state: State<AppState>, path: String) -> CmdResult<Imported> {
 }
 
 #[derive(Serialize)]
-pub struct ImportedAdif {
+pub struct ImportedLog {
     id: i64,
     name: String,
     /// The contest the log was made for.
     contest: String,
     summary: ImportSummary,
+}
+
+#[derive(Serialize)]
+pub struct ImportedAdif {
+    id: i64,
+    name: String,
+    contest: String,
+    summary: ImportSummary,
     database: DatabaseState,
 }
 
-/// Make a new log from an ADIF file written by a contest logger such as N1MM+: the
-/// contest, your callsign and the start are read from the file, and the contacts added.
-#[tauri::command]
-pub fn log_import_adif(state: State<AppState>, path: String) -> CmdResult<ImportedAdif> {
-    let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-    let records = import::parse(&bytes);
-    if records.is_empty() {
-        return Err("No contacts found: is this an ADIF (.adi) file?".into());
-    }
+/// Make a new log of the contest `records` are for, and add them. `call` and `zone` are the
+/// station's callsign and CQ zone when the source says (an N1MM+ database does).
+fn log_from_records(
+    state: &AppState,
+    bytes: &[u8],
+    records: &[import::Record],
+    call: Option<String>,
+    zone: Option<String>,
+) -> CmdResult<ImportedLog> {
     let (defs, _) = state.load_contests();
-    let def = import::find_contest(&defs, &bytes, &records).ok_or_else(|| {
+    let def = import::find_contest(&defs, bytes, records).ok_or_else(|| {
         let named = records.iter().find_map(|r| r.get("CONTEST_ID")).map_or(String::new(), |c| format!(" It's for “{c}”."));
         format!("This isn't a log of a contest QSOXchange knows.{named} Make a log yourself and use Import ADIF.")
     })?;
-    let start = import::start_of(def, &records).ok_or("The contacts have no date and time")?;
+    let start = import::start_of(def, records).ok_or("The contacts have no date and time")?;
     let mut station = state.settings.lock().unwrap().station.clone();
-    if let Some(call) = import::station_call(&records) {
+    if let Some(call) = call.or_else(|| import::station_call(records)) {
         station.callsign = call;
     }
     if station.callsign.is_empty() {
         return Err("The file doesn't say whose log it is: enter your callsign in Settings first".into());
     }
-    // A CQ WW zone isn't in the file; the country file's zone for your callsign is a good start.
+    // A CQ WW zone isn't in an ADIF file; the country file's zone for your callsign is a good start.
     let sent_number = match def.number_rules {
-        contest::def::NumberRules::CqZone => state
-            .cty
-            .lock()
-            .unwrap()
-            .lookup(&station.callsign)
-            .map(|c| c.cqz.to_string())
-            .unwrap_or_default(),
+        contest::def::NumberRules::CqZone => zone.unwrap_or_else(|| {
+            state
+                .cty
+                .lock()
+                .unwrap()
+                .lookup(&station.callsign)
+                .map(|c| c.cqz.to_string())
+                .unwrap_or_default()
+        }),
         _ => String::new(),
     };
     let setup = LogSetup {
@@ -764,27 +775,72 @@ pub fn log_import_adif(state: State<AppState>, path: String) -> CmdResult<Import
         generic: Default::default(),
     };
     let name = format!("{} {}", def.name, start.format("%Y-%m-%d"));
-    let contest_name = def.name.clone();
-    let (id, summary) = {
-        let guard = state.database.lock().unwrap();
-        let db = guard.as_ref().ok_or("Open your database first")?;
-        let id = db.create_log(&name, &setup)?;
-        start_log(&state, db, id)?;
-        let summary = with_log(&state, |log| {
-            let (mut qsos, summary) = import::select(&records, &log.def, &log.setup, &log.qsos, None, None);
-            log.store.insert_all(&mut qsos)?;
-            log.qsos.extend(qsos);
-            log.qsos.sort_by_key(|q| (q.time, q.id));
-            log.changed();
-            Ok(summary)
-        })?;
-        (id, summary)
-    };
+    let contest = def.name.clone();
+    let guard = state.database.lock().unwrap();
+    let db = guard.as_ref().ok_or("Open your database first")?;
+    let id = db.create_log(&name, &setup)?;
+    start_log(state, db, id)?;
+    let summary = with_log(state, |log| {
+        let (mut qsos, summary) = import::select(records, &log.def, &log.setup, &log.qsos, None, None);
+        log.store.insert_all(&mut qsos)?;
+        log.qsos.extend(qsos);
+        log.qsos.sort_by_key(|q| (q.time, q.id));
+        log.changed();
+        Ok(summary)
+    })?;
+    Ok(ImportedLog { id, name, contest, summary })
+}
+
+/// Make a new log from an ADIF file written by a contest logger such as N1MM+: the
+/// contest, your callsign and the start are read from the file, and the contacts added.
+#[tauri::command]
+pub fn log_import_adif(state: State<AppState>, path: String) -> CmdResult<ImportedAdif> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    let records = import::parse(&bytes);
+    if records.is_empty() {
+        return Err("No contacts found: is this an ADIF (.adi) file?".into());
+    }
+    let done = log_from_records(&state, &bytes, &records, None, None)?;
     Ok(ImportedAdif {
-        id,
-        name,
-        contest: contest_name,
-        summary,
+        id: done.id,
+        name: done.name,
+        contest: done.contest,
+        summary: done.summary,
+        database: database_state_of(&state)?,
+    })
+}
+
+#[derive(Serialize)]
+pub struct ImportedN1mm {
+    /// The logs made, one for each contest in the database that QSOXchange has.
+    logs: Vec<ImportedLog>,
+    /// Contests in the database that couldn't be imported, and why.
+    skipped: Vec<String>,
+    database: DatabaseState,
+}
+
+/// Make a log for each contest in an N1MM+ database (`.s3db`). The file is read from a copy
+/// and left exactly as it was.
+#[tauri::command]
+pub fn log_import_n1mm(state: State<AppState>, path: String) -> CmdResult<ImportedN1mm> {
+    let contests = n1mm::read(Path::new(&path), &std::env::temp_dir())?;
+    let mut logs = Vec::new();
+    let mut skipped = Vec::new();
+    for c in contests.into_iter().filter(|c| !c.records.is_empty()) {
+        match log_from_records(&state, b"", &c.records, c.station_call.clone(), c.cq_zone.clone()) {
+            Ok(done) => logs.push(done),
+            Err(e) => skipped.push(format!("{} ({} contacts): {e}", c.name, c.records.len())),
+        }
+    }
+    if logs.is_empty() {
+        return Err(match skipped.first() {
+            Some(first) => format!("Nothing could be imported. {first}"),
+            None => "That database has no contacts in it".into(),
+        });
+    }
+    Ok(ImportedN1mm {
+        logs,
+        skipped,
         database: database_state_of(&state)?,
     })
 }

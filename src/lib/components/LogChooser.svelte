@@ -35,12 +35,28 @@
   } = $props();
 
   let root = $state<HTMLElement>();
-  // The keyboard works as soon as the list is up: the arrows choose, Enter opens.
-  onMount(() => root?.focus({ preventScroll: true }));
+  let searchBox = $state<HTMLInputElement>();
+  /** What's typed in the search box: logs are shown if every word is in their name, contest, station or date. */
+  let query = $state("");
+
+  // The keyboard works as soon as the list is up: type to search, the arrows choose, Enter opens.
+  onMount(() => (searchBox ?? root)?.focus({ preventScroll: true }));
+
+  const contestName = (id: string) => contests.find((c) => c.id === id)?.name ?? id;
+  const when = (l: LogInfo) => new Date(l.opened ?? l.created).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+  let shown = $derived.by(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return logs;
+    return logs.filter((l) => {
+      const text = `${l.name} ${contestName(l.contest_id)} ${l.station} ${when(l)} ${l.qsos}`.toLowerCase();
+      return words.every((w) => text.includes(w));
+    });
+  });
 
   // The most recently used log is ready to open: Enter takes it.
   let picked = $state<number | null>(null);
-  let selected = $derived(logs.some((l) => l.id === picked) ? picked : (logs[0]?.id ?? null));
+  let selected = $derived(shown.some((l) => l.id === picked) ? picked : (shown[0]?.id ?? null));
 
   let renaming = $state<{ id: number; text: string } | null>(null);
   let renameInput = $state<HTMLInputElement>();
@@ -48,8 +64,6 @@
   let armed = $state<number | null>(null);
   let armTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const contestName = (id: string) => contests.find((c) => c.id === id)?.name ?? id;
-  const when = (l: LogInfo) => new Date(l.opened ?? l.created).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const file = (p: string) => p.split(/[\\/]/).pop() ?? p;
   const folder = (p: string) => p.split(/[\\/]/).slice(0, -1).join("/");
 
@@ -81,16 +95,22 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (renaming || e.ctrlKey || e.metaKey || e.altKey) return;
-    const i = logs.findIndex((l) => l.id === selected);
-    if (e.key === "ArrowDown" && i < logs.length - 1) {
+    const i = shown.findIndex((l) => l.id === selected);
+    const inSearch = e.target === searchBox;
+    if (e.key === "ArrowDown" && i < shown.length - 1) {
       e.preventDefault();
-      picked = logs[i + 1].id;
+      picked = shown[i + 1].id;
     } else if (e.key === "ArrowUp" && i > 0) {
       e.preventDefault();
-      picked = logs[i - 1].id;
-    } else if (e.key === "Enter" && selected != null && !(e.target as HTMLElement).closest("button, input")) {
+      picked = shown[i - 1].id;
+    } else if (e.key === "Enter" && selected != null && (inSearch || !(e.target as HTMLElement).closest("button, input"))) {
       e.preventDefault();
       onopen(selected);
+    } else if (e.key === "Escape" && inSearch && query) {
+      // Clears the search; with nothing typed, Escape closes the window as usual.
+      e.preventDefault();
+      e.stopPropagation();
+      query = "";
     }
   }
 </script>
@@ -106,13 +126,28 @@
     </div>
   {/if}
 
-  {#if logs.length}
+  {#if logs.length > 1}
+    <input
+      class="search"
+      type="search"
+      bind:this={searchBox}
+      bind:value={query}
+      placeholder="Search logs: name, contest, callsign, date…"
+      aria-label="Search logs"
+      autocomplete="off"
+      spellcheck="false"
+    />
+  {/if}
+
+  {#if logs.length && !shown.length}
+    <p class="empty">No log matches “{query.trim()}”. <button class="link" onclick={() => (query = "")}>Show all {logs.length}</button></p>
+  {:else if logs.length}
     <table>
       <thead>
         <tr><th>Log</th><th>Type</th><th>Station</th><th class="num">Contacts</th><th>Last used</th><th></th></tr>
       </thead>
       <tbody>
-        {#each logs as l (l.id)}
+        {#each shown as l (l.id)}
           <tr
             class:sel={l.id === selected}
             class:open={l.id === current}
@@ -167,7 +202,7 @@
   <div class="bar">
     <button class="primary" onclick={() => selected != null && onopen(selected)} disabled={selected == null}>Open log</button>
     <button onclick={onnew}>New log…</button>
-    <button onclick={onimport} title="Add a .qsox or OpenVKCL log, or an ADIF file from N1MM+ (a new log is made for its contest), to this database">Import log file…</button>
+    <button onclick={onimport} title="Add a .qsox or OpenVKCL log, or an ADIF file or database (.s3db) from N1MM+ (a log is made for each contest), to this database">Import log file…</button>
   </div>
   <p class="db muted" title={database}>
     Database: <strong>{file(database)}</strong> in {folder(database) || "its folder"}
@@ -176,6 +211,12 @@
 </div>
 
 <style>
+  .search {
+    width: 100%;
+    box-sizing: border-box;
+    font-size: 0.95rem;
+    padding: 6px 10px;
+  }
   .chooser {
     outline: none;
     display: flex;

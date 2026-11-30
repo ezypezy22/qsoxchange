@@ -343,6 +343,13 @@ export interface DatabaseState {
   previous_log: string | null;
 }
 
+/** An N1MM+ database imported: a log for each contest in it that QSOXchange has. */
+export interface ImportedN1mm {
+  logs: { id: number; name: string; contest: string; summary: ImportSummary }[];
+  skipped: string[];
+  database: DatabaseState;
+}
+
 export interface ImportedAdif extends Imported {
   contest: string;
   summary: ImportSummary;
@@ -726,6 +733,7 @@ export const api = {
   /** Add a single-log .qsox (or OpenVKCL .ovkcl) file as a new log; the file is left as it was. */
   logImport: (path: string) => invoke<Imported>("log_import", { path }),
   logImportAdif: (path: string) => invoke<ImportedAdif>("log_import_adif", { path }),
+  logImportN1mm: (path: string) => invoke<ImportedN1mm>("log_import_n1mm", { path }),
   /** A file the system asked to open (a double-clicked .qsodb or .qsox), once. */
   takePendingOpen: () => invoke<string | null>("take_pending_open"),
   closeLog: () => invoke<void>("close_log"),

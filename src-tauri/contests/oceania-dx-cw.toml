@@ -11,6 +11,7 @@
 id = "oceania-dx-cw"
 name = "Oceania DX CW"
 cabrillo_name = "OCEANIA-DX-CW"
+aliases = ["OCEANIACW"]
 rules_url = "https://www.oceaniadxcontest.com/"
 duration_minutes = 1440
 default_start_utc = "08:00"

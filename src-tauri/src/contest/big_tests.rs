@@ -482,3 +482,53 @@ fn timing_of_scoring() {
         println!("{id}: {n} contacts: score {:.0}; evaluate {:?}; check (per keystroke) {:?}", e.score.total, full, t.elapsed());
     }
 }
+
+/// Writes the contacts of real ADIF exports into an N1MM-style database, reads that back as an
+/// N1MM+ import does, and checks it scores the same. Run with
+/// `QSOX_ADI=file.adi QSOX_CTY=cty.csv QSOX_CALL=VK2YI QSOX_ZONE=30 cargo test s3db -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn n1mm_database_scores_like_the_adif() {
+    let (Ok(adi), Ok(cty)) = (std::env::var("QSOX_ADI"), std::env::var("QSOX_CTY")) else { return };
+    let bytes = std::fs::read(adi).unwrap();
+    let records = crate::import::parse(&bytes);
+    let dir = std::env::temp_dir().join(format!("qsoxchange-s3db-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("log.s3db");
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch(
+        "CREATE TABLE DXLOG (TS DATETIME, Call TEXT, Freq DOUBLE, Mode TEXT, SNT TEXT, RCV TEXT, NR INTEGER, Sect TEXT, Prec TEXT, CK INTEGER, ZN INTEGER, SentNr INTEGER, Band FLOAT, Exchange1 TEXT, Operator TEXT, Name TEXT, QTH TEXT, Comment TEXT, GridSquare TEXT, ContestNR INTEGER);
+         CREATE TABLE ContestInstance (ContestID INTEGER PRIMARY KEY, ContestName TEXT, StartDate DATETIME, ContestNR INT);
+         CREATE TABLE Station (Call TEXT PRIMARY KEY, CQZone SMALLINT);",
+    )
+    .unwrap();
+    let call = std::env::var("QSOX_CALL").unwrap();
+    let name = records[0]["CONTEST_ID"].clone();
+    c.execute("INSERT INTO Station VALUES (?1, 30)", [&call]).unwrap();
+    c.execute("INSERT INTO ContestInstance (ContestName, StartDate, ContestNR) VALUES (?1, '2025-01-01 00:00:00', 1)", [&name]).unwrap();
+    for r in &records {
+        let g = |k: &str| r.get(k).cloned().unwrap_or_default();
+        let ts = format!("{}-{}-{} {}:{}:{}", &g("QSO_DATE")[..4], &g("QSO_DATE")[4..6], &g("QSO_DATE")[6..], &g("TIME_ON")[..2], &g("TIME_ON")[2..4], &g("TIME_ON")[4..6]);
+        let freq: f64 = g("FREQ").parse::<f64>().unwrap() * 100_000.0;
+        c.execute(
+            "INSERT INTO DXLOG (TS, Call, Freq, Mode, SNT, RCV, NR, ZN, SentNr, ContestNR) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,1)",
+            rusqlite::params![ts, g("CALL"), freq, "USB", g("RST_SENT"), g("RST_RCVD"), g("SRX").parse::<i64>().unwrap_or(0), g("CQZ").parse::<i64>().unwrap_or(0), g("STX").parse::<i64>().unwrap_or(0)],
+        )
+        .unwrap();
+    }
+    drop(c);
+    let read = crate::n1mm::read(&path, &dir).unwrap();
+    let (defs, _) = load_all(None);
+    let from_db = &read[0];
+    let def = crate::import::find_contest(&defs, b"", &from_db.records).unwrap().clone();
+    let mut s = setup(&def.id, &call, &std::env::var("QSOX_ZONE").unwrap_or_default());
+    s.start = crate::import::start_of(&def, &from_db.records).unwrap();
+    let cty = Cty::load(std::path::Path::new(&cty));
+    let (a, _) = crate::import::select(&from_db.records, &def, &s, &[], None, None);
+    let (b, _) = crate::import::select(&records, &def, &s, &[], None, None);
+    let (ea, eb) = (evaluate(&def, &s, &a, &cty), evaluate(&def, &s, &b, &cty));
+    println!("{}: database {} contacts score {}; adif {} contacts score {}", def.name, a.len(), ea.score.total, b.len(), eb.score.total);
+    assert_eq!(ea.score.total, eb.score.total);
+    assert_eq!(a.len(), b.len());
+    std::fs::remove_dir_all(&dir).ok();
+}
