@@ -16,6 +16,8 @@ pub struct N1mmContest {
     pub station_call: Option<String>,
     /// The CQ zone the database has for that station, for contests that send it.
     pub cq_zone: Option<String>,
+    /// What the log was set up to send (N1MM's "Sent exchange"), such as "# OC001" for an island.
+    pub sent_exchange: Option<String>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -46,15 +48,21 @@ fn date_time(ts: &str) -> Option<(String, String)> {
     Some((t.format("%Y%m%d").to_string(), t.format("%H%M%S").to_string()))
 }
 
-/// N1MM's frequency is in units of 10 Hz (1422150 is 14.2215 MHz): MHz as ADIF has it.
+/// N1MM's frequency as MHz, as ADIF has it. Its unit has varied: kilohertz (7024.0), tens of hertz
+/// (1422150), megahertz or hertz. The band column (in MHz) says which: the frequency is in the band.
 fn mhz(freq: f64, band_mhz: f64) -> f64 {
-    if freq > 100_000.0 {
-        freq / 100_000.0
-    } else if freq > 0.0 {
-        freq
-    } else {
-        band_mhz
+    if freq <= 0.0 {
+        return band_mhz;
     }
+    if band_mhz > 0.0
+        && let Some(m) = [1_000.0, 100_000.0, 1.0, 1_000_000.0, 100.0]
+            .iter()
+            .map(|d| freq / d)
+            .find(|m| *m >= band_mhz && *m < band_mhz * 1.15 + 0.01)
+    {
+        return m;
+    }
+    if freq > 100_000.0 { freq / 100_000.0 } else { freq }
 }
 
 /// The contests in the database at `path`, each with its contacts. The database is read
@@ -66,15 +74,29 @@ pub fn read(path: &Path, scratch_root: &Path) -> Result<Vec<N1mmContest>, String
     let dir = scratch_root.join(format!("qsoxchange-n1mm-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(err)?;
     let copy = dir.join("n1mm.s3db");
+    // N1MM keeps its database in WAL mode, so contacts logged since it last tidied up (any, if it's
+    // open right now) are in the "-wal" file beside it: copy that too, so they aren't missed.
     let result = std::fs::copy(path, &copy)
         .map_err(|e| format!("{}: {e}", path.display()))
-        .and_then(|_| read_copy(&copy));
+        .and_then(|_| {
+            for suffix in ["-wal", "-shm"] {
+                let mut side = path.as_os_str().to_owned();
+                side.push(suffix);
+                let mut to = copy.as_os_str().to_owned();
+                to.push(suffix);
+                if Path::new(&side).exists() {
+                    std::fs::copy(&side, &to).map_err(|e| format!("{}: {e}", Path::new(&side).display()))?;
+                }
+            }
+            read_copy(&copy)
+        });
     std::fs::remove_dir_all(&dir).ok();
     result
 }
 
 fn read_copy(path: &Path) -> Result<Vec<N1mmContest>, String> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    // The copy is ours, so it's opened for writing: that's what lets SQLite read a WAL beside it.
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|_| "That isn't an N1MM+ database".to_string())?;
     let has = |table: &str| {
         conn.query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1", [table], |_| Ok(()))
@@ -94,26 +116,39 @@ fn read_copy(path: &Path) -> Result<Vec<N1mmContest>, String> {
     };
 
     let mut instances = conn
-        .prepare("SELECT ContestNR, ContestName FROM ContestInstance WHERE ContestNR >= 0 ORDER BY StartDate")
+        .prepare("SELECT ContestNR, ContestName, SentExchange FROM ContestInstance WHERE ContestNR >= 0 ORDER BY StartDate")
+        .or_else(|_| conn.prepare("SELECT ContestNR, ContestName, NULL FROM ContestInstance WHERE ContestNR >= 0 ORDER BY StartDate"))
         .map_err(err)?;
-    let instances: Vec<(i64, String)> = instances
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, text(&r.get::<_, Value>(1)?))))
+    let instances: Vec<(i64, String, String)> = instances
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, text(&r.get::<_, Value>(1)?), text(&r.get::<_, Value>(2)?))))
         .map_err(err)?
         .filter_map(Result::ok)
         .collect();
 
+    // N1MM's own scoring columns are kept for comparison, when the database has them.
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('DXLOG')")
+        .map_err(err)?
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .filter_map(Result::ok)
+        .collect();
+    let optional = |c: &str| if columns.iter().any(|x| x.eq_ignore_ascii_case(c)) { c.to_string() } else { "NULL".into() };
     let mut contacts = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT TS, Call, Freq, Mode, SNT, RCV, NR, Sect, Prec, CK, ZN, SentNr, Band, Exchange1, \
-             Operator, Name, QTH, Comment, GridSquare FROM DXLOG WHERE ContestNR = ?1 ORDER BY TS",
-        )
+             Operator, Name, QTH, Comment, GridSquare, {}, {}, {} FROM DXLOG WHERE ContestNR = ?1 ORDER BY TS",
+            optional("Points"),
+            optional("IsMultiplier1"),
+            optional("IsMultiplier2")
+        ))
         .map_err(err)?;
     let mut out = Vec::new();
-    for (nr, name) in instances {
+    for (nr, name, sent_exchange) in instances {
         let mut records = Vec::new();
         let mut rows = contacts.query([nr]).map_err(err)?;
         while let Some(row) = rows.next().map_err(err)? {
-            let v: Vec<Value> = (0..19).map(|i| row.get::<_, Value>(i).unwrap_or(Value::Null)).collect();
+            let v: Vec<Value> = (0..22).map(|i| row.get::<_, Value>(i).unwrap_or(Value::Null)).collect();
             let Some((date, time)) = date_time(&text(&v[0])) else { continue };
             let mut rec = Record::new();
             let mut put = |k: &str, val: String| {
@@ -148,6 +183,10 @@ fn read_copy(path: &Path) -> Result<Vec<N1mmContest>, String> {
             put("QTH", text(&v[16]));
             put("COMMENT", text(&v[17]));
             put("GRIDSQUARE", text(&v[18]));
+            // N1MM's own scoring of the contact, kept so it can be compared with ours.
+            put("APP_N1MM_POINTS", text(&v[19]));
+            put("APP_N1MM_MULT1", text(&v[20]));
+            put("APP_N1MM_MULT2", text(&v[21]));
             put("CONTEST_ID", name.clone());
             if let Some(c) = &station_call {
                 put("STATION_CALLSIGN", c.clone());
@@ -159,6 +198,7 @@ fn read_copy(path: &Path) -> Result<Vec<N1mmContest>, String> {
             records,
             station_call: station_call.clone(),
             cq_zone: cq_zone.clone(),
+            sent_exchange: Some(sent_exchange).filter(|s| !s.is_empty()),
         });
     }
     Ok(out)
@@ -205,6 +245,69 @@ mod tests {
         // The database itself is untouched, and the scratch copy is gone.
         assert!(path.exists());
         assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with("qsoxchange-n1mm-")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn finds_the_frequency_unit_from_the_band() {
+        // Kilohertz (a 2020 database), tens of hertz and megahertz, each with its band in MHz.
+        assert!((mhz(7024.0, 7.0) - 7.024).abs() < 1e-9);
+        assert!((mhz(1422150.0, 14.0) - 14.2215).abs() < 1e-9);
+        assert!((mhz(28.5398, 28.0) - 28.5398).abs() < 1e-9);
+        assert!((mhz(3790.0, 3.5) - 3.79).abs() < 1e-9);
+        assert!((mhz(1840.0, 1.8) - 1.84).abs() < 1e-9);
+        // No frequency: the band's.
+        assert_eq!(mhz(0.0, 14.0), 14.0);
+    }
+
+    #[test]
+    fn reads_a_kilohertz_database_with_its_sent_exchange_and_scoring() {
+        let dir = std::env::temp_dir().join(format!("qsoxchange-n1mm-khz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.s3db");
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE DXLOG (TS DATETIME, Call TEXT, Freq DOUBLE, Mode TEXT, SNT TEXT, RCV TEXT, NR INTEGER, Sect TEXT,
+                Prec TEXT, CK INTEGER, ZN INTEGER, SentNr INTEGER, Band FLOAT, Exchange1 TEXT, Operator TEXT, Name TEXT,
+                QTH TEXT, Comment TEXT, GridSquare TEXT, Points INTEGER, IsMultiplier1 INTEGER, IsMultiplier2 INTEGER, ContestNR INTEGER);
+             CREATE TABLE ContestInstance (ContestID INTEGER PRIMARY KEY, ContestName TEXT, StartDate DATETIME, SentExchange TEXT, ContestNR INT);
+             CREATE TABLE Station (Call TEXT PRIMARY KEY, CQZone SMALLINT);
+             INSERT INTO ContestInstance (ContestName, StartDate, SentExchange, ContestNR) VALUES ('IOTA', '2020-07-25 12:00:00', '# OC001', 1);
+             INSERT INTO DXLOG VALUES ('2020-07-25 12:14:45', 'VK2PN', 7024.0, 'CW', '599', '599', 5, 'OC001', '', 0, 30, 5, 7.0, '', '', '', '', '', '', 5, 1, 0, 1);",
+        )
+        .unwrap();
+        drop(c);
+        let contests = read(&path, &dir).unwrap();
+        assert_eq!(contests[0].sent_exchange.as_deref(), Some("# OC001"));
+        let r = &contests[0].records[0];
+        assert_eq!((r["FREQ"].as_str(), r["SECTION"].as_str(), r["SRX"].as_str()), ("7.02400", "OC001", "5"));
+        assert_eq!((r["APP_N1MM_POINTS"].as_str(), r["APP_N1MM_MULT1"].as_str()), ("5", "1"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reads_contacts_still_in_the_wal_file() {
+        let dir = std::env::temp_dir().join(format!("qsoxchange-n1mm-wal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("live.s3db");
+        let c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "journal_mode", "WAL").unwrap();
+        c.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        c.execute_batch(
+            "CREATE TABLE DXLOG (TS DATETIME, Call TEXT, Freq DOUBLE, Mode TEXT, SNT TEXT, RCV TEXT, NR INTEGER, Sect TEXT,
+                Prec TEXT, CK INTEGER, ZN INTEGER, SentNr INTEGER, Band FLOAT, Exchange1 TEXT, Operator TEXT, Name TEXT,
+                QTH TEXT, Comment TEXT, GridSquare TEXT, ContestNR INTEGER);
+             CREATE TABLE ContestInstance (ContestID INTEGER PRIMARY KEY, ContestName TEXT, StartDate DATETIME, ContestNR INT);
+             INSERT INTO ContestInstance (ContestName, StartDate, ContestNR) VALUES ('CQWWSSB', '2025-10-25 00:00:00', 1);
+             INSERT INTO DXLOG VALUES ('2025-10-25 01:33:01', 'KW7MM', 28539.8, 'USB', '59', '59', 0, '', '', 0, 3, 1, 28, '', '', '', '', '', '', 1);",
+        )
+        .unwrap();
+        // While the connection is open (as when N1MM is running) the contact is in the WAL file only.
+        assert!(std::fs::metadata(dir.join("live.s3db-wal")).unwrap().len() > 0);
+        let contests = read(&path, &dir).unwrap();
+        assert_eq!(contests[0].records.len(), 1);
+        assert_eq!(contests[0].records[0]["CALL"], "KW7MM");
+        drop(c);
         std::fs::remove_dir_all(&dir).ok();
     }
 

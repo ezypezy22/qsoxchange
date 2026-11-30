@@ -736,6 +736,7 @@ fn log_from_records(
     records: &[import::Record],
     call: Option<String>,
     zone: Option<String>,
+    sent_exchange: Option<String>,
 ) -> CmdResult<ImportedLog> {
     let (defs, _) = state.load_contests();
     let def = import::find_contest(&defs, bytes, records).ok_or_else(|| {
@@ -760,6 +761,11 @@ fn log_from_records(
                 .map(|c| c.cqz.to_string())
                 .unwrap_or_default()
         }),
+        // An island station's reference, as N1MM keeps it ("# OC001"); empty for a world station.
+        contest::def::NumberRules::Iota => sent_exchange
+            .as_deref()
+            .and_then(|s| s.split_whitespace().find_map(contest::rules::iota_ref))
+            .unwrap_or_default(),
         // The ITU zone of your callsign, for IARU HF.
         contest::def::NumberRules::Iaru => state
             .cty
@@ -808,7 +814,7 @@ pub fn log_import_adif(state: State<AppState>, path: String) -> CmdResult<Import
     if records.is_empty() {
         return Err("No contacts found: is this an ADIF (.adi) file?".into());
     }
-    let done = log_from_records(&state, &bytes, &records, None, None)?;
+    let done = log_from_records(&state, &bytes, &records, None, None, None)?;
     Ok(ImportedAdif {
         id: done.id,
         name: done.name,
@@ -835,7 +841,7 @@ pub fn log_import_n1mm(state: State<AppState>, path: String) -> CmdResult<Import
     let mut logs = Vec::new();
     let mut skipped = Vec::new();
     for c in contests.into_iter().filter(|c| !c.records.is_empty()) {
-        match log_from_records(&state, b"", &c.records, c.station_call.clone(), c.cq_zone.clone()) {
+        match log_from_records(&state, b"", &c.records, c.station_call.clone(), c.cq_zone.clone(), c.sent_exchange.clone()) {
             Ok(done) => logs.push(done),
             Err(e) => skipped.push(format!("{} ({} contacts): {e}", c.name, c.records.len())),
         }

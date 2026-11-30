@@ -9,6 +9,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Fixed
+
+- Importing an N1MM+ database now includes contacts that N1MM+ hasn't yet written into the main file
+  (they sit in a "-wal" file beside it, and are all there is of a log that's open in N1MM+ right now).
+- Importing an older N1MM+ database whose frequencies are in kilohertz (as in 2020 databases)
+  no longer drops every contact: the unit is worked out from the band. The IOTA setup
+  ("# OC001") is read from the database too.
+- The RSGB IOTA Cabrillo file now has N1MM's layout: a four-digit serial, then the IOTA reference or
+  six dashes (`599 0001 OC-001 N2GC 599 0026 ------`), line for line as N1MM+ writes it.
+
 ## [26.11.13] - 2026-11-30
 
 ### Added

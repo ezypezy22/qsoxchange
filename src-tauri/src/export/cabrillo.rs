@@ -31,6 +31,12 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
         NumberRules::Jidx | NumberRules::Age => n.trim().parse::<u8>().map_or_else(|_| num(n), |v| format!("{v:02}")),
         _ => num(n),
     };
+    // RSGB IOTA, as N1MM writes it: a four-digit serial, and the IOTA reference or six dashes.
+    if def.number_rules == NumberRules::Iota {
+        let serial = nr.trim().parse::<u32>().map_or_else(|_| num(nr), |n| format!("{n:04}"));
+        let reference = rules::iota_ref(number).unwrap_or_else(|| "------".into());
+        return format!("{rst:<3} {serial} {reference}");
+    }
     def.exchange
         .iter()
         // ARRL 10 Meter: a station sends a state or a serial number, not both.

@@ -849,7 +849,7 @@ fn iota_cabrillo_and_import() {
     x.sent_nr = "12".into();
     x.rcvd_nr = "34".into();
     let line = squeeze(&cabrillo::qso_line(&d, "VK4SN", &x));
-    assert!(line.ends_with("VK4SN 59 12 OC-001 VK9XY 59 34 OC-003"), "{line}");
+    assert!(line.ends_with("VK4SN 59 0012 OC-001 VK9XY 59 0034 OC-003"), "{line}");
     let adi = "Contest Name: IOTA - 2025-07-26\n<EOH>\n <CALL:5>VK9XY <QSO_DATE:8>20250726 <TIME_ON:6>130000 <BAND:3>20M <STATION_CALLSIGN:5>VK4SN <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <SRX:2>34 <STX:2>12 <SECTION:5>OC003 <CONTEST_ID:4>IOTA <EOR>\n <CALL:6>DL1ABC <QSO_DATE:8>20250726 <TIME_ON:6>130100 <BAND:3>20M <STATION_CALLSIGN:5>VK4SN <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <SRX:2>35 <STX:2>13 <CONTEST_ID:4>IOTA <EOR>\n";
     let (def, s, qsos, summary) = import_adif(adi.as_bytes(), "VK4SN");
     assert_eq!(def.id, "rsgb-iota");
@@ -858,4 +858,53 @@ fn iota_cabrillo_and_import() {
     assert_eq!(qsos[0].rcvd_exch, "OC-003");
     assert_eq!(qsos[0].rcvd_nr, "34");
     assert_eq!(qsos[1].rcvd_exch, "");
+}
+
+/// Reads a real N1MM+ database as the import does and compares each contact's points and
+/// multipliers with N1MM's own. Run with
+/// `QSOX_S3DB=file.s3db QSOX_CTY=cty.csv cargo test real_s3db -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_s3db_scores_like_n1mm() {
+    let (Ok(db), Ok(cty)) = (std::env::var("QSOX_S3DB"), std::env::var("QSOX_CTY")) else { return };
+    let cty = Cty::load(std::path::Path::new(&cty));
+    let (defs, _) = load_all(None);
+    let scratch = std::env::temp_dir();
+    for c in crate::n1mm::read(std::path::Path::new(&db), &scratch).unwrap() {
+        if c.records.is_empty() {
+            continue;
+        }
+        let Some(d) = crate::import::find_contest(&defs, b"", &c.records) else {
+            println!("{}: no such contest here ({} contacts)", c.name, c.records.len());
+            continue;
+        };
+        let sent = c
+            .sent_exchange
+            .as_deref()
+            .and_then(|s| s.split_whitespace().find_map(crate::contest::rules::iota_ref))
+            .unwrap_or_default();
+        let mut s = setup(&d.id, c.station_call.as_deref().unwrap_or("VK2YI"), &sent);
+        s.start = crate::import::start_of(d, &c.records).unwrap();
+        let (qsos, summary) = crate::import::select(&c.records, d, &s, &[], None, None);
+        println!("{} -> {}: {} contacts read, {summary:?}", c.name, d.name, c.records.len());
+        assert_eq!(qsos.len(), c.records.len(), "contacts were dropped");
+        let e = evaluate(d, &s, &qsos, &cty);
+        let (mut theirs_pts, mut mine_pts, mut flags, mut diff) = (0.0, 0.0, 0, Vec::new());
+        for (i, (r, rec)) in e.results.iter().zip(&c.records).enumerate() {
+            let n: f64 = rec.get("APP_N1MM_POINTS").and_then(|p| p.parse().ok()).unwrap_or(0.0);
+            theirs_pts += n;
+            mine_pts += r.points;
+            flags += (rec.get("APP_N1MM_MULT1").map(String::as_str) == Some("1")) as u32;
+            if r.points != n {
+                diff.push(format!("#{} {} mine {} N1MM {n} exch {:?}", i + 1, qsos[i].call, r.points, qsos[i].rcvd_exch));
+            }
+        }
+        println!("  points: mine {mine_pts} N1MM {theirs_pts}; {} contacts differ", diff.len());
+        for l in diff.iter().take(10) {
+            println!("    {l}");
+        }
+        println!("  multipliers: mine {} N1MM {flags}; score mine {} N1MM {}", e.score.groups[0].mults, e.score.total, theirs_pts * flags as f64);
+        println!("  Cabrillo: {}", cabrillo::qso_line(d, "VK4SN", &qsos[0]));
+        println!("  Cabrillo: {}", cabrillo::qso_line(d, "VK4SN", &qsos[4]));
+    }
 }
