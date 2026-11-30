@@ -362,9 +362,30 @@
   .band:hover {
     filter: brightness(1.25);
   }
+  /* The band you're on glows, softly pulsing. */
   .band.here {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
+    border-color: var(--accent);
+    box-shadow:
+      0 0 10px 2px color-mix(in srgb, var(--accent) 70%, transparent),
+      inset 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent);
+    animation: glow 2.2s ease-in-out infinite;
+  }
+  .band.here .name {
+    color: var(--accent);
+  }
+  @keyframes glow {
+    50% {
+      box-shadow:
+        0 0 16px 4px color-mix(in srgb, var(--accent) 90%, transparent),
+        inset 0 0 9px color-mix(in srgb, var(--accent) 65%, transparent);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .band.here {
+      animation: none;
+    }
   }
   .key {
     font-size: 0.68rem;

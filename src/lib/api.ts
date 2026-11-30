@@ -273,10 +273,15 @@ function fillView(v: LogView): LogView {
 }
 
 /** Logging a contact: the new row to add at the end, or the whole log. */
-export type Logged = { kind: "row"; row: QsoRow } | { kind: "view"; view: LogView };
+export type Logged =
+  | { kind: "row"; row: QsoRow }
+  | { kind: "delta"; rows: QsoRow[]; score: Score }
+  | { kind: "view"; view: LogView };
 
 /** Editing or deleting a contact: the rows that changed (and any removed), or the whole log. */
-export type Changed = { kind: "rows"; rows: QsoRow[]; removed: number | null } | { kind: "view"; view: LogView };
+export type Changed =
+  | { kind: "rows"; rows: QsoRow[]; removed: number | null; score?: Score }
+  | { kind: "view"; view: LogView };
 
 function fillChanged(c: Changed): Changed {
   return c.kind === "rows" ? { ...c, rows: c.rows.map(fillRow) } : { kind: "view", view: fillView(c.view) };
@@ -287,7 +292,10 @@ export function applyChange(view: LogView, change: Changed): LogView {
   if (change.kind === "view") return change.view;
   const changed = new Map(change.rows.map((r) => [r.id, r]));
   const qsos = view.qsos.filter((q) => q.id !== change.removed).map((q) => changed.get(q.id) ?? q);
-  return { ...view, qsos };
+  // A contact that's new comes at the end, where the newest one belongs.
+  const have = new Set(qsos.map((q) => q.id));
+  for (const r of change.rows) if (!have.has(r.id)) qsos.push(r);
+  return { ...view, qsos, ...(change.score ? { score: change.score } : {}) };
 }
 
 export interface GroupScore {
@@ -731,7 +739,12 @@ export const api = {
     })),
   logQso: (input: QsoInput) =>
     invoke<Logged>("log_qso", { input }).then(
-      (l): Logged => (l.kind === "row" ? { kind: "row", row: fillRow(l.row) } : { kind: "view", view: fillView(l.view) }),
+      (l): Logged =>
+        l.kind === "row"
+          ? { kind: "row", row: fillRow(l.row) }
+          : l.kind === "delta"
+            ? { ...l, rows: l.rows.map(fillRow) }
+            : { kind: "view", view: fillView(l.view) },
     ),
   updateQso: (qso: Qso) => invoke<Changed>("update_qso", { qso }).then(fillChanged),
   deleteQso: (id: number) => invoke<Changed>("delete_qso", { id }).then(fillChanged),

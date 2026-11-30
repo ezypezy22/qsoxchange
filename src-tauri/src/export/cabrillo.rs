@@ -182,7 +182,6 @@ mod tests {
             .split("\r\n")
             .map(|line| {
                 line.split_once(": ")
-                    .map(|(k, v)| (k, v))
                     .unwrap_or((line.trim_end_matches(':'), ""))
             })
             .collect()

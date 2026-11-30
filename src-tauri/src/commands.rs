@@ -97,8 +97,13 @@ impl OpenLog {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Changed {
-    /// Replace these rows (same id), and remove `removed` if set.
-    Rows { rows: Vec<QsoRow>, removed: Option<i64> },
+    /// Replace these rows (same id), and remove `removed` if set. A contest's new score comes with them.
+    Rows {
+        rows: Vec<QsoRow>,
+        removed: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        score: Option<Score>,
+    },
     /// Anything else: the whole log.
     View { view: Box<LogView> },
 }
@@ -224,6 +229,9 @@ pub struct QsoRow {
 pub enum Logged {
     /// The contact is the newest in the log; add this row to the end.
     Row { row: Box<QsoRow> },
+    /// A contest contact, the newest: the new row, any earlier row its scoring changed
+    /// (the station's "can be worked again" time), and the new score.
+    Delta { rows: Vec<QsoRow>, score: Score },
     /// Anything else: the whole log.
     View { view: Box<LogView> },
 }
@@ -948,6 +956,14 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
                 }),
             });
         }
+        if !log.def.general && newest {
+            // A contest contact: only it and what its scoring touched go back, not the whole log.
+            let before = scored_by_id(log, &cty);
+            log.qsos.push(q);
+            log.changed();
+            let (rows, score) = scored_changes(log, &cty, &before, None);
+            return Ok(Logged::Delta { rows, score });
+        }
         log.qsos.push(q);
         log.qsos.sort_by_key(|q| (q.time, q.id));
         log.changed();
@@ -996,6 +1012,7 @@ pub fn update_qso(state: State<AppState>, qso: Qso) -> CmdResult<Changed> {
         log.store.update(&qso)?;
         let cty = state.cty.lock().unwrap();
         let before = first_of_country(log, &cty);
+        let scored_before = (!log.def.general && !moved).then(|| scored_by_id(log, &cty));
         let id = qso.id;
         let slot = log
             .qsos
@@ -1007,6 +1024,10 @@ pub fn update_qso(state: State<AppState>, qso: Qso) -> CmdResult<Changed> {
         log.changed();
         if log.def.general && !moved {
             return Ok(changed_rows(log, &cty, &before, Some(id), None));
+        }
+        if let Some(scored_before) = scored_before {
+            let (rows, score) = scored_changes(log, &cty, &scored_before, Some(id));
+            return Ok(Changed::Rows { rows, removed: None, score: Some(score) });
         }
         Ok(Changed::View {
             view: Box::new(view(log, &cty)),
@@ -1030,7 +1051,40 @@ fn changed_rows(
         .filter(|q| Some(q.id) == edited || before.contains(&q.id) != after.contains(&q.id))
         .map(|q| general_row(cty, q, after.contains(&q.id)))
         .collect();
-    Changed::Rows { rows, removed }
+    Changed::Rows { rows, removed, score: None }
+}
+
+/// A contest log's scoring of each contact, by id, to see afterwards which changed.
+fn scored_by_id(log: &mut OpenLog, cty: &Cty) -> std::collections::HashMap<i64, QsoResult> {
+    log.evaluation(cty);
+    let eval = log.eval.as_ref().unwrap();
+    log.qsos.iter().zip(&eval.results).map(|(q, r)| (q.id, r.clone())).collect()
+}
+
+/// The contacts of a contest log whose scoring changed since `before` (or that are new, or
+/// the `edited` one), with the log's new score: all the UI needs, not the whole log.
+fn scored_changes(
+    log: &mut OpenLog,
+    cty: &Cty,
+    before: &std::collections::HashMap<i64, QsoResult>,
+    edited: Option<i64>,
+) -> (Vec<QsoRow>, Score) {
+    log.evaluation(cty);
+    let eval = log.eval.as_ref().unwrap();
+    let rows = log
+        .qsos
+        .iter()
+        .zip(&eval.results)
+        .filter(|(q, r)| Some(q.id) == edited || before.get(&q.id) != Some(*r))
+        .map(|(q, r)| QsoRow {
+            confirmed: confirmed(q),
+            qso: q.clone(),
+            result: r.clone(),
+            country: None,
+            new_dxcc: false,
+        })
+        .collect();
+    (rows, eval.score.clone())
 }
 
 #[tauri::command]
@@ -1039,15 +1093,16 @@ pub fn delete_qso(state: State<AppState>, id: i64) -> CmdResult<Changed> {
         log.store.delete(id)?;
         let cty = state.cty.lock().unwrap();
         let before = first_of_country(log, &cty);
+        let scored_before = (!log.def.general).then(|| scored_by_id(log, &cty));
         log.qsos.retain(|q| q.id != id);
         log.changed();
         if log.def.general {
             return Ok(changed_rows(log, &cty, &before, None, Some(id)));
         }
-        // A contest log is scored again: other contacts' dupes and multipliers can change.
-        Ok(Changed::View {
-            view: Box::new(view(log, &cty)),
-        })
+        // A contest log is scored again: other contacts' dupes and multipliers can change,
+        // and those rows come back with the new score.
+        let (rows, score) = scored_changes(log, &cty, &scored_before.unwrap_or_default(), None);
+        Ok(Changed::Rows { rows, removed: Some(id), score: Some(score) })
     })
 }
 
@@ -1171,7 +1226,7 @@ pub fn rig_connect(app: AppHandle, state: State<AppState>, config: RigConfig) ->
 // Off the window's main thread: it runs as you type or click, so a slow one mustn't freeze the screen.
 #[tauri::command(async)]
 pub fn rig_tune(state: State<AppState>, hz: u64, mode: Option<String>) -> bool {
-    let kind = state.settings.lock().unwrap().rig.kind.clone();
+    let kind = state.settings.lock().unwrap().rig.kind;
     match kind {
         RigKind::Tci if state.rig.status().connected => {
             // Mode first: some servers move the VFO when the mode changes.
@@ -1708,8 +1763,13 @@ mod tests {
     const CTY: &str = "JA,Japan,339,AS,25,45,36.40,-138.38,-9.0,JA;\nK,United States,291,NA,5,8,37.60,91.87,5.0,K W;\n";
 
     fn general_log(calls: &[&str]) -> OpenLog {
-        let def = contest::load_all(None).0.into_iter().find(|d| d.general).unwrap();
+        log_of("general", calls)
+    }
+
+    fn log_of(contest: &str, calls: &[&str]) -> OpenLog {
+        let def = contest::load_all(None).0.into_iter().find(|d| d.id == contest).unwrap();
         let start = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let def_general = def.general;
         let setup = LogSetup {
             contest_id: def.id.clone(),
             start,
@@ -1726,7 +1786,7 @@ mod tests {
             soapbox: String::new(),
             generic: Default::default(),
         };
-        let dir = std::env::temp_dir().join(format!("qsoxchange-cmd-{}-{}", std::process::id(), calls.join("")));
+        let dir = std::env::temp_dir().join(format!("qsoxchange-cmd-{}-{}-{contest}", std::process::id(), calls.join("")));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.qsodb");
         let db = Database::create(&path).unwrap();
@@ -1740,7 +1800,7 @@ mod tests {
                 time: start + chrono::Duration::minutes(i as i64),
                 call: (*c).into(),
                 band: "20m".into(),
-                mode: "SSB".into(),
+                mode: if def_general { "SSB" } else { "PH" }.into(),
                 freq_khz: None,
                 sent_rst: "59".into(),
                 sent_nr: String::new(),
@@ -1760,12 +1820,55 @@ mod tests {
 
     fn ids(c: &Changed) -> (Vec<(String, bool)>, Option<i64>) {
         match c {
-            Changed::Rows { rows, removed } => (
+            Changed::Rows { rows, removed, .. } => (
                 rows.iter().map(|r| (r.qso.call.clone(), r.new_dxcc)).collect(),
                 *removed,
             ),
             Changed::View { .. } => panic!("expected rows"),
         }
+    }
+
+    #[test]
+    fn a_new_contest_contact_sends_only_what_changed() {
+        let cty = Cty::parse(CTY);
+        let mut log = log_of("cqwpx-ssb", &["JA1AA", "W1AW", "JA1AA"]);
+        // The third contact is a repeat of the first on the same band.
+        let before = scored_by_id(&mut log, &cty);
+        let mut next = log.qsos[0].clone();
+        next.id = 0;
+        next.call = "W1AW".into();
+        next.time += chrono::Duration::minutes(30);
+        let mut all = vec![next];
+        log.store.insert_all(&mut all).unwrap();
+        log.qsos.push(all.remove(0));
+        log.changed();
+        let (rows, score) = scored_changes(&mut log, &cty, &before, None);
+        // Only the new contact comes back: nothing earlier changed.
+        assert_eq!(rows.len(), 1, "{:?}", rows.iter().map(|r| &r.qso.call).collect::<Vec<_>>());
+        assert!(rows[0].result.dupe);
+        // The earlier rows with the changes applied are what a whole new scoring gives.
+        let fresh = log.evaluation(&cty).clone();
+        for (q, r) in log.qsos.iter().zip(&fresh.results) {
+            let sent = rows.iter().find(|row| row.qso.id == q.id).map(|row| &row.result).or(before.get(&q.id));
+            assert_eq!(sent, Some(r), "{}", q.call);
+        }
+        assert_eq!(score.qsos, fresh.score.qsos);
+        assert_eq!(score.total, fresh.score.total);
+    }
+
+    #[test]
+    fn deleting_a_contest_contact_sends_the_contacts_it_changed() {
+        let cty = Cty::parse(CTY);
+        // The second JA1AA is a dupe; deleting the first makes it count.
+        let mut log = log_of("cqwpx-ssb", &["JA1AA", "JA1AA"]);
+        let before = scored_by_id(&mut log, &cty);
+        let first = log.qsos[0].id;
+        log.qsos.retain(|q| q.id != first);
+        log.changed();
+        let (rows, score) = scored_changes(&mut log, &cty, &before, None);
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].result.dupe);
+        assert_eq!(score.qsos, 1);
     }
 
     #[test]

@@ -194,7 +194,7 @@ fn arrl_dx_from_australia() {
     // CT (20m), CT (40m), ON, MD, DC = 5; the W6 with power has no state.
     assert_eq!(e.score.groups[0].mults, 5);
     assert!(e.results[7].warning.as_deref().unwrap().contains("state or province"));
-    assert!(e.results[1].new_mult == false && e.results[2].new_mult);
+    assert!(!e.results[1].new_mult && e.results[2].new_mult);
     // Seven contacts count: W1 W2 W3 VE3 W4 W5 W6.
     assert_eq!(e.score.total, 7.0 * 3.0 * 5.0);
 }
@@ -455,4 +455,30 @@ fn cqwpx_points_double_on_the_low_bands_and_prefixes_count_once() {
     let e = run(&d, &na, &[qso(1, 1, "VE3ABC", "20m", "PH", "", ""), qso(2, 2, "VE3ABC", "40m", "PH", "", ""), qso(3, 3, "K1ABC", "20m", "PH", "", "")]);
     let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
     assert_eq!(points, [2.0, 4.0, 1.0]);
+}
+
+/// Timing of scoring a big log, as happens when a contact is logged or while typing a
+/// call. Run with `QSOX_CTY=cty.csv cargo test --release timing -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn timing_of_scoring() {
+    let Ok(cty) = std::env::var("QSOX_CTY") else { return };
+    let cty = Cty::load(std::path::Path::new(&cty));
+    let calls = ["JA1ABC", "DL1ABC", "W1AW", "VK2XYZ", "ZL1ABC", "G3ABC", "PY2ABC", "ZS6XYZ", "VE3ABC", "K5ZD", "OK1ABC", "UA3ABC"];
+    for (id, n) in [("cqww-ssb", 2_000), ("cqwpx-ssb", 20_000), ("oceania-dx-ssb", 20_000)] {
+        let d = def(id);
+        let s = setup(id, "VK3AAA", "30");
+        let qsos: Vec<Qso> = (0..n)
+            .map(|i| qso(i as i64 + 1, i as i64 / 10, &format!("{}{}", &calls[i % calls.len()][..calls[i % calls.len()].len() - 1], char::from(b'A' + (i / calls.len() % 26) as u8)), ["20m", "40m", "15m", "10m"][i % 4], "PH", "30", "14"))
+            .collect();
+        let t = std::time::Instant::now();
+        let e = evaluate(&d, &s, &qsos, &cty);
+        let full = t.elapsed();
+        let t = std::time::Instant::now();
+        let mut draft = qsos[0].clone();
+        draft.id = -1;
+        draft.call = "JA9ZZZ".into();
+        let _ = super::engine::check(&d, &s, &qsos, &draft, &cty);
+        println!("{id}: {n} contacts: score {:.0}; evaluate {:?}; check (per keystroke) {:?}", e.score.total, full, t.elapsed());
+    }
 }

@@ -9,6 +9,19 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- An **accent colour slider** in the title bar: drag to change the colour of the
+  interface from amber to any colour, double-click to go back to amber. It's kept
+  between runs and followed by pop-out windows.
+- In the Conditions tile, the band you're on now **glows** and gently pulses.
+
+### Changed
+
+- Logging, editing or deleting a contact in a contest no longer sends the whole log back
+  to the screen: only the contact and any contacts whose dupe, multiplier or "work again"
+  status changed come back, with the new score. A long contest log stays quick to the end.
+
 ## [26.11.7] - 2026-11-29
 
 ### Added

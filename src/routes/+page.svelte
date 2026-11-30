@@ -52,7 +52,7 @@
   import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
   import CabrilloDialog from "$lib/components/CabrilloDialog.svelte";
   import AboutDialog from "$lib/components/AboutDialog.svelte";
-  import { setTheme, theme } from "$lib/theme.svelte";
+  import { setHue, setTheme, theme } from "$lib/theme.svelte";
   import AdifDialog from "$lib/components/AdifDialog.svelte";
   import Brand from "$lib/components/Brand.svelte";
   import Clock from "$lib/components/Clock.svelte";
@@ -604,6 +604,8 @@
     const logged = await api.logQso(input);
     if (logged.kind === "view") {
       setView(logged.view);
+    } else if (logged.kind === "delta") {
+      if (view) setView(applyChange(view, { kind: "rows", rows: logged.rows, removed: null, score: logged.score }));
     } else if (view) {
       // A general log sends just the new contact, the newest in the log.
       setView({ ...view, qsos: [...view.qsos, logged.row] });
@@ -777,6 +779,18 @@
       {/if}
     </div>
     <div class="readout clock"><Clock /></div>
+    <div class="hue" title="Accent colour: drag to choose, double-click to go back to amber">
+      <input
+        type="range"
+        min="0"
+        max="360"
+        step="1"
+        value={theme.hue ?? 35}
+        aria-label="Accent colour"
+        oninput={(e) => setHue(Number(e.currentTarget.value))}
+        ondblclick={() => setHue(null)}
+      />
+    </div>
     <button
       class="theme-toggle"
       onclick={() => setTheme(theme.mode === "dark" ? "light" : "dark")}
@@ -1215,6 +1229,34 @@
     font-size: 0.75rem;
     font-weight: 700;
     letter-spacing: 0.06em;
+  }
+  .hue input {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 92px;
+    height: 10px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: linear-gradient(to right, hsl(0 90% 55%), hsl(60 90% 55%), hsl(120 70% 45%), hsl(180 80% 45%), hsl(240 85% 62%), hsl(300 80% 55%), hsl(360 90% 55%));
+    cursor: pointer;
+  }
+  .hue input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--fg);
+    background: var(--accent);
+    box-shadow: 0 0 4px rgb(0 0 0 / 0.6);
+  }
+  .hue input::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid var(--fg);
+    background: var(--accent);
   }
   .theme-toggle {
     display: flex;
