@@ -1,3 +1,4 @@
+use crate::lock::LockExt;
 use crate::cluster::{Cluster, ClusterConfig, ClusterStatus, Spot};
 use crate::contest::def::ExchField;
 use crate::contest::engine::{self, Evaluation, QsoResult, Score};
@@ -186,8 +187,7 @@ impl AppState {
 
     fn find_contest(&self, id: &str) -> CmdResult<ContestDef> {
         self.contests
-            .lock()
-            .unwrap()
+            .guard()
             .iter()
             .find(|d| d.id == id)
             .cloned()
@@ -200,7 +200,7 @@ impl AppState {
     }
 
     fn remember_database(&self, path: &Path) {
-        let mut s = self.settings.lock().unwrap();
+        let mut s = self.settings.guard();
         s.database = Some(path.display().to_string());
         let _ = s.save(&self.settings_path);
     }
@@ -542,7 +542,7 @@ fn draft_qso(log: &OpenLog, input: &QsoInput) -> Qso {
 }
 
 fn with_log<T>(state: &AppState, f: impl FnOnce(&mut OpenLog) -> CmdResult<T>) -> CmdResult<T> {
-    let mut guard = state.log.lock().unwrap();
+    let mut guard = state.log.guard();
     let log = guard.as_mut().ok_or("No log is open")?;
     f(log)
 }
@@ -550,8 +550,8 @@ fn with_log<T>(state: &AppState, f: impl FnOnce(&mut OpenLog) -> CmdResult<T>) -
 #[tauri::command]
 pub fn list_contests(state: State<AppState>) -> ContestList {
     let (defs, errors) = state.load_contests();
-    *state.contests.lock().unwrap() = defs.clone();
-    *state.contest_errors.lock().unwrap() = errors.clone();
+    *state.contests.guard() = defs.clone();
+    *state.contest_errors.guard() = errors.clone();
     ContestList {
         contests: defs,
         errors,
@@ -561,15 +561,15 @@ pub fn list_contests(state: State<AppState>) -> ContestList {
 
 #[tauri::command]
 pub fn get_settings(state: State<AppState>) -> Settings {
-    state.settings.lock().unwrap().clone()
+    state.settings.guard().clone()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
     // New settings, perhaps a new token: Club Log may be tried again.
     clublog::reset_refused();
     settings.save(&state.settings_path)?;
-    *state.settings.lock().unwrap() = settings;
+    *state.settings.guard() = settings;
     Ok(())
 }
 
@@ -579,11 +579,11 @@ fn start_log(state: &AppState, db: &Database, id: i64) -> CmdResult<LogView> {
     let def = state.contest_for(&setup)?;
     let qsos = store.qsos()?;
     let mut log = OpenLog::new(db.path().to_path_buf(), id, name, store, setup, def, qsos);
-    let cty = state.cty.lock().unwrap();
+    let cty = state.cty.guard();
     log.fill_in_countries(&cty)?;
     let v = view(&mut log, &cty);
     drop(cty);
-    *state.log.lock().unwrap() = Some(log);
+    *state.log.guard() = Some(log);
     Ok(v)
 }
 
@@ -607,8 +607,8 @@ fn default_database_path(state: &AppState) -> PathBuf {
 }
 
 fn database_state_of(state: &AppState) -> CmdResult<DatabaseState> {
-    let db = state.database.lock().unwrap();
-    let settings = state.settings.lock().unwrap();
+    let db = state.database.guard();
+    let settings = state.settings.guard();
     Ok(DatabaseState {
         path: db.as_ref().map(|d| d.path().display().to_string()),
         logs: db.as_ref().map(|d| d.logs()).transpose()?.unwrap_or_default(),
@@ -625,39 +625,41 @@ pub fn database_status(state: State<AppState>) -> CmdResult<DatabaseState> {
 
 /// Open the database at `path` (the default place if none), making it first if
 /// `create` is set and there isn't one. Any log open is closed.
-#[tauri::command]
+// These do real work (files, the database, scoring a whole log), so they run off the window's
+// main thread: it stays responsive while a big log opens, imports or exports.
+#[tauri::command(async)]
 pub fn database_open(state: State<AppState>, path: Option<String>, create: bool) -> CmdResult<DatabaseState> {
     let path = path.map(PathBuf::from).unwrap_or_else(|| default_database_path(&state));
     let db = if create && !path.exists() { Database::create(&path)? } else { Database::open(&path)? };
-    *state.log.lock().unwrap() = None;
-    *state.database.lock().unwrap() = Some(db);
+    *state.log.guard() = None;
+    *state.database.guard() = Some(db);
     state.remember_database(&path);
     database_state_of(&state)
 }
 
 /// A new log in the open database, opened.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn log_create(state: State<AppState>, name: String, setup: LogSetup) -> CmdResult<LogView> {
     state.contest_for(&setup)?;
-    let guard = state.database.lock().unwrap();
+    let guard = state.database.guard();
     let db = guard.as_ref().ok_or("Open your database first")?;
     let id = db.create_log(&name, &setup)?;
     start_log(&state, db, id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn log_open(state: State<AppState>, id: i64) -> CmdResult<LogView> {
-    let guard = state.database.lock().unwrap();
+    let guard = state.database.guard();
     let db = guard.as_ref().ok_or("Open your database first")?;
     start_log(&state, db, id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn log_rename(state: State<AppState>, id: i64, name: String) -> CmdResult<Vec<LogInfo>> {
-    let guard = state.database.lock().unwrap();
+    let guard = state.database.guard();
     let db = guard.as_ref().ok_or("Open your database first")?;
     db.rename_log(id, &name)?;
-    if let Some(log) = state.log.lock().unwrap().as_mut().filter(|l| l.log_id == id) {
+    if let Some(log) = state.log.guard().as_mut().filter(|l| l.log_id == id) {
         log.name = name.trim().to_string();
     }
     db.logs()
@@ -665,12 +667,12 @@ pub fn log_rename(state: State<AppState>, id: i64, name: String) -> CmdResult<Ve
 
 /// Take a log out of the list; its contacts stay in the file. If it's the one
 /// being worked on, it's closed.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn log_delete(state: State<AppState>, id: i64) -> CmdResult<Vec<LogInfo>> {
-    let guard = state.database.lock().unwrap();
+    let guard = state.database.guard();
     let db = guard.as_ref().ok_or("Open your database first")?;
     db.delete_log(id)?;
-    let mut open = state.log.lock().unwrap();
+    let mut open = state.log.guard();
     if open.as_ref().is_some_and(|l| l.log_id == id) {
         *open = None;
     }
@@ -686,10 +688,10 @@ pub struct Imported {
 
 /// Add a single-log `.qsox` file (or an OpenVKCL `.ovkcl` log) to the open
 /// database as a new log. The file is left exactly as it was.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn log_import(state: State<AppState>, path: String) -> CmdResult<Imported> {
     let (id, name) = {
-        let mut guard = state.database.lock().unwrap();
+        let mut guard = state.database.guard();
         let db = guard.as_mut().ok_or("Open your database first")?;
         db.import_file(Path::new(&path), |setup| {
             state
@@ -699,7 +701,7 @@ pub fn log_import(state: State<AppState>, path: String) -> CmdResult<Imported> {
     };
     {
         // The last log from before databases is now in it: stop offering it.
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.settings.guard();
         if s.last_log.as_deref() == Some(path.as_str()) {
             s.last_log = None;
             let _ = s.save(&state.settings_path);
@@ -741,7 +743,7 @@ fn log_from_records(
         format!("This isn't a log of a contest QSOXchange knows.{named} Make a log yourself and use Import ADIF.")
     })?;
     let start = import::start_of(def, records).ok_or("The contacts have no date and time")?;
-    let mut station = state.settings.lock().unwrap().station.clone();
+    let mut station = state.settings.guard().station.clone();
     if let Some(call) = call.or_else(|| import::station_call(records)) {
         station.callsign = call;
     }
@@ -753,8 +755,7 @@ fn log_from_records(
         contest::def::NumberRules::CqZone => zone.unwrap_or_else(|| {
             state
                 .cty
-                .lock()
-                .unwrap()
+                .guard()
                 .lookup(&station.callsign)
                 .map(|c| c.cqz.to_string())
                 .unwrap_or_default()
@@ -776,7 +777,7 @@ fn log_from_records(
     };
     let name = format!("{} {}", def.name, start.format("%Y-%m-%d"));
     let contest = def.name.clone();
-    let guard = state.database.lock().unwrap();
+    let guard = state.database.guard();
     let db = guard.as_ref().ok_or("Open your database first")?;
     let id = db.create_log(&name, &setup)?;
     start_log(state, db, id)?;
@@ -793,7 +794,7 @@ fn log_from_records(
 
 /// Make a new log from an ADIF file written by a contest logger such as N1MM+: the
 /// contest, your callsign and the start are read from the file, and the contacts added.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn log_import_adif(state: State<AppState>, path: String) -> CmdResult<ImportedAdif> {
     let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     let records = import::parse(&bytes);
@@ -821,7 +822,7 @@ pub struct ImportedN1mm {
 
 /// Make a log for each contest in an N1MM+ database (`.s3db`). The file is read from a copy
 /// and left exactly as it was.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn log_import_n1mm(state: State<AppState>, path: String) -> CmdResult<ImportedN1mm> {
     let contests = n1mm::read(Path::new(&path), &std::env::temp_dir())?;
     let mut logs = Vec::new();
@@ -848,20 +849,20 @@ pub fn log_import_n1mm(state: State<AppState>, path: String) -> CmdResult<Import
 /// The log the system asked QSOXchange to open, if any, once.
 #[tauri::command]
 pub fn take_pending_open(state: State<AppState>) -> Option<String> {
-    state.pending_open.lock().unwrap().take()
+    state.pending_open.guard().take()
 }
 
 #[tauri::command]
 pub fn close_log(state: State<AppState>) {
-    *state.log.lock().unwrap() = None;
+    *state.log.guard() = None;
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_log(state: State<AppState>) -> Option<LogView> {
-    state.log.lock().unwrap().as_mut().map(|l| view(l, &state.cty.lock().unwrap()))
+    state.log.guard().as_mut().map(|l| view(l, &state.cty.guard()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_setup(state: State<AppState>, setup: LogSetup) -> CmdResult<LogView> {
     let def = state.contest_for(&setup)?;
     with_log(&state, |log| {
@@ -869,7 +870,7 @@ pub fn update_setup(state: State<AppState>, setup: LogSetup) -> CmdResult<LogVie
         log.setup = setup;
         log.def = def;
         log.changed();
-        Ok(view(log, &state.cty.lock().unwrap()))
+        Ok(view(log, &state.cty.guard()))
     })
 }
 
@@ -907,7 +908,7 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
             .rev()
             .find(|q| q.call == call && !q.details.name.is_empty())
             .map(|q| q.details.name.clone());
-        let cty = state.cty.lock().unwrap();
+        let cty = state.cty.guard();
         let (result, results, dx) = if log.def.general {
             // Nothing to score: skip evaluating what could be a very long log.
             let dx = (!call.is_empty()).then(|| dx_check(log, &cty, &draft)).flatten();
@@ -947,7 +948,7 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdResult<Logged> {
     with_log(&state, |log| {
         if !callsign::is_plausible(&input.call) {
@@ -963,13 +964,13 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
         }
         let mut q = draft_qso(log, &input);
         if log.def.general {
-            q.details.dxcc = state.cty.lock().unwrap().lookup(&q.call).map(|c| c.dxcc);
+            q.details.dxcc = state.cty.guard().lookup(&q.call).map(|c| c.dxcc);
         }
         q.id = log.store.insert(&q)?;
-        let clublog = state.settings.lock().unwrap().clublog.clone();
+        let clublog = state.settings.guard().clublog.clone();
         // Without an API key Club Log refuses every contact: don't try (Settings says why).
         if clublog.realtime && clublog.ready() {
-            let text = adif::render(&log.def, &log.setup, std::slice::from_ref(&q), &state.cty.lock().unwrap(), VERSION);
+            let text = adif::render(&log.def, &log.setup, std::slice::from_ref(&q), &state.cty.guard(), VERSION);
             let record = text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string();
             let call = q.call.clone();
             tauri::async_runtime::spawn(async move {
@@ -978,7 +979,7 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
                 }
             });
         }
-        let rig = state.settings.lock().unwrap().rig.clone();
+        let rig = state.settings.guard().rig.clone();
         if rig.spots
             && let Some(khz) = q.freq_khz
         {
@@ -991,7 +992,7 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
                 _ => {}
             }
         }
-        let cty = state.cty.lock().unwrap();
+        let cty = state.cty.guard();
         // A general log's other rows only change if this contact goes before
         // them (a time entered by hand), which can move a country's NEW badge.
         let newest = log.qsos.last().is_none_or(|last| (last.time, last.id) < (q.time, q.id));
@@ -1027,7 +1028,7 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_qso(state: State<AppState>, qso: Qso) -> CmdResult<Changed> {
     with_log(&state, |log| {
         let mut qso = qso;
@@ -1058,7 +1059,7 @@ pub fn update_qso(state: State<AppState>, qso: Qso) -> CmdResult<Changed> {
                 qso.details.adif.remove(k);
             }
             qso.details.dxcc = if log.def.general {
-                state.cty.lock().unwrap().lookup(&qso.call).map(|c| c.dxcc)
+                state.cty.guard().lookup(&qso.call).map(|c| c.dxcc)
             } else {
                 None
             };
@@ -1066,7 +1067,7 @@ pub fn update_qso(state: State<AppState>, qso: Qso) -> CmdResult<Changed> {
         // A new time can move the contact, so only an edit in place sends just rows.
         let moved = stored.time != qso.time;
         log.store.update(&qso)?;
-        let cty = state.cty.lock().unwrap();
+        let cty = state.cty.guard();
         let before = first_of_country(log, &cty);
         let scored_before = (!log.def.general && !moved).then(|| scored_by_id(log, &cty));
         let id = qso.id;
@@ -1143,11 +1144,11 @@ fn scored_changes(
     (rows, eval.score.clone())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_qso(state: State<AppState>, id: i64) -> CmdResult<Changed> {
     with_log(&state, |log| {
         log.store.delete(id)?;
-        let cty = state.cty.lock().unwrap();
+        let cty = state.cty.guard();
         let before = first_of_country(log, &cty);
         let scored_before = (!log.def.general).then(|| scored_by_id(log, &cty));
         log.qsos.retain(|q| q.id != id);
@@ -1162,18 +1163,18 @@ pub fn delete_qso(state: State<AppState>, id: i64) -> CmdResult<Changed> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cabrillo_text(state: State<AppState>) -> CmdResult<String> {
     with_log(&state, |log| {
         if log.def.general {
             return Err("General logs have no contest entry to export".into());
         }
-        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &state.cty.lock().unwrap());
+        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &state.cty.guard());
         Ok(cabrillo::render(&log.def, &log.setup, &log.qsos, &eval.score, VERSION))
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_cabrillo(state: State<AppState>, path: String) -> CmdResult<()> {
     let text = cabrillo_text(state)?;
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
@@ -1184,7 +1185,7 @@ fn in_range(t: DateTime<Utc>, from: Option<DateTime<Utc>>, to: Option<DateTime<U
 }
 
 /// Export contacts from `from` to `to` (inclusive; either may be open), returning how many.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_adif(
     state: State<AppState>,
     path: String,
@@ -1193,7 +1194,7 @@ pub fn export_adif(
 ) -> CmdResult<usize> {
     let (text, n) = with_log(&state, |log| {
         let qsos: Vec<Qso> = log.qsos.iter().filter(|q| in_range(q.time, from, to)).cloned().collect();
-        let cty = state.cty.lock().unwrap();
+        let cty = state.cty.guard();
         Ok((adif::render(&log.def, &log.setup, &qsos, &cty, VERSION), qsos.len()))
     })?;
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))?;
@@ -1204,7 +1205,7 @@ pub fn export_adif(
 #[tauri::command]
 pub async fn clublog_upload(state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<String> {
     let text = with_log(&state, |log| {
-        Ok(adif::render(&log.def, &log.setup, &log.qsos, &state.cty.lock().unwrap(), VERSION))
+        Ok(adif::render(&log.def, &log.setup, &log.qsos, &state.cty.guard(), VERSION))
     })?;
     clublog::send_log(&config, text).await
 }
@@ -1223,7 +1224,7 @@ pub async fn clublog_sync(state: State<'_, AppState>, config: ClubLogConfig) -> 
 }
 
 /// Add the contacts in an ADIF file to the open log, skipping ones already in it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_adif(
     state: State<AppState>,
     path: String,
@@ -1238,7 +1239,7 @@ pub fn import_adif(
     with_log(&state, |log| {
         let (mut qsos, summary) = import::select(&records, &log.def, &log.setup, &log.qsos, from, to);
         if log.def.general {
-            let cty = state.cty.lock().unwrap();
+            let cty = state.cty.guard();
             for q in qsos.iter_mut().filter(|q| q.details.dxcc.is_none()) {
                 q.details.dxcc = cty.lookup(&q.call).map(|c| c.dxcc);
             }
@@ -1249,18 +1250,18 @@ pub fn import_adif(
         log.changed();
         Ok(ImportResult {
             summary,
-            view: view(log, &state.cty.lock().unwrap()),
+            view: view(log, &state.cty.guard()),
         })
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_score_sheet(state: State<AppState>, path: String) -> CmdResult<()> {
     let text = with_log(&state, |log| {
         if log.def.general {
             return Err("General logs have no contest entry to export".into());
         }
-        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &state.cty.lock().unwrap());
+        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &state.cty.guard());
         Ok(scoresheet::render(&log.def, &log.setup, &log.qsos, &eval))
     })?;
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
@@ -1269,7 +1270,7 @@ pub fn export_score_sheet(state: State<AppState>, path: String) -> CmdResult<()>
 #[tauri::command]
 pub fn rig_connect(app: AppHandle, state: State<AppState>, config: RigConfig) -> CmdResult<()> {
     {
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.settings.guard();
         s.rig = config.clone();
         s.save(&state.settings_path)?;
     }
@@ -1282,7 +1283,7 @@ pub fn rig_connect(app: AppHandle, state: State<AppState>, config: RigConfig) ->
 // Off the window's main thread: it runs as you type or click, so a slow one mustn't freeze the screen.
 #[tauri::command(async)]
 pub fn rig_tune(state: State<AppState>, hz: u64, mode: Option<String>) -> bool {
-    let kind = state.settings.lock().unwrap().rig.kind;
+    let kind = state.settings.guard().rig.kind;
     match kind {
         RigKind::Tci if state.rig.status().connected => {
             // Mode first: some servers move the VFO when the mode changes.
@@ -1333,7 +1334,7 @@ pub fn keyer_play(app: AppHandle, state: State<AppState>, file: String) -> CmdRe
     if file.trim().is_empty() {
         return Err("No recording for this key yet: record one with Ctrl+Shift and the F-key".into());
     }
-    let cfg = state.settings.lock().unwrap().keyer.clone();
+    let cfg = state.settings.guard().keyer.clone();
     let path = keyer::resolve(&state.voice_dir, &file);
     state.keyer.play(app, state.rig.clone(), cfg, path);
     Ok(())
@@ -1348,7 +1349,7 @@ pub fn keyer_stop(state: State<AppState>) {
 /// Record a message from the microphone into `file` in the voice folder, until stopped.
 #[tauri::command]
 pub fn keyer_record(app: AppHandle, state: State<AppState>, file: String) -> CmdResult<()> {
-    let cfg = state.settings.lock().unwrap().keyer.clone();
+    let cfg = state.settings.guard().keyer.clone();
     state.keyer.record(app, cfg, keyer::resolve(&state.voice_dir, &file));
     Ok(())
 }
@@ -1376,7 +1377,7 @@ pub fn app_version() -> &'static str {
 
 fn scp_status_of(state: &AppState) -> ScpStatus {
     ScpStatus {
-        count: state.scp.lock().unwrap().len(),
+        count: state.scp.guard().len(),
         path: state.scp_path.display().to_string(),
         updated: std::fs::metadata(&state.scp_path)
             .and_then(|m| m.modified())
@@ -1395,7 +1396,7 @@ fn install_scp(state: &AppState, text: &str) -> CmdResult<ScpStatus> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     std::fs::write(&state.scp_path, text).map_err(|e| format!("{}: {e}", state.scp_path.display()))?;
-    *state.scp.lock().unwrap() = db;
+    *state.scp.guard() = db;
     Ok(scp_status_of(state))
 }
 
@@ -1420,7 +1421,7 @@ pub async fn scp_download(state: State<'_, AppState>) -> CmdResult<ScpStatus> {
     install_scp(&state, &text)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn scp_import(state: State<AppState>, path: String) -> CmdResult<ScpStatus> {
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
     install_scp(&state, &text)
@@ -1430,21 +1431,17 @@ pub fn scp_import(state: State<AppState>, path: String) -> CmdResult<ScpStatus> 
 // Off the window's main thread: it runs as you type or click, so a slow one mustn't freeze the screen.
 #[tauri::command(async)]
 pub fn scp_lookup(state: State<AppState>, partial: String) -> ScpMatches {
-    let log_calls: Vec<String> = state
-        .log
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|l| l.qsos.iter().map(|q| q.call.clone()).collect())
-        .unwrap_or_default();
-    let db = state.scp.lock().unwrap();
-    let sources = db.calls().iter().chain(log_calls.iter()).map(String::as_str);
+    // The log's calls are borrowed, not copied: this runs as you type, over a log that can hold thousands.
+    let log = state.log.guard();
+    let db = state.scp.guard();
+    let log_calls = log.as_ref().into_iter().flat_map(|l| l.qsos.iter().map(|q| q.call.as_str()));
+    let sources = db.calls().iter().map(String::as_str).chain(log_calls);
     scp::lookup(&partial, sources, 30)
 }
 
 fn cty_status_of(state: &AppState) -> CtyStatus {
     CtyStatus {
-        count: state.cty.lock().unwrap().len(),
+        count: state.cty.guard().len(),
         path: state.cty_path.display().to_string(),
         updated: std::fs::metadata(&state.cty_path)
             .and_then(|m| m.modified())
@@ -1463,11 +1460,11 @@ fn install_cty(state: &AppState, text: &str) -> CmdResult<CtyStatus> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     std::fs::write(&state.cty_path, text).map_err(|e| format!("{}: {e}", state.cty_path.display()))?;
-    *state.cty.lock().unwrap() = cty;
-    if let Some(log) = state.log.lock().unwrap().as_mut() {
+    *state.cty.guard() = cty;
+    if let Some(log) = state.log.guard().as_mut() {
         // Contests that score by country change with the file.
         log.changed();
-        log.fill_in_countries(&state.cty.lock().unwrap())?;
+        log.fill_in_countries(&state.cty.guard())?;
     }
     Ok(cty_status_of(state))
 }
@@ -1493,7 +1490,7 @@ pub async fn cty_download(state: State<'_, AppState>) -> CmdResult<CtyStatus> {
     install_cty(&state, &text)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cty_import(state: State<AppState>, path: String) -> CmdResult<CtyStatus> {
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
     install_cty(&state, &text)
@@ -1525,9 +1522,9 @@ fn dxped_updated(state: &AppState) -> Option<DateTime<Utc>> {
 
 #[tauri::command]
 pub fn dxped_status(state: State<AppState>) -> DxpedStatus {
-    let cty = state.cty.lock().unwrap();
+    let cty = state.cty.guard();
     DxpedStatus {
-        list: dxped::current(&state.dxpeditions.lock().unwrap(), Utc::now().date_naive(), DXPED_AHEAD_DAYS)
+        list: dxped::current(&state.dxpeditions.guard(), Utc::now().date_naive(), DXPED_AHEAD_DAYS)
             .into_iter()
             .map(|d| {
                 let dxcc = d.calls.iter().chain([&d.call]).find_map(|c| cty.lookup(c)).map(|c| c.dxcc);
@@ -1560,7 +1557,7 @@ pub async fn refresh_dxpeditions(state: &AppState) -> CmdResult<()> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     std::fs::write(&state.dxped_path, &bytes).map_err(|e| format!("{}: {e}", state.dxped_path.display()))?;
-    *state.dxpeditions.lock().unwrap() = list;
+    *state.dxpeditions.guard() = list;
     Ok(())
 }
 
@@ -1591,7 +1588,7 @@ fn conditions_fetched(state: &AppState) -> Option<DateTime<Utc>> {
 
 #[tauri::command]
 pub fn conditions_status(state: State<AppState>) -> ConditionsStatus {
-    ConditionsStatus { conditions: state.conditions.lock().unwrap().clone(), fetched: conditions_fetched(&state) }
+    ConditionsStatus { conditions: state.conditions.guard().clone(), fetched: conditions_fetched(&state) }
 }
 
 /// Download the propagation feed again, keep it and start using it.
@@ -1613,7 +1610,7 @@ pub async fn refresh_conditions(state: &AppState) -> CmdResult<()> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     std::fs::write(&state.conditions_path, &bytes).map_err(|e| format!("{}: {e}", state.conditions_path.display()))?;
-    *state.conditions.lock().unwrap() = Some(parsed);
+    *state.conditions.guard() = Some(parsed);
     Ok(())
 }
 
@@ -1647,7 +1644,7 @@ pub async fn qrz_sync(state: State<'_, AppState>, key: String) -> CmdResult<Sync
 
 /// Mark the contacts an ADIF file confirms (e.g. lotwreport.adi, or a log
 /// downloaded from Club Log or QRZ) as confirmed. Nothing is added.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_confirmations(state: State<AppState>, path: String) -> CmdResult<SyncResult> {
     let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     let records = import::parse(&bytes);
@@ -1670,7 +1667,7 @@ fn merge_confirmations(state: &AppState, records: &[import::Record]) -> CmdResul
         log.changed();
         Ok(SyncResult {
             summary,
-            view: view(log, &state.cty.lock().unwrap()),
+            view: view(log, &state.cty.guard()),
         })
     })
 }
@@ -1679,14 +1676,14 @@ fn merge_confirmations(state: &AppState, records: &[import::Record]) -> CmdResul
 /// gives no coordinates for a station.
 #[tauri::command]
 pub fn call_place(state: State<AppState>, call: String) -> Option<Place> {
-    let cty = state.cty.lock().unwrap();
+    let cty = state.cty.guard();
     let c = cty.lookup(&call)?;
     cty.coords(c.dxcc).map(|(lat, lon)| Place { country: c.country, lat, lon })
 }
 
 #[tauri::command]
 pub async fn qrz_lookup(state: State<'_, AppState>, call: String) -> CmdResult<Option<QrzInfo>> {
-    let cfg = state.settings.lock().unwrap().qrz.clone();
+    let cfg = state.settings.guard().qrz.clone();
     if !cfg.enabled || !callsign::is_plausible(&call) {
         return Ok(None);
     }
@@ -1703,7 +1700,7 @@ pub fn cluster_login(settings: &Settings) -> String {
 #[tauri::command]
 pub fn cluster_connect(app: AppHandle, state: State<AppState>, config: ClusterConfig) -> CmdResult<ClusterStatus> {
     let login = {
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.settings.guard();
         s.cluster = config.clone();
         s.save(&state.settings_path)?;
         cluster_login(&s)
@@ -1730,7 +1727,7 @@ pub fn cluster_spots(state: State<AppState>) -> Vec<Spot> {
 }
 
 fn code_lists_of(state: &AppState) -> Vec<CodeListStatus> {
-    let contests = state.contests.lock().unwrap();
+    let contests = state.contests.guard();
     let mut lists: Vec<CodeListStatus> = Vec::new();
     for d in contests.iter() {
         let Some(list) = &d.number_list else { continue };
@@ -1762,7 +1759,7 @@ fn code_lists_of(state: &AppState) -> Vec<CodeListStatus> {
 fn install_code_list(state: &AppState, file: &str, bytes: &[u8]) -> CmdResult<Vec<CodeListStatus>> {
     contest::codes::install(&state.config_dir, file, bytes)?;
     let (defs, errors) = state.load_contests();
-    if let Some(log) = state.log.lock().unwrap().as_mut()
+    if let Some(log) = state.log.guard().as_mut()
         && let Some(fresh) = defs.iter().find(|d| d.id == log.def.id)
     {
         log.def.number_names = fresh.number_names.clone();
@@ -1770,8 +1767,8 @@ fn install_code_list(state: &AppState, file: &str, bytes: &[u8]) -> CmdResult<Ve
         // Codes now on (or off) the list change what counts as a multiplier.
         log.changed();
     }
-    *state.contests.lock().unwrap() = defs;
-    *state.contest_errors.lock().unwrap() = errors;
+    *state.contests.guard() = defs;
+    *state.contest_errors.guard() = errors;
     Ok(code_lists_of(state))
 }
 
@@ -1804,7 +1801,7 @@ pub async fn code_list_download(state: State<'_, AppState>, file: String) -> Cmd
 }
 
 /// Use the file at `path` as the code list `file`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn code_list_import(state: State<AppState>, file: String, path: String) -> CmdResult<Vec<CodeListStatus>> {
     let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     install_code_list(&state, &file, &bytes)

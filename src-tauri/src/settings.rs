@@ -35,18 +35,87 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The saved settings, or the defaults if there are none. A file that can't be read
+    /// (damaged by a crash or edited by hand) is kept beside it as `.bad` rather than
+    /// written over, so nothing is lost silently.
     pub fn load(path: &Path) -> Settings {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Settings::default();
+        };
+        serde_json::from_str(&text).unwrap_or_else(|_| {
+            let _ = std::fs::copy(path, path.with_extension("json.bad"));
+            Settings::default()
+        })
     }
 
+    /// Saved whole or not at all: written beside the file and moved into place, so a crash
+    /// part way can't leave half a file. It holds passwords and tokens, so only you can read it.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| e.to_string())
+        let tmp = path.with_extension("json.tmp");
+        write_private(&tmp, text.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{}: {e}", path.display())
+        })
+    }
+}
+
+/// Write a file only its owner can read (on Windows, the user's own folder already is).
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("qsoxchange-settings-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn saves_whole_and_privately() {
+        let dir = scratch("save");
+        let path = dir.join("settings.json");
+        let mut s = Settings::default();
+        s.station.callsign = "VK2YI".into();
+        s.save(&path).unwrap();
+        s.station.callsign = "VK3AAA".into();
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).station.callsign, "VK3AAA");
+        // Nothing is left beside it, and only its owner can read it.
+        assert!(!path.with_extension("json.tmp").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keeps_a_damaged_file_instead_of_losing_it() {
+        let dir = scratch("bad");
+        let path = dir.join("settings.json");
+        std::fs::write(&path, "{ half a file").unwrap();
+        assert_eq!(Settings::load(&path).station.callsign, "");
+        assert_eq!(std::fs::read_to_string(path.with_extension("json.bad")).unwrap(), "{ half a file");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

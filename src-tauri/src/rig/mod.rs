@@ -4,6 +4,7 @@ pub mod hamlib;
 mod rigctld;
 pub mod tci;
 
+use crate::lock::LockExt;
 use crate::bands;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicBool;
@@ -224,7 +225,7 @@ pub struct Rig {
 }
 
 fn publish(app: &AppHandle, shared: &Mutex<RigStatus>, status: RigStatus) {
-    let mut cur = shared.lock().unwrap();
+    let mut cur = shared.guard();
     if *cur != status {
         *cur = status.clone();
         let _ = app.emit(STATUS_EVENT, status);
@@ -242,7 +243,7 @@ async fn run(
     loop {
         let error = match Client::connect(&cfg, &app, &process).await {
             Ok(mut client) => loop {
-                let first = !shared.lock().unwrap().connected;
+                let first = !shared.guard().connected;
                 let wait = if first { Duration::ZERO } else { poll };
                 // Commands (PTT especially) go out as soon as they arrive, not
                 // at the next poll. Radios that push changes are waited on
@@ -306,22 +307,22 @@ async fn run(
 impl Rig {
     pub fn start(&self, app: AppHandle, cfg: RigConfig) {
         self.stop(&app);
-        *self.kind.lock().unwrap() = cfg.kind;
+        *self.kind.guard() = cfg.kind;
         if cfg.kind == RigKind::None {
             return;
         }
         let shared = self.status.clone();
         let (tx, rx) = mpsc::unbounded_channel();
-        *self.outbox.lock().unwrap() = Some(tx);
+        *self.outbox.guard() = Some(tx);
         let process = hamlib::Process::default();
-        *self.rigctld.lock().unwrap() = process.clone();
+        *self.rigctld.guard() = process.clone();
         let handle = tauri::async_runtime::spawn(run(app, cfg, shared, rx, process));
-        *self.task.lock().unwrap() = Some(handle);
+        *self.task.guard() = Some(handle);
     }
 
     /// Queue a command for the radio's control server; dropped if none is running.
     pub fn send(&self, cmd: String) {
-        if let Some(tx) = self.outbox.lock().unwrap().as_ref() {
+        if let Some(tx) = self.outbox.guard().as_ref() {
             let _ = tx.send(Command::Raw(cmd));
         }
     }
@@ -329,10 +330,10 @@ impl Rig {
     /// Key or unkey the transmitter through the radio connection. Returns
     /// Ok(false) when no radio is connected, so the radio's VOX has to do it.
     pub async fn ptt(&self, on: bool) -> Result<bool, String> {
-        if !self.status.lock().unwrap().connected {
+        if !self.status.guard().connected {
             return Ok(false);
         }
-        let Some(tx) = self.outbox.lock().unwrap().clone() else {
+        let Some(tx) = self.outbox.guard().clone() else {
             return Ok(false);
         };
         let (done, result) = oneshot::channel();
@@ -347,13 +348,13 @@ impl Rig {
     /// Whether voice messages go over the radio connection itself (TCI) rather
     /// than through a sound device.
     pub fn carries_audio(&self) -> bool {
-        *self.kind.lock().unwrap() == RigKind::Tci && self.status.lock().unwrap().connected
+        *self.kind.guard() == RigKind::Tci && self.status.guard().connected
     }
 
     /// Over TCI: key up, send `audio` (mono, at the TCI rate) as the transmit
     /// audio, and unkey when it ends or `stop` is set.
     pub async fn transmit(&self, audio: Vec<f32>, stop: Arc<AtomicBool>) -> Result<(), String> {
-        let Some(tx) = self.outbox.lock().unwrap().clone() else {
+        let Some(tx) = self.outbox.guard().clone() else {
             return Err("No radio is connected".into());
         };
         let (done, result) = oneshot::channel();
@@ -363,21 +364,21 @@ impl Rig {
     }
 
     pub fn stop(&self, app: &AppHandle) {
-        if let Some(h) = self.task.lock().unwrap().take() {
+        if let Some(h) = self.task.guard().take() {
             h.abort();
         }
-        *self.outbox.lock().unwrap() = None;
+        *self.outbox.guard() = None;
         self.shutdown();
         publish(app, &self.status, RigStatus::default());
     }
 
     /// Stop any rigctld we started; called when the app exits.
     pub fn shutdown(&self) {
-        self.rigctld.lock().unwrap().kill();
+        self.rigctld.guard().kill();
     }
 
     pub fn status(&self) -> RigStatus {
-        self.status.lock().unwrap().clone()
+        self.status.guard().clone()
     }
 }
 

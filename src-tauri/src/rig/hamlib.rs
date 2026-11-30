@@ -1,6 +1,7 @@
 //! Runs Hamlib's `rigctld` for a radio on a serial or USB port, so the user only picks the
 //! radio model and port. `rigctld` comes bundled on Windows and from the system elsewhere.
 
+use crate::lock::LockExt;
 use super::{RigConfig, rigctld};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -18,13 +19,13 @@ pub struct Process(Arc<Mutex<Option<Child>>>);
 
 impl Process {
     pub fn kill(&self) {
-        if let Some(mut child) = self.0.lock().unwrap().take() {
+        if let Some(mut child) = self.0.guard().take() {
             let _ = child.start_kill();
         }
     }
 
     fn exited(&self) -> bool {
-        match self.0.lock().unwrap().as_mut() {
+        match self.0.guard().as_mut() {
             Some(child) => !matches!(child.try_wait(), Ok(None)),
             None => true,
         }
@@ -78,12 +79,12 @@ impl Client {
                 let mut lines = BufReader::new(pipe).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     if is_message(&line) {
-                        *stderr.lock().unwrap() = line.trim().to_string();
+                        *stderr.guard() = line.trim().to_string();
                     }
                 }
             });
         }
-        *process.0.lock().unwrap() = Some(child);
+        *process.0.guard() = Some(child);
 
         let deadline = Instant::now() + STARTUP;
         let error = loop {
@@ -118,7 +119,7 @@ impl Client {
 /// Why `rigctld` exited, from the last thing it printed.
 async fn stopped(stderr: &Mutex<String>) -> String {
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let last = stderr.lock().unwrap().clone();
+    let last = stderr.guard().clone();
     if last.is_empty() {
         "rigctld stopped; check the radio model, serial port and baud rate".into()
     } else {

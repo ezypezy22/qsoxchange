@@ -19,7 +19,7 @@ use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
@@ -35,6 +35,9 @@ const BURST: usize = 5;
 const BURST_WINDOW: Duration = Duration::from_secs(10);
 /// Largest frame accepted from a client.
 const MAX_FRAME: usize = 4096;
+/// Stations connected at once, unless `QSOX_CHAT_MAX_CONNECTIONS` says otherwise: past this,
+/// new connections are refused, so a flood can't use up a small server.
+const DEFAULT_MAX_CONNECTIONS: usize = 500;
 
 #[derive(Clone, Serialize)]
 struct ChatMessage {
@@ -83,13 +86,16 @@ struct Hub {
     online: Mutex<BTreeMap<u64, String>>,
     next_id: AtomicU64,
     keep: usize,
+    /// Connections allowed at once, and how many there are.
+    max_connections: usize,
+    active: AtomicUsize,
     /// Every message and presence change, as JSON, to every connection.
     events: broadcast::Sender<Arc<String>>,
 }
 
 impl Hub {
     fn online_calls(&self) -> Vec<String> {
-        let mut calls: Vec<String> = self.online.lock().unwrap().values().cloned().collect();
+        let mut calls: Vec<String> = self.online.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
         calls.sort();
         calls.dedup();
         calls
@@ -100,7 +106,7 @@ impl Hub {
     }
 
     fn history(&self) -> Vec<ChatMessage> {
-        let mut all: Vec<ChatMessage> = self.history.lock().unwrap().values().flatten().cloned().collect();
+        let mut all: Vec<ChatMessage> = self.history.lock().unwrap_or_else(|e| e.into_inner()).values().flatten().cloned().collect();
         all.sort_by_key(|m| m.id);
         all
     }
@@ -114,7 +120,7 @@ impl Hub {
             time: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
         };
         {
-            let mut history = self.history.lock().unwrap();
+            let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
             let kept = history.entry(room).or_default();
             kept.push_back(msg.clone());
             while kept.len() > self.keep {
@@ -153,8 +159,36 @@ fn room(id: &str) -> Option<&'static str> {
     ROOMS.iter().map(|(r, _)| *r).find(|r| *r == id)
 }
 
-async fn ws(upgrade: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> impl IntoResponse {
-    upgrade.max_message_size(MAX_FRAME).max_frame_size(MAX_FRAME).on_upgrade(move |socket| session(socket, hub))
+/// One of the connections the server allows: given back when it's dropped.
+struct Slot(Arc<Hub>);
+
+impl Slot {
+    fn take(hub: &Arc<Hub>) -> Option<Slot> {
+        if hub.active.fetch_add(1, Ordering::AcqRel) >= hub.max_connections {
+            hub.active.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Slot(Arc::clone(hub)))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+async fn ws(upgrade: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> axum::response::Response {
+    let Some(slot) = Slot::take(&hub) else {
+        return (axum::http::StatusCode::SERVICE_UNAVAILABLE, "The chat is full: try again later").into_response();
+    };
+    upgrade
+        .max_message_size(MAX_FRAME)
+        .max_frame_size(MAX_FRAME)
+        .on_upgrade(move |socket| async move {
+            let _slot = slot;
+            session(socket, hub).await
+        })
 }
 
 static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
@@ -180,7 +214,7 @@ async fn session(socket: WebSocket, hub: Arc<Hub>) {
 
     let conn = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
     let mut events = hub.events.subscribe();
-    hub.online.lock().unwrap().insert(conn, call.clone());
+    hub.online.lock().unwrap_or_else(|e| e.into_inner()).insert(conn, call.clone());
     let welcome = ToClient::Welcome {
         you: &call,
         rooms: ROOMS.iter().map(|&(id, name)| Room { id, name }).collect(),
@@ -188,7 +222,7 @@ async fn session(socket: WebSocket, hub: Arc<Hub>) {
         online: hub.online_calls(),
     };
     if tx.send(Message::Text(json(&welcome).into())).await.is_err() {
-        hub.online.lock().unwrap().remove(&conn);
+        hub.online.lock().unwrap_or_else(|e| e.into_inner()).remove(&conn);
         return;
     }
     hub.announce_online();
@@ -232,7 +266,7 @@ async fn session(socket: WebSocket, hub: Arc<Hub>) {
             }
         }
     }
-    hub.online.lock().unwrap().remove(&conn);
+    hub.online.lock().unwrap_or_else(|e| e.into_inner()).remove(&conn);
     hub.announce_online();
 }
 
@@ -245,6 +279,8 @@ async fn main() {
         online: Mutex::new(BTreeMap::new()),
         next_id: AtomicU64::new(1),
         keep,
+        max_connections: std::env::var("QSOX_CHAT_MAX_CONNECTIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_MAX_CONNECTIONS),
+        active: AtomicUsize::new(0),
         events: broadcast::channel(256).0,
     });
     let app = Router::new()
@@ -273,6 +309,26 @@ mod tests {
         assert_eq!(callsign("12345"), None);
         assert_eq!(callsign("/VK2YI"), None);
         assert_eq!(callsign("VK2YI<script>"), None);
+    }
+
+    #[test]
+    fn refuses_connections_past_the_limit_and_frees_them_again() {
+        let hub = Arc::new(Hub {
+            history: Mutex::new(HashMap::new()),
+            online: Mutex::new(BTreeMap::new()),
+            next_id: AtomicU64::new(1),
+            keep: 10,
+            max_connections: 2,
+            active: AtomicUsize::new(0),
+            events: broadcast::channel(4).0,
+        });
+        let a = Slot::take(&hub).unwrap();
+        let _b = Slot::take(&hub).unwrap();
+        assert!(Slot::take(&hub).is_none());
+        // A refused connection doesn't use up a place.
+        assert_eq!(hub.active.load(Ordering::Acquire), 2);
+        drop(a);
+        assert!(Slot::take(&hub).is_some());
     }
 
     #[test]

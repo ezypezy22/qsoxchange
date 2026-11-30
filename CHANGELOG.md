@@ -9,6 +9,22 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Changed
+
+- Opening, creating, importing and exporting logs, saving settings and editing contacts
+  now run off the window's main thread, so the window no longer freezes while a big log
+  loads or an import runs.
+- A fault in one action no longer leaves later actions failing until QSOXchange is
+  restarted: the locks that guard the log, settings and radio recover from it.
+- Call suggestions as you type no longer copy every callsign in the log each time.
+- Settings are saved whole or not at all, so a crash while saving can't leave a damaged
+  file, and only you can read the file (it holds your QRZ.com password and Club Log
+  token). A settings file that can't be read is kept as `settings.json.bad` instead of being
+  written over.
+- The chat server refuses new connections past a limit (500, or `QSOX_CHAT_MAX_CONNECTIONS`),
+  so a flood can't use up a small server, and its locks recover from a fault too. Update the
+  server to get this.
+
 ## [26.11.9] - 2026-11-30
 
 ### Added

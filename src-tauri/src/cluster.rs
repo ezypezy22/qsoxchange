@@ -1,6 +1,7 @@
 //! DX cluster: a telnet connection to a DXSpider (or similar) node, logging in
 //! with the station's callsign and passing each spot on with its DXCC country.
 
+use crate::lock::LockExt;
 use crate::commands::AppState;
 use crate::dxcc::Country;
 use crate::dxped::{self, Dxpedition};
@@ -236,7 +237,7 @@ struct Shared {
 
 impl Shared {
     fn publish(&self, status: ClusterStatus) {
-        let mut cur = self.status.lock().unwrap();
+        let mut cur = self.status.guard();
         if *cur != status {
             *cur = status.clone();
             let _ = self.app.emit(STATUS_EVENT, status);
@@ -245,10 +246,10 @@ impl Shared {
 
     fn add(&self, mut spot: Spot) {
         let state = self.app.state::<AppState>();
-        spot.country = state.cty.lock().unwrap().lookup(&spot.call);
-        spot.dxpedition = dxped::find(&state.dxpeditions.lock().unwrap(), &spot.call, spot.time.date_naive()).cloned();
+        spot.country = state.cty.guard().lookup(&spot.call);
+        spot.dxpedition = dxped::find(&state.dxpeditions.guard(), &spot.call, spot.time.date_naive()).cloned();
         {
-            let mut spots = self.spots.lock().unwrap();
+            let mut spots = self.spots.guard();
             if spots.iter().any(|s| s.call == spot.call && s.freq_khz == spot.freq_khz && s.time == spot.time) {
                 return;
             }
@@ -350,7 +351,7 @@ async fn session(
 impl Cluster {
     /// (Re)connect with `cfg`, logging in as `login`; disconnect if disabled.
     pub fn start(&self, app: AppHandle, cfg: ClusterConfig, login: String) {
-        if let Some(t) = self.task.lock().unwrap().take() {
+        if let Some(t) = self.task.guard().take() {
             t.abort();
         }
         let shared = Shared {
@@ -358,7 +359,7 @@ impl Cluster {
             status: self.status.clone(),
             spots: self.spots.clone(),
         };
-        *self.outbox.lock().unwrap() = None;
+        *self.outbox.guard() = None;
         if !cfg.enabled {
             shared.publish(ClusterStatus::default());
             return;
@@ -373,7 +374,7 @@ impl Cluster {
             return;
         }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-        *self.outbox.lock().unwrap() = Some(tx);
+        *self.outbox.guard() = Some(tx);
         let task = tauri::async_runtime::spawn(async move {
             let login = callsign::normalize(&login);
             loop {
@@ -395,26 +396,26 @@ impl Cluster {
                 tokio::time::sleep(RETRY).await;
             }
         });
-        *self.task.lock().unwrap() = Some(task);
+        *self.task.guard() = Some(task);
     }
 
     /// Send a spot of `call` on `freq_khz` to the cluster, if it's connected.
     pub fn spot(&self, freq_khz: f64, call: &str, comment: &str) -> Result<String, String> {
         let line = spot_line(freq_khz, call, comment).ok_or("That isn't a callsign and frequency a cluster would take")?;
-        if !self.status.lock().unwrap().connected {
+        if !self.status.guard().connected {
             return Err("The DX cluster isn't connected".into());
         }
-        let tx = self.outbox.lock().unwrap().clone().ok_or("The DX cluster is off")?;
+        let tx = self.outbox.guard().clone().ok_or("The DX cluster is off")?;
         tx.send(line.clone()).map_err(|_| "The DX cluster connection has gone".to_string())?;
         Ok(line)
     }
 
     pub fn status(&self) -> ClusterStatus {
-        self.status.lock().unwrap().clone()
+        self.status.guard().clone()
     }
 
     pub fn spots(&self) -> Vec<Spot> {
-        self.spots.lock().unwrap().iter().cloned().collect()
+        self.spots.guard().iter().cloned().collect()
     }
 }
 

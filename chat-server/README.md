@@ -27,6 +27,7 @@ docker run -d --name qsoxchange-chat --restart unless-stopped -p 127.0.0.1:8080:
 |---------------------|----------------|--------------------------------|
 | `QSOX_CHAT_ADDR`    | `0.0.0.0:8080` | Address and port to listen on  |
 | `QSOX_CHAT_HISTORY` | `200`          | Messages kept in each room     |
+| `QSOX_CHAT_MAX_CONNECTIONS` | `500`  | Stations connected at once; more are refused |
 
 `GET /health` answers `ok`, for uptime checks.
 

@@ -9,6 +9,7 @@
 //! The path is held until the page asks for it, since a file opened at launch
 //! arrives before the page is ready to listen.
 
+use crate::lock::LockExt;
 use crate::commands::AppState;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -25,7 +26,7 @@ pub fn log_path_in(args: impl IntoIterator<Item = String>) -> Option<String> {
 
 /// Hold `path` for the page to open, tell it, and bring the window forward.
 pub fn deliver(app: &AppHandle, path: String) {
-    *app.state::<AppState>().pending_open.lock().unwrap() = Some(path);
+    *app.state::<AppState>().pending_open.guard() = Some(path);
     let _ = app.emit(EVENT, ());
     focus(app);
 }

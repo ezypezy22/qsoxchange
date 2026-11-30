@@ -1,6 +1,7 @@
 //! Voice keyer: play a recorded message to the radio's sound device with PTT
 //! around it, and record messages from a microphone.
 
+use crate::lock::LockExt;
 use crate::rig::Rig;
 use rodio::Source;
 use serde::{Deserialize, Serialize};
@@ -270,18 +271,18 @@ pub struct Keyer {
 }
 
 fn publish(app: &AppHandle, shared: &Mutex<KeyerStatus>, status: KeyerStatus) {
-    *shared.lock().unwrap() = status.clone();
+    *shared.guard() = status.clone();
     let _ = app.emit(STATUS_EVENT, status);
 }
 
 impl Keyer {
     pub fn status(&self) -> KeyerStatus {
-        self.status.lock().unwrap().clone()
+        self.status.guard().clone()
     }
 
     /// Stop playing or recording; a message stopped this way unkeys the radio.
     pub fn stop(&self) {
-        if let Some(flag) = self.stop.lock().unwrap().take() {
+        if let Some(flag) = self.stop.guard().take() {
             flag.store(true, Ordering::Relaxed);
         }
     }
@@ -289,7 +290,7 @@ impl Keyer {
     fn begin(&self) -> Arc<AtomicBool> {
         self.stop();
         let flag = Arc::new(AtomicBool::new(false));
-        *self.stop.lock().unwrap() = Some(flag.clone());
+        *self.stop.guard() = Some(flag.clone());
         flag
     }
 

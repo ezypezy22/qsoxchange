@@ -13,6 +13,7 @@ mod export;
 mod geo;
 mod import;
 mod keyer;
+mod lock;
 mod migrate;
 mod model;
 mod n1mm;
@@ -24,6 +25,7 @@ mod scp;
 mod settings;
 mod store;
 
+use crate::lock::LockExt;
 use commands::AppState;
 use tauri::Manager;
 
@@ -55,19 +57,19 @@ pub fn run() {
             }
             let documents = app.path().document_dir().unwrap_or_else(|_| config_dir.clone());
             let state = AppState::new(&config_dir, &documents);
-            for e in state.contest_errors.lock().unwrap().iter() {
+            for e in state.contest_errors.guard().iter() {
                 eprintln!("contest definition error: {e}");
             }
-            let rig = state.settings.lock().unwrap().rig.clone();
+            let rig = state.settings.guard().rig.clone();
             // Windows and Linux pass a double-clicked log as an argument.
-            *state.pending_open.lock().unwrap() = open_file::log_path_in(std::env::args().skip(1));
+            *state.pending_open.guard() = open_file::log_path_in(std::env::args().skip(1));
             app.manage(state);
             app.state::<AppState>().rig.start(app.handle().clone(), rig);
             // Log in to QRZ.com now, so the first call typed only waits for its lookup.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
-                let cfg = state.settings.lock().unwrap().qrz.clone();
+                let cfg = state.settings.guard().qrz.clone();
                 state.qrz.warm_up(&cfg, &commands::qrz_agent()).await;
             });
             // Keep the DXpedition list and the conditions fresh: now if old, then as they age.
@@ -89,7 +91,7 @@ pub fn run() {
                 }
             });
             let (cluster, login) = {
-                let s = app.state::<AppState>().settings.lock().unwrap().clone();
+                let s = app.state::<AppState>().settings.guard().clone();
                 (s.cluster.clone(), commands::cluster_login(&s))
             };
             app.state::<AppState>().cluster.start(app.handle().clone(), cluster, login);

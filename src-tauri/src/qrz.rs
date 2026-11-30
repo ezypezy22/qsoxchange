@@ -1,6 +1,7 @@
 //! QRZ.com XML callsign lookups. Full details need a QRZ XML subscription;
 //! free accounts get name and country only.
 
+use crate::lock::LockExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -121,7 +122,7 @@ impl Qrz {
     pub async fn test(&self, cfg: &QrzConfig, agent: &str) -> Result<String, String> {
         let key = login(&self.client, cfg, agent).await?;
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.guard();
             inner.session = Some((cfg.username.clone(), cfg.password.clone(), key.clone()));
             inner.cache.clear();
         }
@@ -134,7 +135,7 @@ impl Qrz {
 
     /// The session key for `cfg`: the one held, or a new one from logging in.
     async fn key(&self, cfg: &QrzConfig, agent: &str) -> Result<String, String> {
-        let held = match &self.inner.lock().unwrap().session {
+        let held = match &self.inner.guard().session {
             Some((u, p, k)) if *u == cfg.username && *p == cfg.password => Some(k.clone()),
             _ => None,
         };
@@ -142,7 +143,7 @@ impl Qrz {
             return Ok(k);
         }
         let k = login(&self.client, cfg, agent).await?;
-        self.inner.lock().unwrap().session = Some((cfg.username.clone(), cfg.password.clone(), k.clone()));
+        self.inner.guard().session = Some((cfg.username.clone(), cfg.password.clone(), k.clone()));
         Ok(k)
     }
 
@@ -156,26 +157,26 @@ impl Qrz {
 
     pub async fn lookup(&self, cfg: &QrzConfig, agent: &str, call: &str) -> Result<Option<QrzInfo>, String> {
         let call = call.trim().to_ascii_uppercase();
-        if let Some(hit) = self.inner.lock().unwrap().cache.get(&call) {
+        if let Some(hit) = self.inner.guard().cache.get(&call) {
             return Ok(hit.clone());
         }
         for attempt in 0..2 {
             let key = self.key(cfg, agent).await?;
             let xml = get(&self.client, &[("s", key.as_str()), ("callsign", call.as_str())]).await?;
             if let Some(info) = parse_info(&xml) {
-                self.inner.lock().unwrap().cache.insert(call, Some(info.clone()));
+                self.inner.guard().cache.insert(call, Some(info.clone()));
                 return Ok(Some(info));
             }
             let err = tag(&xml, "Error").unwrap_or_default();
             if err.starts_with("Not found") {
-                self.inner.lock().unwrap().cache.insert(call, None);
+                self.inner.guard().cache.insert(call, None);
                 return Ok(None);
             }
             // An expired or invalid session has no key; log in again once.
             if tag(&xml, "Key").is_some_and(|k| !k.is_empty()) || attempt == 1 {
                 return Err(format!("QRZ.com: {}", if err.is_empty() { "unexpected reply" } else { &err }));
             }
-            self.inner.lock().unwrap().session = None;
+            self.inner.guard().session = None;
         }
         unreachable!()
     }
