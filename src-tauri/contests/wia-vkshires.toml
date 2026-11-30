@@ -16,6 +16,7 @@
 # contact.
 id = "wia-vkshires"
 name = "WIA VK Shires"
+region = "Australia & Oceania"
 cabrillo_name = "WIA-VK SHIRES"
 rules_url = "https://www.wia.org.au/members/contests/wavks/"
 duration_minutes = 1440

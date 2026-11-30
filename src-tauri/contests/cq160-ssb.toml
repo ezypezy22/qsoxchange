@@ -9,6 +9,7 @@
 # Needs the country file (cty.csv). Maritime mobile stations aren't handled.
 id = "cq160-ssb"
 name = "CQ 160 SSB"
+region = "Worldwide"
 cabrillo_name = "CQ-160-SSB"
 rules_url = "https://www.cq160.com/rules/"
 duration_minutes = 2880

@@ -2,6 +2,7 @@
 # https://www.wia.org.au/members/contests/johnmoyle/
 id = "wia-jmmfd"
 name = "WIA John Moyle Memorial Field Day"
+region = "Australia & Oceania"
 cabrillo_name = "WIA-JMMFD"
 rules_url = "https://www.wia.org.au/members/contests/johnmoyle/"
 duration_minutes = 1440

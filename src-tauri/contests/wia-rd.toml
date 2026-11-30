@@ -2,6 +2,7 @@
 # https://www.wia.org.au/members/contests/rdcontest/
 id = "wia-rd"
 name = "WIA Remembrance Day"
+region = "Australia & Oceania"
 cabrillo_name = "WIA-REMEMBRANCE"
 rules_url = "https://www.wia.org.au/members/contests/rdcontest/"
 duration_minutes = 1440

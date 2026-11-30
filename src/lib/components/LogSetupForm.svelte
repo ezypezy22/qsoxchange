@@ -26,6 +26,12 @@
   let general = $derived(!!contest?.general);
   let generic = $derived(!!contest?.generic);
   // General logging first, then a generic contest, then the named contests.
+  /** The regions the contests come from, in a set order, then any others. */
+  const REGION_ORDER = ["Worldwide", "Australia & Oceania", "North America", "Asia", "Europe"];
+  let regions = $derived.by(() => {
+    const present = [...new Set(contests.map((c) => c.region).filter(Boolean))];
+    return [...REGION_ORDER.filter((r) => present.includes(r)), ...present.filter((r) => !REGION_ORDER.includes(r)).sort()];
+  });
   let choices = $derived(
     [...contests].sort((a, b) => Number(b.general) - Number(a.general) || Number(b.generic) - Number(a.generic)),
   );
@@ -219,8 +225,16 @@
       <label>
         Log type
         <select bind:value={setup.contest_id} onchange={contestChanged} disabled={!isNew}>
-          {#each choices as c (c.id)}
+          <!-- General logging and the generic contest first, then the contests by where they're from. -->
+          {#each choices.filter((c) => !c.region) as c (c.id)}
             <option value={c.id}>{c.name}</option>
+          {/each}
+          {#each regions as r (r)}
+            <optgroup label={r}>
+              {#each choices.filter((c) => c.region === r) as c (c.id)}
+                <option value={c.id}>{c.name}</option>
+              {/each}
+            </optgroup>
           {/each}
         </select>
       </label>

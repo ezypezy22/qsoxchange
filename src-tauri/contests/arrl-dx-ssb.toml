@@ -10,6 +10,7 @@
 # each once per band. Alaska and Hawaii are DX. Needs the country file (cty.csv) to tell W/VE from DX.
 id = "arrl-dx-ssb"
 name = "ARRL DX SSB"
+region = "North America"
 cabrillo_name = "ARRL-DX-SSB"
 rules_url = "https://www.arrl.org/arrl-dx"
 duration_minutes = 2880

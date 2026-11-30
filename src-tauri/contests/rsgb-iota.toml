@@ -11,6 +11,7 @@
 # yet checked against a real N1MM log.
 id = "rsgb-iota"
 name = "RSGB IOTA Contest"
+region = "Europe"
 cabrillo_name = "RSGB-IOTA"
 aliases = ["IOTA", "IOTACONTEST"]
 rules_url = "https://www.rsgbcc.org/hf/rules/2026/riota.shtml"

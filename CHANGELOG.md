@@ -9,6 +9,12 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Changed
+
+- The contest list in New log is grouped by where the contests come from: General logging and
+  the generic contest first, then Worldwide (CQ WW, CQ WPX, CQ 160, IARU HF, CWT), Australia &
+  Oceania, North America, Asia and Europe. A contest file can set its own `region`.
+
 ## [26.11.14] - 2026-11-30
 
 ### Fixed

@@ -10,6 +10,7 @@
 # been checked against a real log). Needs the country file (cty.csv).
 id = "jidx-ssb"
 name = "JIDX SSB"
+region = "Asia"
 cabrillo_name = "JIDX-SSB"
 rules_url = "https://jidx.org/jidxrule-e.html"
 duration_minutes = 1800

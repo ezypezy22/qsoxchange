@@ -6,6 +6,7 @@
 # the fourth Saturday after the contest.
 id = "nzart-sangster"
 name = "NZART Sangster Shield"
+region = "Australia & Oceania"
 cabrillo_name = "NZART-SANGSTER"
 rules_url = "https://nzart.org.nz/activities/contests/sangster-shield/"
 duration_minutes = 180

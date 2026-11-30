@@ -10,6 +10,7 @@
 # entry doubles the score. Each station can be worked once, whatever the band.
 id = "arrl-ss-cw"
 name = "ARRL Sweepstakes CW"
+region = "North America"
 cabrillo_name = "ARRL-SS-CW"
 rules_url = "https://www.arrl.org/sweepstakes"
 duration_minutes = 1800

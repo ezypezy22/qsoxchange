@@ -9,6 +9,7 @@
 # (Sicily, Shetland and so on) that CQ WW also counts.
 id = "cqww-ssb"
 name = "CQ WW DX SSB"
+region = "Worldwide"
 cabrillo_name = "CQ-WW-SSB"
 rules_url = "https://www.cqww.com/rules.htm"
 duration_minutes = 2880

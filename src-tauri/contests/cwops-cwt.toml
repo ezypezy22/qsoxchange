@@ -8,6 +8,7 @@
 # work a call earns a multiplier, working it again on another band is points only.
 id = "cwops-cwt"
 name = "CWops CWT"
+region = "Worldwide"
 cabrillo_name = "CWOPS-CWT"
 aliases = ["CWT"]
 rules_url = "https://cwops.org/cwops-tests/"

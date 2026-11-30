@@ -14,6 +14,10 @@ pub struct ContestDef {
     #[serde(default)]
     pub generic: bool,
     pub cabrillo_name: String,
+    /// Where the contest comes from, for grouping the list: "Worldwide", "North America", "Asia",
+    /// "Europe", "Australia & Oceania". Empty for contests that don't belong to one.
+    #[serde(default)]
+    pub region: String,
     /// Other names loggers call this contest, e.g. N1MM's "OCEANIASSB".
     #[serde(default)]
     pub aliases: Vec<String>,

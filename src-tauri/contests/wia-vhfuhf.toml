@@ -2,6 +2,7 @@
 # https://www.wia.org.au/members/contests/vhfuhf/
 id = "wia-vhfuhf"
 name = "WIA VHF-UHF Field Day"
+region = "Australia & Oceania"
 cabrillo_name = "WIA_VHFUHF"
 rules_url = "https://www.wia.org.au/members/contests/vhfuhf/"
 duration_minutes = 1440

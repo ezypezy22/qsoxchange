@@ -6,6 +6,7 @@
 # Logs go by email to vhfcontest@nzart.org.nz within two weeks.
 id = "nzart-vhf-fd"
 name = "NZART VHF Field Day"
+region = "Australia & Oceania"
 cabrillo_name = "NZART-VHF-UHF-SHF-EHF"
 rules_url = "https://nzart.org.nz/activities/contests/vhf/"
 duration_minutes = 1200

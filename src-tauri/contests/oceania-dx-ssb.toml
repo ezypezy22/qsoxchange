@@ -10,6 +10,7 @@
 # Needs the country file (cty.csv).
 id = "oceania-dx-ssb"
 name = "Oceania DX SSB"
+region = "Australia & Oceania"
 cabrillo_name = "OCEANIA-DX-SSB"
 aliases = ["OCEANIASSB"]
 rules_url = "https://www.oceaniadxcontest.com/"

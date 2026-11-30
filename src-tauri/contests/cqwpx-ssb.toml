@@ -8,6 +8,7 @@
 # The multiplier is each callsign prefix, counted once for the whole contest.
 id = "cqwpx-ssb"
 name = "CQ WPX SSB"
+region = "Worldwide"
 cabrillo_name = "CQ-WPX-SSB"
 rules_url = "https://www.cqwpx.com/rules.htm"
 duration_minutes = 2880

@@ -18,6 +18,8 @@ export interface ContestDef {
   /** The operator names it and chooses the exchange. No dupes and no score. */
   generic: boolean;
   cabrillo_name: string;
+  /** Where the contest is from, for grouping the list: Worldwide, North America, Asia, Europe, Australia & Oceania. */
+  region: string;
   rules_url: string;
   duration_minutes: number;
   default_start_utc: string;

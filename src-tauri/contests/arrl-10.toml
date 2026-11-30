@@ -11,6 +11,7 @@
 # file (cty.csv).
 id = "arrl-10"
 name = "ARRL 10 Meter"
+region = "North America"
 cabrillo_name = "ARRL-10"
 aliases = ["ARRL10", "10METER"]
 rules_url = "https://contests.arrl.org/ContestRules/10M-Rules.pdf"

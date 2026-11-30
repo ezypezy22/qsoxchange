@@ -2,6 +2,7 @@
 # https://www.wia.org.au/members/contests/transtasman/
 id = "wia-tt"
 name = "WIA Trans-Tasman Low-Band"
+region = "Australia & Oceania"
 cabrillo_name = "WIA-TRANS TASMAN"
 rules_url = "https://www.wia.org.au/members/contests/transtasman/"
 duration_minutes = 360

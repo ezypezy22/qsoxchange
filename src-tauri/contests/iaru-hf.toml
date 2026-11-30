@@ -9,6 +9,7 @@
 # don't count together). Dupes are once per band and mode. Needs the country file (cty.csv).
 id = "iaru-hf"
 name = "IARU HF World Championship"
+region = "Worldwide"
 cabrillo_name = "IARU-HF"
 aliases = ["IARU"]
 rules_url = "https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf"

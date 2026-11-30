@@ -2,6 +2,7 @@
 # https://www.wia.org.au/members/contests/harryangel/
 id = "wia-ha"
 name = "Harry Angel Memorial 80m Sprint"
+region = "Australia & Oceania"
 cabrillo_name = "WIA-HARRY ANGEL"
 rules_url = "https://www.wia.org.au/members/contests/harryangel/"
 duration_minutes = 106

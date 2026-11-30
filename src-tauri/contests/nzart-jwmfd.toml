@@ -6,6 +6,7 @@
 # Logs are posted, one sheet per band, with a summary sheet.
 id = "nzart-jwmfd"
 name = "NZART Jock White Memorial Field Day"
+region = "Australia & Oceania"
 cabrillo_name = "NZART-JWMFD"
 rules_url = "https://nzart.org.nz/activities/contests/jwfd/"
 duration_minutes = 1440

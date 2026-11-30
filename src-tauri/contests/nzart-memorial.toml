@@ -5,6 +5,7 @@
 # 80 m only. Cabrillo logs to contests@nzart.org.nz by 31 July.
 id = "nzart-memorial"
 name = "NZART Memorial Contest"
+region = "Australia & Oceania"
 cabrillo_name = "MEMORIAL-CONTEST"
 rules_url = "https://nzart.org.nz/activities/contests/memorial-contest/"
 duration_minutes = 180

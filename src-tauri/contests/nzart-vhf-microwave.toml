@@ -7,6 +7,7 @@
 # 8-character locator. Logs go by email to vhfcontest@nzart.org.nz.
 id = "nzart-vhf-microwave"
 name = "NZART Microwave Contest"
+region = "Australia & Oceania"
 cabrillo_name = "NZART-VHF-UHF-SHF-EHF"
 rules_url = "https://nzart.org.nz/activities/contests/vhf/"
 duration_minutes = 1200

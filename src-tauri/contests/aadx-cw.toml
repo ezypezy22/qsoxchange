@@ -11,6 +11,7 @@
 # Torishima in Oceania, as the rules do. Scoring from an Asian station isn't checked.
 id = "aadx-cw"
 name = "All Asian DX CW"
+region = "Asia"
 cabrillo_name = "AADX-CW"
 aliases = ["ALLASIACW"]
 rules_url = "https://www.jarl.org/English/4_Library/A-4-3_Contests/AA_rule_en.htm"

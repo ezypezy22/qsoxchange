@@ -9,6 +9,7 @@
 # contact and so on) are added by you on the entry form and aren't in the score here.
 id = "arrl-fd"
 name = "ARRL Field Day"
+region = "North America"
 cabrillo_name = "ARRL-FD"
 aliases = ["FIELDDAY", "ARRLFD"]
 rules_url = "https://www.arrl.org/field-day-rules"
