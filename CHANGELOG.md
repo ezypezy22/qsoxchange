@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.14] - 2026-11-30
+
 ### Fixed
 
 - Importing an N1MM+ database now includes contacts that N1MM+ hasn't yet written into the main file
