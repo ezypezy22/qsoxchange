@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.16] - 2026-12-01
+
 ### Added
 
 - **WAE DX Contest (SSB and CW)**, for stations outside Europe. Exchange: RST and a serial number.
