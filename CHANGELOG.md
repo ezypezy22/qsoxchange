@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.12] - 2026-11-30
+
 ### Added
 
 - **JIDX (CW and SSB)**: Japanese stations and DX stations work only each other. RST and
