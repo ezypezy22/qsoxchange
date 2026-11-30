@@ -20,3 +20,4 @@ vite.config.ts.timestamp-*
 
 # Hamlib binaries bundled into Windows builds by the release workflow
 src-tauri/hamlib/
+*.s3db

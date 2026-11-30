@@ -6,6 +6,7 @@
   import { spotAllowed } from "$lib/spotfilter";
   import {
     api,
+    applyChange,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
     GO_TO_BAND_EVENT,
@@ -13,6 +14,7 @@
     LOOKUP_SPOT_EVENT,
     OPEN_SETTINGS_EVENT,
     USE_SPOT_EVENT,
+    type Changed,
     type ClusterStatus,
     type LogView,
     type Settings,
@@ -35,7 +37,12 @@
   onMount(() => {
     document.title = `QSOXchange · ${PANEL_TITLES[id] ?? "Panel"}`;
     const unlisten = [
-      listen(LOG_CHANGED_EVENT, reload),
+      // A contact logged, edited or deleted arrives as just what changed; anything else (another log,
+      // a new setup) as nothing, and the log is fetched again.
+      listen<Changed | null>(LOG_CHANGED_EVENT, (e) => {
+        if (e.payload && view) view = applyChange(view, e.payload);
+        else reload();
+      }),
       listen<Spot>(CLUSTER_SPOT_EVENT, (e) => (spots = [...spots.slice(-(KEEP_SPOTS - 1)), e.payload])),
       listen<ClusterStatus>(CLUSTER_STATUS_EVENT, (e) => (clusterStatus = e.payload)),
     ];

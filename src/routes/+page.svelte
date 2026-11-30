@@ -21,6 +21,7 @@
     CLUBLOG_ERROR_EVENT,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
+    type Changed,
     type CheckResult,
     type ContestDef,
     type DateRange,
@@ -176,11 +177,13 @@
     );
   }
 
-  function setView(v: LogView) {
+  /** Show `v`. `change`, when it's all that changed (a contact logged, edited or deleted), goes to
+   * popped-out windows in place of the whole log, which they'd otherwise fetch again each time. */
+  function setView(v: LogView, change?: Changed) {
     if (v.path !== view?.path) range = { from: "", to: "" };
     view = v;
     logVersion++;
-    if (popped.length) emit(LOG_CHANGED_EVENT);
+    if (popped.length) emit(LOG_CHANGED_EVENT, change ?? null);
   }
 
   /** Edit the most recent contact. */
@@ -619,18 +622,20 @@
     const logged = await api.logQso(input);
     if (logged.kind === "view") {
       setView(logged.view);
-    } else if (logged.kind === "delta") {
-      if (view) setView(applyChange(view, { kind: "rows", rows: logged.rows, removed: null, score: logged.score }));
     } else if (view) {
-      // A general log sends just the new contact, the newest in the log.
-      setView({ ...view, qsos: [...view.qsos, logged.row] });
+      // Only what changed comes back: the new contact (and, in a contest, what its scoring touched).
+      const change: Changed =
+        logged.kind === "delta"
+          ? { kind: "rows", rows: logged.rows, removed: null, score: logged.score }
+          : { kind: "rows", rows: [logged.row], removed: null };
+      setView(applyChange(view, change), change);
     }
   }
 
   async function saveQso(qso: Qso) {
     try {
       const change = await api.updateQso(qso);
-      if (view) setView(applyChange(view, change));
+      if (view) setView(applyChange(view, change), change);
       editRow = null;
       refocus();
     } catch (e) {
@@ -641,7 +646,7 @@
   async function deleteQso(id: number) {
     try {
       const change = await api.deleteQso(id);
-      if (view) setView(applyChange(view, change));
+      if (view) setView(applyChange(view, change), change);
       editRow = null;
       refocus();
     } catch (e) {
