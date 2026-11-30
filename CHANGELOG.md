@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.15] - 2026-11-30
+
 ### Changed
 
 - The contest list in New log is grouped by where the contests come from: General logging and
