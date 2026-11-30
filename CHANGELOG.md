@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.10] - 2026-11-30
+
 ### Changed
 
 - Opening, creating, importing and exporting logs, saving settings and editing contacts
