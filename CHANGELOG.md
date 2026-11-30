@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.9] - 2026-11-30
+
 ### Added
 
 - **Import an N1MM+ database.** Import log file… now takes an N1MM+ database (`.s3db`) as
