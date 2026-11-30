@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.13] - 2026-11-30
+
 ### Added
 
 - **RSGB IOTA Contest**: RST, a serial number and, from an island station, its IOTA reference
