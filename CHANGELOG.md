@@ -9,6 +9,15 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **Multi-operator logging over a network.** One computer keeps the log and **shares** it (Share log…, with a
+  passphrase); others **join** it (Join shared log…, with the host's address, the passphrase and their own callsign) and
+  log into the same log together. The host scores and checks dupes and gives out the serial numbers, so they can't clash,
+  and every computer sees the others' contacts as they're made. Contacts carry the operator's callsign. Each computer keeps its
+  own radio, voice keyer and DX cluster. The connection isn't encrypted: use it on a trusted network or a VPN. A joined
+  computer can't make or open logs, import, export or make the Cabrillo; the host does. See `docs/multi-station-logging.md`.
+
 ## [26.11.18] - 2026-12-01
 
 ### Added

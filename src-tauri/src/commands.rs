@@ -9,6 +9,7 @@ use crate::import::{self, ImportSummary};
 use crate::model::{LogSetup, Qso, QsoInput};
 use crate::n1mm;
 use crate::qrz::{Qrz, QrzConfig, QrzInfo};
+use crate::shared;
 use crate::keyer::{self, Devices, Keyer, KeyerStatus};
 use crate::rig::hamlib::{self, RigModel, SerialPort};
 use crate::rig::{Rig, RigConfig, RigKind, RigStatus, flex, tci};
@@ -141,6 +142,8 @@ pub struct AppState {
     pub documents_dir: PathBuf,
     pub qrz: Qrz,
     pub cluster: Cluster,
+    /// Sharing the open log with other computers on the network.
+    pub hub: shared::Hub,
 }
 
 impl AppState {
@@ -178,6 +181,7 @@ impl AppState {
             qrz: Qrz::default(),
             pending_open: Mutex::new(None),
             cluster: Cluster::default(),
+            hub: shared::Hub::default(),
         }
     }
 
@@ -607,7 +611,7 @@ pub fn save_settings(state: State<AppState>, settings: Settings) -> CmdResult<()
 }
 
 /// Open the log `id` of the open database, making it the log being worked on.
-fn start_log(state: &AppState, db: &Database, id: i64) -> CmdResult<LogView> {
+pub(crate) fn start_log(state: &AppState, db: &Database, id: i64) -> CmdResult<LogView> {
     let (store, setup, name) = db.open_log(id)?;
     let def = state.contest_for(&setup)?;
     let qsos = store.qsos()?;
@@ -617,6 +621,8 @@ fn start_log(state: &AppState, db: &Database, id: i64) -> CmdResult<LogView> {
     let v = view(&mut log, &cty);
     drop(cty);
     *state.log.guard() = Some(log);
+    // Anyone the log is shared with sees the new one.
+    shared::announce_reload(state);
     Ok(v)
 }
 
@@ -1052,8 +1058,12 @@ pub fn qtc_speak(app: AppHandle, state: State<AppState>, text: String) -> CmdRes
 /// What QTCs could be sent to `to`, a station worked in a contest with QTC traffic (WAE).
 #[tauri::command(async)]
 pub fn qtc_offer(state: State<AppState>, to: String) -> CmdResult<QtcOffer> {
+    qtc_offer_inner(&state, to)
+}
+
+pub fn qtc_offer_inner(state: &AppState, to: String) -> CmdResult<QtcOffer> {
     let to = callsign::normalize(&to);
-    with_log(&state, |log| {
+    with_log(state, |log| {
         if log.def.scoring.qtc_points <= 0.0 {
             return Err("This contest has no QTCs".into());
         }
@@ -1072,8 +1082,21 @@ pub fn qtc_send(
     mode: String,
     freq_khz: Option<f64>,
 ) -> CmdResult<Changed> {
+    let change = qtc_send_inner(&state, to, ids, band, mode, freq_khz)?;
+    shared::announce_changed(&state, None, &shared::host_name(&state), &change);
+    Ok(change)
+}
+
+pub fn qtc_send_inner(
+    state: &AppState,
+    to: String,
+    ids: Vec<i64>,
+    band: String,
+    mode: String,
+    freq_khz: Option<f64>,
+) -> CmdResult<Changed> {
     let to = callsign::normalize(&to);
-    with_log(&state, |log| {
+    with_log(state, |log| {
         if log.def.scoring.qtc_points <= 0.0 {
             return Err("This contest has no QTCs".into());
         }
@@ -1099,10 +1122,15 @@ pub fn take_pending_open(state: State<AppState>) -> Option<String> {
 #[tauri::command]
 pub fn close_log(state: State<AppState>) {
     *state.log.guard() = None;
+    shared::announce_reload(&state);
 }
 
 #[tauri::command(async)]
 pub fn get_log(state: State<AppState>) -> Option<LogView> {
+    get_log_inner(&state)
+}
+
+pub fn get_log_inner(state: &AppState) -> Option<LogView> {
     state.log.guard().as_mut().map(|l| view(l, &state.cty.guard()))
 }
 
@@ -1114,14 +1142,20 @@ pub fn update_setup(state: State<AppState>, setup: LogSetup) -> CmdResult<LogVie
         log.setup = setup;
         log.def = def;
         log.changed();
-        Ok(view(log, &state.cty.guard()))
+        let v = view(log, &state.cty.guard());
+        shared::announce_reload(&state);
+        Ok(v)
     })
 }
 
 // Off the window's main thread: it runs as you type or click, so a slow one mustn't freeze the screen.
 #[tauri::command(async)]
 pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResult> {
-    with_log(&state, |log| {
+    check_qso_inner(&state, input)
+}
+
+pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResult> {
+    with_log(state, |log| {
         let mut draft = draft_qso(log, &input);
         let call = draft.call.clone();
         let known_locator = log
@@ -1196,7 +1230,21 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
 
 #[tauri::command(async)]
 pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdResult<Logged> {
-    with_log(&state, |log| {
+    let logged = log_qso_inner(&state, Some(&app), input, None, true)?;
+    shared::announce_logged(&state, None, &shared::host_name(&state), &logged);
+    Ok(logged)
+}
+
+/// Log a contact. `operator` is who made it, when someone other than the host did; `local` is whether it was
+/// made at this computer's own radio, which is what spots it on the radio.
+pub fn log_qso_inner(
+    state: &AppState,
+    app: Option<&AppHandle>,
+    input: QsoInput,
+    operator: Option<&str>,
+    local: bool,
+) -> CmdResult<Logged> {
+    with_log(state, |log| {
         if !callsign::is_plausible(&input.call) {
             return Err(format!("'{}' is not a valid callsign", input.call.trim()));
         }
@@ -1209,13 +1257,17 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
             }
         }
         let mut q = draft_qso(log, &input);
+        if let Some(op) = operator {
+            q.operator = op.to_ascii_uppercase();
+        }
         if log.def.general {
             q.details.dxcc = state.cty.guard().lookup(&q.call).map(|c| c.dxcc);
         }
         q.id = log.store.insert(&q)?;
         let clublog = state.settings.guard().clublog.clone();
         // Without an API key Club Log refuses every contact: don't try (Settings says why).
-        if clublog.realtime && clublog.ready() {
+        if clublog.realtime && clublog.ready() && app.is_some() {
+            let app = app.cloned().unwrap();
             let text = adif::render(&log.def, &log.setup, std::slice::from_ref(&q), &state.cty.guard(), VERSION);
             let record = text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string();
             let call = q.call.clone();
@@ -1226,7 +1278,8 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
             });
         }
         let rig = state.settings.guard().rig.clone();
-        if rig.spots
+        if local
+            && rig.spots
             && let Some(khz) = q.freq_khz
         {
             let hz = (khz * 1000.0).round() as u64;
@@ -1277,7 +1330,13 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
 
 #[tauri::command(async)]
 pub fn update_qso(state: State<AppState>, qso: Qso) -> CmdResult<Changed> {
-    with_log(&state, |log| {
+    let change = update_qso_inner(&state, qso)?;
+    shared::announce_changed(&state, None, &shared::host_name(&state), &change);
+    Ok(change)
+}
+
+pub fn update_qso_inner(state: &AppState, qso: Qso) -> CmdResult<Changed> {
+    with_log(state, |log| {
         let mut qso = qso;
         qso.call = callsign::normalize(&qso.call);
         qso.rcvd_locator = geo::normalize_locator(&qso.rcvd_locator);
@@ -1396,7 +1455,13 @@ fn scored_changes(
 /// multiplier that moves), so the whole log comes back, scored again.
 #[tauri::command(async)]
 pub fn delete_qsos(state: State<AppState>, ids: Vec<i64>) -> CmdResult<Changed> {
-    with_log(&state, |log| {
+    let change = delete_qsos_inner(&state, ids)?;
+    shared::announce_changed(&state, None, &shared::host_name(&state), &change);
+    Ok(change)
+}
+
+pub fn delete_qsos_inner(state: &AppState, ids: Vec<i64>) -> CmdResult<Changed> {
+    with_log(state, |log| {
         if ids.is_empty() {
             return Err("Nothing is selected".into());
         }
@@ -1412,7 +1477,13 @@ pub fn delete_qsos(state: State<AppState>, ids: Vec<i64>) -> CmdResult<Changed> 
 
 #[tauri::command(async)]
 pub fn delete_qso(state: State<AppState>, id: i64) -> CmdResult<Changed> {
-    with_log(&state, |log| {
+    let change = delete_qso_inner(&state, id)?;
+    shared::announce_changed(&state, None, &shared::host_name(&state), &change);
+    Ok(change)
+}
+
+pub fn delete_qso_inner(state: &AppState, id: i64) -> CmdResult<Changed> {
+    with_log(state, |log| {
         log.store.delete(id)?;
         let cty = state.cty.guard();
         let before = first_of_country(log, &cty);
@@ -1697,6 +1768,10 @@ pub fn scp_import(state: State<AppState>, path: String) -> CmdResult<ScpStatus> 
 // Off the window's main thread: it runs as you type or click, so a slow one mustn't freeze the screen.
 #[tauri::command(async)]
 pub fn scp_lookup(state: State<AppState>, partial: String) -> ScpMatches {
+    scp_lookup_inner(&state, partial)
+}
+
+pub fn scp_lookup_inner(state: &AppState, partial: String) -> ScpMatches {
     // The log's calls are borrowed, not copied: this runs as you type, over a log that can hold thousands.
     let log = state.log.guard();
     let db = state.scp.guard();

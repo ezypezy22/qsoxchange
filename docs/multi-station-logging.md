@@ -1,9 +1,55 @@
-# Multi-station shared logging (post v1.0)
+# Multi-station shared logging
 
-Design note for running QSOXchange on several PCs against **one** contest log.
+Running QSOXchange on several computers against **one** contest log: a multi-operator station.
+
+## How to use it
+
+On the computer that will keep the log (the **host**):
+
+1. Open the log, then choose **Share log…**, give it a passphrase of at least four characters, and press **Start sharing**.
+2. It shows the address the others type, like `192.168.1.20:7373`. Your computer's firewall may ask whether to let QSOXchange
+   accept connections: say yes.
+
+On each of the other computers:
+
+1. Choose **Join shared log…**, type the host's address and passphrase, and your own callsign (it's put on each contact you make).
+2. You then see the host's log. Logging, editing, deleting, the QTC window and the dupe checks all work on it, and every computer
+   sees the others' contacts as they're made.
+
+Each computer keeps its **own radio, voice keyer and DX cluster**. The host keeps the log, scores it, checks dupes and gives out the
+serial numbers, so two operators can't send the same one. Contacts are stamped with the operator's callsign.
+
+A joined computer can't open or make another log, import or export, or make the Cabrillo file: the host does those, from its own copy.
+Pop-out panels aren't available while joined. The connection isn't encrypted, so use it on a network you trust, or over a VPN such as
+Tailscale. To stop, the host opens the same window (the button reads **Sharing (2)** once others have joined) and presses
+**Stop sharing**; a joined computer chooses **Leave**.
+
+## How it works (see `src-tauri/src/shared.rs`)
+
+- The host runs a small WebSocket server. A joining computer says hello with the passphrase and its callsign, then sends `call`
+  messages with the same command names and arguments the application's own screens use (`log_qso`, `check_qso`, `update_qso`,
+  `delete_qso`, `delete_qsos`, `qtc_offer`, `qtc_send`, `get_log`, `scp_lookup`) and nothing else.
+- The host does the work, then sends everyone else the small change the screen already takes (a contact and what its scoring touched,
+  with the new score), so a long log stays quick. If the log changes as a whole (another is opened, the setup is edited) they ask for
+  it again.
+- The joined computer's front end sends these commands to the host instead of running them locally (`src/lib/remote.svelte.ts` and the
+  `routed` function in `src/lib/api.ts`).
+
+## Not built yet
+
+- A computer that loses its connection goes back to the start screen. It doesn't rejoin by itself, and can't log while disconnected.
+- Same-band warnings when two operators call the same station at once (the host's dupe check does see each contact the moment it is
+  made).
+- A host that fails, or handing the log to another computer.
+- Encryption, and finding hosts by themselves (you type the address).
+- Editing the setup (categories, the exchange you send) from a joined computer, and running the pop-out panels there.
+
+---
+
+# Design notes (written before it was built)
+
+
 Typical use: multi-op field day or club station, each PC on a **different band**.
-
-Not scheduled for implementation before v1.0.
 
 ## What we have today
 

@@ -22,6 +22,7 @@ mod open_file;
 mod qrz;
 mod rig;
 mod scp;
+mod shared;
 mod settings;
 mod store;
 mod tts;
@@ -113,6 +114,9 @@ pub fn run() {
             commands::qtc_offer,
             commands::qtc_send,
             commands::qtc_speak,
+            shared::share_status,
+            shared::share_start,
+            shared::share_stop,
             commands::log_open,
             commands::take_pending_open,
             commands::close_log,

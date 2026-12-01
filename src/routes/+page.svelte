@@ -15,6 +15,9 @@
     OPEN_FILE_EVENT,
     GO_TO_BAND_EVENT,
     LOG_CHANGED_EVENT,
+    SHARED_CHANGE_EVENT,
+    SHARED_ONLINE_EVENT,
+    fillChanged,
     LOOKUP_SPOT_EVENT,
     OPEN_SETTINGS_EVENT,
     USE_SPOT_EVENT,
@@ -61,6 +64,9 @@
   import Modal from "$lib/components/Modal.svelte";
   import StationLookupDialog from "$lib/components/StationLookupDialog.svelte";
   import QtcDialog from "$lib/components/QtcDialog.svelte";
+  import ShareDialog from "$lib/components/ShareDialog.svelte";
+  import JoinDialog from "$lib/components/JoinDialog.svelte";
+  import { handlers as remoteHandlers, leave as leaveRemote, remote } from "$lib/remote.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { spotAllowed } from "$lib/spotfilter";
 
@@ -134,6 +140,13 @@
   let lookupSpot = $state<Spot | null>(null);
   /** The QTC window (WAE) is open. */
   let qtcDialog = $state(false);
+  /** The windows for sharing this computer's log, and for joining another's. */
+  let shareDialog = $state(false);
+  let joinDialog = $state(false);
+  /** Who has joined the log this computer is sharing. */
+  let sharedOperators = $state<string[]>([]);
+  /** This computer is working on another's log: it keeps the log, and this is a place to log into it. */
+  let joined = $derived(remote.status === "connected");
 
   /** Spots of your own call, oldest first: marked in the cluster list, and in the info tile. */
   let ownSpots = $state<Spot[]>([]);
@@ -315,6 +328,34 @@
     const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
     const unlistenLookup = listen<Spot>(LOOKUP_SPOT_EVENT, (e) => (lookupSpot = e.payload));
     const unlistenSettings = listen<"cluster">(OPEN_SETTINGS_EVENT, (e) => openSettings(e.payload));
+    // Sharing this computer's log: what the others change, and who has joined.
+    const unlistenShared = listen<{ by: string; change: Changed }>(SHARED_CHANGE_EVENT, (e) => {
+      const change = fillChanged(e.payload.change);
+      if (view) setView(applyChange(view, change), change);
+    });
+    const unlistenOnline = listen<string[]>(SHARED_ONLINE_EVENT, (e) => (sharedOperators = e.payload));
+    api.shareStatus().then((s) => (sharedOperators = s.operators)).catch(() => {});
+    // Joined to another computer's log: its changes arrive here.
+    remoteHandlers.changed = (raw) => {
+      const change = fillChanged(raw);
+      if (view) setView(applyChange(view, change), change);
+    };
+    remoteHandlers.reload = async () => {
+      try {
+        const v = await api.getLog();
+        if (v) setView(v);
+        else {
+          view = null;
+          say("The host has closed the log", true);
+        }
+      } catch (e) {
+        say(errorText(e), true);
+      }
+    };
+    remoteHandlers.closed = (why) => {
+      view = null;
+      say(why, true);
+    };
     (async () => {
       try {
         const list = await api.listContests();
@@ -355,6 +396,9 @@
       unlistenBand.then((f) => f());
       unlistenLookup.then((f) => f());
       unlistenSettings.then((f) => f());
+      unlistenShared.then((f) => f());
+      unlistenOnline.then((f) => f());
+      remoteHandlers.changed = remoteHandlers.reload = remoteHandlers.closed = undefined;
     };
   });
 
@@ -657,6 +701,31 @@
     }
   }
 
+  /** The host has said yes: take its log. */
+  async function joinedShared() {
+    joinDialog = false;
+    try {
+      const v = await api.getLog();
+      if (!v) {
+        leaveRemote();
+        say("The host has no log open to join", true);
+        return;
+      }
+      setView(v);
+      say(`Joined ${remote.hostCall}'s log as ${remote.you}`);
+      refocus();
+    } catch (e) {
+      leaveRemote();
+      say(errorText(e), true);
+    }
+  }
+
+  function leaveShared() {
+    leaveRemote();
+    view = null;
+    say("Left the shared log");
+  }
+
   /** Delete a selection of contacts at once. */
   async function deleteQsos(ids: number[]) {
     try {
@@ -855,8 +924,21 @@
   </header>
 
   <nav>
-    <button onclick={newLog} disabled={!contests.length}>New log</button>
-    <button onclick={openLog}>Open log</button>
+    <button onclick={newLog} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log</button>
+    <button onclick={openLog} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log</button>
+    {#if joined}
+      <span class="joined" title="You're logging into {remote.hostCall}'s log. Joined: {remote.operators.join(', ')}">
+        Shared with {remote.hostCall} · you are {remote.you} · {remote.operators.length} on
+      </span>
+      <button onclick={leaveShared}>Leave</button>
+    {:else}
+      <button onclick={() => (joinDialog = true)} title="Log into a log another computer is sharing, as in a multi-operator station">Join shared log…</button>
+      {#if view}
+        <button onclick={() => (shareDialog = true)} title="Let other computers log into this log">
+          {sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share log…"}
+        </button>
+      {/if}
+    {/if}
     <button
       onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null })}
       disabled={!settings}
@@ -865,15 +947,15 @@
     >
     <span class="sep"></span>
     {#if !general}
-      <button onclick={showCabrillo} disabled={!view}>Cabrillo…</button>
+      <button onclick={showCabrillo} disabled={!view || joined} title={joined ? "The host makes the Cabrillo file" : ""}>Cabrillo…</button>
     {/if}
-    <button onclick={chooseAdifImport} disabled={!view} title="Add contacts from an ADIF file to this log">Import ADIF…</button>
-    <button onclick={() => (adifDialog = { kind: "export" })} disabled={!view}>Export ADIF…</button>
+    <button onclick={chooseAdifImport} disabled={!view || joined} title={joined ? "The host imports contacts" : "Add contacts from an ADIF file to this log"}>Import ADIF…</button>
+    <button onclick={() => (adifDialog = { kind: "export" })} disabled={!view || joined} title={joined ? "The host exports the log" : ""}>Export ADIF…</button>
     {#if view && (view.contest.scoring.qtc_points ?? 0) > 0}
       <button onclick={() => (qtcDialog = true)} title="Send QTCs: report earlier contacts to a European station for extra points (Ctrl+Z)">QTC…</button>
     {/if}
     {#if !general}
-      <button onclick={exportScoreSheet} disabled={!view} title="Per-band sheet with distance and points for each contact">
+      <button onclick={exportScoreSheet} disabled={!view || joined} title={joined ? "The host makes the score sheet" : "Per-band sheet with distance and points for each contact"}>
         Score sheet
       </button>
     {/if}
@@ -955,7 +1037,7 @@
         spots={visibleSpots}
         {clusterStatus}
         hidden={popped}
-        onpopout={popOut}
+        onpopout={joined ? undefined : popOut}
         band={entryBand}
         onband={goToBand}
         chat={settings?.chat ?? null}
@@ -1032,6 +1114,27 @@
     </section>
   {/if}
 </div>
+
+{#if shareDialog}
+  <ShareDialog
+    onclose={() => {
+      shareDialog = false;
+      api.shareStatus().then((s) => (sharedOperators = s.operators)).catch(() => {});
+      refocus();
+    }}
+  />
+{/if}
+
+{#if joinDialog}
+  <JoinDialog
+    myCall={settings?.station.callsign ?? ""}
+    onjoined={joinedShared}
+    onclose={() => {
+      joinDialog = false;
+      refocus();
+    }}
+  />
+{/if}
 
 {#if qtcDialog && view}
   <QtcDialog
@@ -1325,6 +1428,12 @@
     border-radius: 50%;
     border: 2px solid var(--fg);
     background: var(--accent);
+  }
+  .joined {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--accent);
+    padding: 0 6px;
   }
   .theme-toggle {
     display: flex;

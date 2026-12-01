@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { call as remoteCall, remote } from "./remote.svelte";
 import { timeZone } from "./timezone.svelte";
 
 export type ExchField = "rst" | "serial" | "number" | "locator" | "text";
@@ -302,7 +303,12 @@ export type Changed =
   | { kind: "rows"; rows: QsoRow[]; removed: number | null; score?: Score }
   | { kind: "view"; view: LogView };
 
-function fillChanged(c: Changed): Changed {
+/** Joined to another computer's log, the log commands go to it; otherwise they run here. */
+function routed<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  return remote.status === "connected" ? remoteCall<T>(cmd, args ?? {}) : invoke<T>(cmd, args);
+}
+
+export function fillChanged(c: Changed): Changed {
   return c.kind === "rows" ? { ...c, rows: c.rows.map(fillRow) } : { kind: "view", view: fillView(c.view) };
 }
 
@@ -460,6 +466,15 @@ export interface CtyStatus {
 }
 
 /** A contact that can go into a QTC. */
+/** Whether this computer is sharing its log, and with whom. */
+export interface ShareStatus {
+  running: boolean;
+  port: number;
+  /** Where the others can reach it: this computer's address and the port. */
+  addresses: string[];
+  operators: string[];
+}
+
 export interface QtcCandidate {
   id: number;
   /** HHMM. */
@@ -776,23 +791,27 @@ export const api = {
   logImportAdif: (path: string) => invoke<ImportedAdif>("log_import_adif", { path }),
   /** Say a QTC line (or header) over the radio with the computer's own speech, through the voice keyer. */
   qtcSpeak: (text: string) => invoke<void>("qtc_speak", { text }),
-  qtcOffer: (to: string) => invoke<QtcOffer>("qtc_offer", { to }),
+  /** Sharing the open log with other computers (the host's side). */
+  shareStatus: () => invoke<ShareStatus>("share_status"),
+  shareStart: (port: number, passphrase: string) => invoke<ShareStatus>("share_start", { port, passphrase }),
+  shareStop: () => invoke<ShareStatus>("share_stop"),
+  qtcOffer: (to: string) => routed<QtcOffer>("qtc_offer", { to }),
   qtcSend: (to: string, ids: number[], band: string, mode: string, freqKhz: number | null) =>
-    invoke<Changed>("qtc_send", { to, ids, band, mode, freqKhz }).then(fillChanged),
+    routed<Changed>("qtc_send", { to, ids, band, mode, freqKhz }).then(fillChanged),
   logImportN1mm: (path: string) => invoke<ImportedN1mm>("log_import_n1mm", { path }),
   /** A file the system asked to open (a double-clicked .qsodb or .qsox), once. */
   takePendingOpen: () => invoke<string | null>("take_pending_open"),
   closeLog: () => invoke<void>("close_log"),
-  getLog: () => invoke<LogView | null>("get_log").then((v) => v && fillView(v)),
+  getLog: () => routed<LogView | null>("get_log").then((v) => v && fillView(v)),
   updateSetup: (setup: LogSetup) => invoke<LogView>("update_setup", { setup }).then(fillView),
   checkQso: (input: QsoInput) =>
-    invoke<CheckResult>("check_qso", { input }).then((c) => ({
+    routed<CheckResult>("check_qso", { input }).then((c) => ({
       ...c,
       result: { ...RESULT_DEFAULTS, ...c.result },
       previous: c.previous.map(fillRow),
     })),
   logQso: (input: QsoInput) =>
-    invoke<Logged>("log_qso", { input }).then(
+    routed<Logged>("log_qso", { input }).then(
       (l): Logged =>
         l.kind === "row"
           ? { kind: "row", row: fillRow(l.row) }
@@ -800,10 +819,10 @@ export const api = {
             ? { ...l, rows: l.rows.map(fillRow) }
             : { kind: "view", view: fillView(l.view) },
     ),
-  updateQso: (qso: Qso) => invoke<Changed>("update_qso", { qso }).then(fillChanged),
-  deleteQso: (id: number) => invoke<Changed>("delete_qso", { id }).then(fillChanged),
+  updateQso: (qso: Qso) => routed<Changed>("update_qso", { qso }).then(fillChanged),
+  deleteQso: (id: number) => routed<Changed>("delete_qso", { id }).then(fillChanged),
   /** Several contacts at once: the whole log comes back, scored again. */
-  deleteQsos: (ids: number[]) => invoke<Changed>("delete_qsos", { ids }).then(fillChanged),
+  deleteQsos: (ids: number[]) => routed<Changed>("delete_qsos", { ids }).then(fillChanged),
   cabrilloText: () => invoke<string>("cabrillo_text"),
   exportCabrillo: (path: string) => invoke<void>("export_cabrillo", { path }),
   /** Returns how many contacts were exported. */
@@ -836,7 +855,7 @@ export const api = {
   scpStatus: () => invoke<ScpStatus>("scp_status"),
   scpDownload: () => invoke<ScpStatus>("scp_download"),
   scpImport: (path: string) => invoke<ScpStatus>("scp_import", { path }),
-  scpLookup: (partial: string) => invoke<ScpMatches>("scp_lookup", { partial }),
+  scpLookup: (partial: string) => routed<ScpMatches>("scp_lookup", { partial }),
   qrzTest: (config: QrzConfig) => invoke<string>("qrz_test", { config }),
   /** Where a call's country is, from the country file. */
   callPlace: (call: string) => invoke<Place | null>("call_place", { call }),
@@ -877,6 +896,9 @@ export const GO_TO_BAND_EVENT = "go-to-band";
 export const LOOKUP_SPOT_EVENT = "lookup-spot";
 /** Settings asked for from a popped-out panel: the section to open, for the main window. */
 export const OPEN_SETTINGS_EVENT = "open-settings";
+/** A change another operator made to the log this computer is sharing, and who has joined it. */
+export const SHARED_CHANGE_EVENT = "shared-change";
+export const SHARED_ONLINE_EVENT = "shared-online";
 export const LOG_CHANGED_EVENT = "log-changed";
 /** A spot clicked in a popped-out panel, for the main window's entry line to work. */
 export const USE_SPOT_EVENT = "use-spot";
