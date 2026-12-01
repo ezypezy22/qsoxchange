@@ -142,6 +142,7 @@ pub struct AppState {
     pub documents_dir: PathBuf,
     pub qrz: Qrz,
     pub cluster: Cluster,
+    pub heard: crate::heard::Heard,
     /// Sharing the open log with other computers on the network.
     pub hub: shared::Hub,
 }
@@ -181,6 +182,7 @@ impl AppState {
             qrz: Qrz::default(),
             pending_open: Mutex::new(None),
             cluster: Cluster::default(),
+            heard: Default::default(),
             hub: shared::Hub::default(),
         }
     }
@@ -2015,6 +2017,29 @@ fn merge_confirmations(state: &AppState, records: &[import::Record]) -> CmdResul
 
 /// Where a call's country is, from the country file: the fallback when QRZ.com
 /// gives no coordinates for a station.
+/// Where every country is, as (DXCC number, latitude, longitude): what the world map draws spots and contacts at.
+#[tauri::command]
+pub fn dxcc_coords(state: State<AppState>) -> Vec<(u32, f64, f64)> {
+    state.cty.guard().all_coords()
+}
+
+/// Write a picture the window made (the world map) to a file the user chose. Only a PNG, to a path ending in .png.
+#[tauri::command]
+pub fn save_png(path: String, data: Vec<u8>) -> CmdResult<()> {
+    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if !path.to_ascii_lowercase().ends_with(".png") || !data.starts_with(&SIGNATURE) {
+        return Err("That isn't a PNG picture".into());
+    }
+    std::fs::write(&path, data).map_err(|e| format!("Couldn't save {path}: {e}"))
+}
+
+/// Where each of these calls' countries is, as (latitude, longitude), for the map of your log; none for one that isn't known.
+#[tauri::command]
+pub fn call_places(state: State<AppState>, calls: Vec<String>) -> Vec<Option<(f64, f64)>> {
+    let cty = state.cty.guard();
+    calls.iter().map(|c| cty.lookup(c).and_then(|k| cty.coords(k.dxcc))).collect()
+}
+
 #[tauri::command]
 pub fn call_place(state: State<AppState>, call: String) -> Option<Place> {
     let cty = state.cty.guard();
@@ -2046,8 +2071,20 @@ pub fn cluster_connect(app: AppHandle, state: State<AppState>, config: ClusterCo
         s.save(&state.settings_path)?;
         cluster_login(&s)
     };
+    state.heard.start(app.clone(), &config, &login);
     state.cluster.start(app, config, login);
     Ok(state.cluster.status())
+}
+
+/// Who hears your callsign, from the Reverse Beacon Network and PSK Reporter.
+#[tauri::command]
+pub fn heard_reports(state: State<AppState>) -> Vec<crate::heard::Report> {
+    state.heard.reports()
+}
+
+#[tauri::command]
+pub fn heard_status(state: State<AppState>) -> crate::heard::HeardStatus {
+    state.heard.status()
 }
 
 #[tauri::command]
@@ -2056,6 +2093,12 @@ pub fn cluster_status(state: State<AppState>) -> ClusterStatus {
 }
 
 /// Recent spots, oldest first, for the UI to start from.
+/// Ask the DX cluster for its recent spots again (`sh/dx`).
+#[tauri::command]
+pub fn cluster_refresh(state: State<AppState>) -> CmdResult<()> {
+    state.cluster.refresh()
+}
+
 /// Spot a station to the DX cluster: `DX <freq> <call> <comment>`.
 #[tauri::command]
 pub fn cluster_spot(state: State<AppState>, call: String, freq_khz: f64, comment: String) -> CmdResult<String> {

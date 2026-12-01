@@ -11,6 +11,7 @@ mod dxcc;
 mod dxped;
 mod export;
 mod geo;
+mod heard;
 mod import;
 mod keyer;
 mod lock;
@@ -96,6 +97,7 @@ pub fn run() {
                 let s = app.state::<AppState>().settings.guard().clone();
                 (s.cluster.clone(), commands::cluster_login(&s))
             };
+            app.state::<AppState>().heard.start(app.handle().clone(), &cluster, &login);
             app.state::<AppState>().cluster.start(app.handle().clone(), cluster, login);
             Ok(())
         })
@@ -157,6 +159,9 @@ pub fn run() {
             commands::qrz_test,
             commands::qrz_lookup,
             commands::call_place,
+            commands::dxcc_coords,
+            commands::call_places,
+            commands::save_png,
             commands::qrz_sync,
             commands::clublog_upload,
             commands::clublog_sync,
@@ -169,7 +174,10 @@ pub fn run() {
             commands::cluster_connect,
             commands::cluster_status,
             commands::cluster_spots,
+            commands::heard_reports,
+            commands::heard_status,
             commands::cluster_spot,
+            commands::cluster_refresh,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

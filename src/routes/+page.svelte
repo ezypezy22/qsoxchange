@@ -15,6 +15,7 @@
     OPEN_FILE_EVENT,
     GO_TO_BAND_EVENT,
     LOG_CHANGED_EVENT,
+    TYPED_PLACE_EVENT,
     SHARED_CHANGE_EVENT,
     SHARED_ONLINE_EVENT,
     fillChanged,
@@ -24,6 +25,10 @@
     CLUBLOG_ERROR_EVENT,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
+    HEARD_REPORTS_EVENT,
+    HEARD_STATUS_EVENT,
+    type HeardReport,
+    type HeardStatus,
     type Changed,
     type CheckResult,
     type ContestDef,
@@ -92,10 +97,13 @@
   let logVersion = $state(0);
   let rig = $state<RigStatus>({ connected: false, freq_hz: null, band: null, mode: null, rig_mode: null, error: null });
   let clusterStatus = $state<ClusterStatus>({ connected: false, node: "", error: null });
+  /** Stations that heard you, from the Reverse Beacon Network and PSK Reporter, for the map. */
+  let heard = $state<HeardReport[]>([]);
+  let heardStatus = $state<HeardStatus | null>(null);
   /** Recent DX cluster spots, oldest first: the last two hours, as the backend keeps. */
   let spots = $state<Spot[]>([]);
-  const KEEP_SPOTS = 5000;
-  const KEEP_SPOTS_MS = 2 * 3_600_000;
+  const KEEP_SPOTS = 8000;
+  const KEEP_SPOTS_MS = 6 * 3_600_000;
   let version = $state("");
   let notice = $state("");
   let noticeIsError = $state(false);
@@ -107,13 +115,6 @@
   let moveDialog = $state(false);
   let rigDialog = $state(false);
   let keyerDialog = $state(false);
-  /** The voice keyer is optional and off until ticked. Remembered on this computer. */
-  // On unless it's been turned off.
-  let showKeyer = $state(localStorage.getItem("voiceKeyer") !== "0");
-  $effect(() => {
-    localStorage.setItem("voiceKeyer", showKeyer ? "1" : "0");
-    if (!showKeyer) keyerDialog = false;
-  });
   let aboutDialog = $state(false);
   let editRow = $state<QsoRow | null>(null);
   let cabrillo = $state<string | null>(null);
@@ -146,7 +147,8 @@
   /** Who has joined the log this computer is sharing. */
   let sharedOperators = $state<string[]>([]);
   /** This computer is working on another's log: it keeps the log, and this is a place to log into it. */
-  let joined = $derived(remote.status === "connected");
+  /** Joined to another computer's log, including while it rejoins. */
+  let joined = $derived(remote.status === "connected" || remote.status === "reconnecting");
 
   /** Spots of your own call, oldest first: marked in the cluster list, and in the info tile. */
   let ownSpots = $state<Spot[]>([]);
@@ -232,6 +234,11 @@
 
   /** Panels in windows of their own, so the side column leaves them out. */
   let popped = $state<PanelId[]>([]);
+  // A map in its own window draws the path to the call being typed here.
+  $effect(() => {
+    const place = check?.place ?? null;
+    if (popped.includes("map")) emit(TYPED_PLACE_EVENT, place).catch(() => {});
+  });
 
   async function popOut(id: PanelId) {
     const label = `panel-${id}`;
@@ -240,8 +247,8 @@
     const win = new WebviewWindow(label, {
       url: `index.html?panel=${id}`,
       title: `QSOXchange · ${PANEL_TITLES[id]}`,
-      width: id === "cluster" || id === "dxped" || id === "chat" ? 380 : 320,
-      height: id === "bands" ? 420 : 560,
+      width: id === "map" ? 900 : id === "cluster" || id === "dxped" || id === "chat" ? 380 : 320,
+      height: id === "bands" ? 420 : id === "map" ? 420 : 560,
     });
     popped = [...popped, id];
     const back = () => (popped = popped.filter((p) => p !== id));
@@ -323,6 +330,8 @@
       spots = [...kept.slice(-(KEEP_SPOTS - 1)), e.payload];
     });
     const unlistenCluster = listen<ClusterStatus>(CLUSTER_STATUS_EVENT, (e) => (clusterStatus = e.payload));
+    const unlistenHeard = listen<HeardReport[]>(HEARD_REPORTS_EVENT, (e) => (heard = [...heard, ...e.payload].slice(-5000)));
+    const unlistenHeardStatus = listen<HeardStatus>(HEARD_STATUS_EVENT, (e) => (heardStatus = e.payload));
     const unlistenClubLog = listen<string>(CLUBLOG_ERROR_EVENT, (e) => say(e.payload, true));
     const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
     const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
@@ -352,6 +361,7 @@
         say(errorText(e), true);
       }
     };
+    remoteHandlers.lost = () => say("Lost the host. Trying to join again…", true);
     remoteHandlers.closed = (why) => {
       view = null;
       say(why, true);
@@ -366,8 +376,10 @@
         rig = await api.rigStatus();
         clusterStatus = await api.clusterStatus();
         spots = await api.clusterSpots();
+        heard = await api.heardReports();
+        heardStatus = await api.heardStatus();
         // Spots of your call from before the app opened show in the info tile, without an alert.
-        ownSpots = spots.filter((o) => isMyCall(o.call, settings?.station.callsign ?? "")).slice(-50);
+        ownSpots = spots.filter((o) => isMyCall(o.call, myCall())).slice(-50);
         database = await api.databaseStatus();
         const current = await api.getLog();
         const handed = await api.takePendingOpen();
@@ -392,13 +404,15 @@
       unlistenSpots.then((f) => f());
       unlistenCluster.then((f) => f());
       unlistenClubLog.then((f) => f());
+      unlistenHeard.then((f) => f());
+      unlistenHeardStatus.then((f) => f());
       unlistenUseSpot.then((f) => f());
       unlistenBand.then((f) => f());
       unlistenLookup.then((f) => f());
       unlistenSettings.then((f) => f());
       unlistenShared.then((f) => f());
       unlistenOnline.then((f) => f());
-      remoteHandlers.changed = remoteHandlers.reload = remoteHandlers.closed = undefined;
+      remoteHandlers.changed = remoteHandlers.reload = remoteHandlers.closed = remoteHandlers.lost = undefined;
     };
   });
 
@@ -827,6 +841,7 @@
         settings.chat = lookups.chat;
         await api.saveSettings($state.snapshot(settings) as Settings);
         clusterStatus = await api.clusterConnect(lookups.cluster);
+        heardStatus = await api.heardStatus();
       } catch (e) {
         say(errorText(e), true);
         return;
@@ -928,7 +943,11 @@
     <button onclick={openLog} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log</button>
     {#if joined}
       <span class="joined" title="You're logging into {remote.hostCall}'s log. Joined: {remote.operators.join(', ')}">
-        Shared with {remote.hostCall} · you are {remote.you} · {remote.operators.length} on
+        {#if remote.status === "reconnecting"}
+          Lost {remote.hostCall} · rejoining (try {remote.attempt})…
+        {:else}
+          Shared with {remote.hostCall} · you are {remote.you} · {remote.operators.length} on
+        {/if}
       </span>
       <button onclick={leaveShared}>Leave</button>
     {:else}
@@ -961,14 +980,9 @@
     {/if}
     <span class="sep"></span>
     <button onclick={() => (rigDialog = true)}>Radio…</button>
-    <label class="check" title="Show the F-key voice messages and the Voice keyer settings. Off, the F-keys do nothing.">
-      <input type="checkbox" bind:checked={showKeyer} /> Voice keyer
-    </label>
-    {#if showKeyer}
-      <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice messages and CQ repeat"
-        >Voice keyer…</button
-      >
-    {/if}
+    <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice messages and CQ repeat (or right-click an F-key)"
+      >Voice keyer…</button
+    >
     <button onclick={() => (aboutDialog = true)}>About</button>
     {#if notice}
       <span class="notice" class:error={noticeIsError} title={notice}>{notice}</span>
@@ -995,8 +1009,9 @@
           {logVersion}
           {worked}
           qrzEnabled={!!settings?.qrz.enabled}
-          keyer={showKeyer ? (settings?.keyer ?? null) : null}
+          keyer={settings?.keyer ?? null}
           onkeyerchange={saveKeyer}
+          onkeyersettings={() => (keyerDialog = true)}
           onlog={logQso}
           onmove={() => (moveDialog = true)}
         />
@@ -1007,6 +1022,7 @@
             highlight={check?.previous[0]?.call ?? ""}
             callFilter={typedCall}
             bind:range
+            hostCall={joined ? remote.hostCall : sharedOperators.length ? settings?.station.callsign.trim().toUpperCase() || "HOST" : ""}
             onedit={(r) => (editRow = r)}
             ondelete={(r) => deleteQso(r.id)}
             ondeleteMany={(rs) => deleteQsos(rs.map((r) => r.id))}
@@ -1046,7 +1062,9 @@
         onsettings={() => openSettings("cluster")}
         alertSpotted={settings?.cluster.alert_spotted ?? true}
         {ownSpots}
-        stationCall={view.setup.station.callsign}
+        {heard}
+        {heardStatus}
+        stationCall={myCall()}
         oncall={(c) => entry?.useSpot(c, null)}
         onspot={(s) => entry?.workSpot(s)}
       />
@@ -1467,13 +1485,6 @@
     height: 20px;
     background: var(--border);
     margin: 0 4px;
-  }
-  nav .check {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 0.9rem;
-    margin-left: 4px;
   }
   .notice {
     margin-left: auto;

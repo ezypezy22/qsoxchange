@@ -18,6 +18,7 @@
     call,
     freqHz = null,
     onchange,
+    onsettings,
   }: {
     config: KeyerConfig;
     /** Voice messages only play in phone modes. */
@@ -29,6 +30,8 @@
     freqHz?: number | null;
     /** Save a change to the keyer settings (a new recording, the repeat time). */
     onchange: (config: KeyerConfig) => void;
+    /** Open the voice keyer settings: a right-click on an F-key. */
+    onsettings?: () => void;
   } = $props();
 
   let set = $state<KeySet>("run");
@@ -214,7 +217,12 @@
         class:recording={!!status.recording && status.recording.endsWith(recordingName(set, i))}
         class:empty={!file}
         onclick={() => (i === 0 ? ((set = "run"), play("run", 0)) : play(set, i))}
-        title="{file ? `Play ${file}` : 'Not recorded: Ctrl+Shift+F' + (i + 1) + ' records it'}"
+        oncontextmenu={(e) => {
+          if (!onsettings) return;
+          e.preventDefault();
+          onsettings();
+        }}
+        title="{(file ? `Play ${file}` : 'Not recorded: Ctrl+Shift+F' + (i + 1) + ' records it') + ' · right-click for the voice keyer settings'}"
         tabindex="-1"
       >
         <span class="f">F{i + 1}</span>

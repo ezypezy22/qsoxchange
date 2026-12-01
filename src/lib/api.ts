@@ -305,7 +305,8 @@ export type Changed =
 
 /** Joined to another computer's log, the log commands go to it; otherwise they run here. */
 function routed<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  return remote.status === "connected" ? remoteCall<T>(cmd, args ?? {}) : invoke<T>(cmd, args);
+  // Not just "connected": while it rejoins, a contact must fail rather than go into this computer's own log.
+  return remote.status === "connected" || remote.status === "reconnecting" ? remoteCall<T>(cmd, args ?? {}) : invoke<T>(cmd, args);
 }
 
 export function fillChanged(c: Changed): Changed {
@@ -694,6 +695,33 @@ export interface ClusterConfig {
   hide_bands: string[];
   /** Mode classes whose spots aren't shown: "CW", "PH" (phone) or "DG" (digital). */
   hide_modes: string[];
+  /** Listen to the Reverse Beacon Network (CW, RTTY) for stations hearing your callsign. */
+  rbn: boolean;
+  /** Ask PSK Reporter (digital modes) which stations hear your callsign. */
+  psk: boolean;
+}
+
+/** A station that heard you: from the Reverse Beacon Network or PSK Reporter. */
+export interface HeardReport {
+  time: string;
+  /** Who heard you. */
+  call: string;
+  lat: number;
+  lon: number;
+  freq_khz: number;
+  band: string | null;
+  mode: string;
+  snr: number | null;
+  source: "rbn" | "psk";
+}
+export interface HeardSource {
+  on: boolean;
+  ok: boolean;
+  detail: string;
+}
+export interface HeardStatus {
+  rbn: HeardSource;
+  psk: HeardSource;
 }
 
 export interface ClusterStatus {
@@ -763,6 +791,8 @@ export type Spot = {
   band: string | null;
   /** The DX operation this station is on, if it's in NG3K's list. */
   dxpedition?: Dxpedition;
+  /** The DXCC number of the spotter's country. */
+  spotter_dxcc?: number;
 } & Partial<Country>;
 
 export interface ContestList {
@@ -858,6 +888,12 @@ export const api = {
   scpLookup: (partial: string) => routed<ScpMatches>("scp_lookup", { partial }),
   qrzTest: (config: QrzConfig) => invoke<string>("qrz_test", { config }),
   /** Where a call's country is, from the country file. */
+  /** Where every country is: [DXCC number, latitude, longitude]. */
+  dxccCoords: () => invoke<[number, number, number][]>("dxcc_coords"),
+  /** Save a PNG picture (its bytes) to a file. */
+  savePng: (path: string, data: number[]) => invoke<void>("save_png", { path, data }),
+  /** Where each call's country is, as [latitude, longitude]; null where it isn't known. */
+  callPlaces: (calls: string[]) => invoke<([number, number] | null)[]>("call_places", { calls }),
   callPlace: (call: string) => invoke<Place | null>("call_place", { call }),
   qrzLookup: (call: string) => invoke<QrzInfo | null>("qrz_lookup", { call }),
   qrzSync: (key: string) =>
@@ -872,7 +908,10 @@ export const api = {
   /** Save the cluster settings and reconnect. */
   clusterConnect: (config: ClusterConfig) => invoke<ClusterStatus>("cluster_connect", { config }),
   clusterStatus: () => invoke<ClusterStatus>("cluster_status"),
+  clusterRefresh: () => invoke<void>("cluster_refresh"),
   clusterSpots: () => invoke<Spot[]>("cluster_spots"),
+  heardReports: () => invoke<HeardReport[]>("heard_reports"),
+  heardStatus: () => invoke<HeardStatus>("heard_status"),
   /** Spot a station to the DX cluster; returns the line sent. */
   clusterSpot: (call: string, freqKhz: number, comment: string) =>
     invoke<string>("cluster_spot", { call, freqKhz, comment }),
@@ -888,7 +927,11 @@ export const RIG_STATUS_EVENT = "rig-status";
 /** A log is waiting to be opened: fetch it with `takePendingOpen`. */
 export const OPEN_FILE_EVENT = "open-file";
 export const CLUSTER_SPOT_EVENT = "cluster-spot";
+/** The place of the call being typed, for the map in its own window. */
+export const TYPED_PLACE_EVENT = "typed-place";
 export const CLUSTER_STATUS_EVENT = "cluster-status";
+export const HEARD_REPORTS_EVENT = "heard-reports";
+export const HEARD_STATUS_EVENT = "heard-status";
 /** The main window's log changed: popped-out panels fetch it again. */
 /** A band clicked in a popped-out panel, for the main window to go to. */
 export const GO_TO_BAND_EVENT = "go-to-band";

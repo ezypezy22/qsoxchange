@@ -37,7 +37,7 @@ Tailscale. To stop, the host opens the same window (the button reads **Sharing (
 
 ## Not built yet
 
-- A computer that loses its connection goes back to the start screen. It doesn't rejoin by itself, and can't log while disconnected.
+- A joined computer can't log while it is disconnected: it rejoins by itself, but a contact entered meanwhile is refused, not kept to send later.
 - Same-band warnings when two operators call the same station at once (the host's dupe check does see each contact the moment it is
   made).
 - A host that fails, or handing the log to another computer.

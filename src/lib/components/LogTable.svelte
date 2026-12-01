@@ -8,6 +8,7 @@
     type DateRange,
     type QsoRow,
   } from "$lib/api";
+  import { wpxPrefix } from "$lib/callsign";
   import Countdown from "./Countdown.svelte";
 
   let {
@@ -20,6 +21,7 @@
     ondelete,
     ondeleteMany,
     ondone,
+    hostCall = "",
   }: {
     rows: QsoRow[];
     contest: ContestDef;
@@ -29,6 +31,8 @@
     callFilter?: string;
     /** Dates to show the log between, in general logs. */
     range?: DateRange;
+    /** On a shared log: shows who made each contact. The host's own have no name of their own, so they show this. */
+    hostCall?: string;
     onedit: (row: QsoRow) => void;
     ondelete: (row: QsoRow) => void;
     /** Several selected contacts deleted at once. */
@@ -48,6 +52,9 @@
   const sentOf = (r: QsoRow) => (r.qtc ? r.qtc.time : null);
   const rcvdOf = (r: QsoRow) => (r.qtc ? `${r.qtc.call} ${r.qtc.serial}`.trim() : null);
   let general = $derived(contest.general);
+  /** Who made each contact: shown once the log is shared or any contact was made by another operator. */
+  let showOperator = $derived(!!hostCall);
+  const operatorOf = (r: QsoRow) => r.operator || hostCall;
   // Each row's numbered wrapper is kept while the row and its number stay the
   // same, so after a change Svelte only redraws the rows that differ, not all of them.
   const wrappers = new WeakMap<QsoRow, { r: QsoRow; n: number }>();
@@ -184,21 +191,23 @@
   }
 
   let timeLabel = $derived(zoneLabel() === "UTC" ? "UTC" : "Local");
+  /** Where the contact was, as a frequency in kHz, or its band when the frequency isn't known. */
+  const freqText = (r: QsoRow) => (r.freq_khz ? r.freq_khz.toFixed(1) : r.band);
   let generalColumns = $derived<Column[]>([
-    { key: "n", label: "#", num: true, width: "4.2rem", value: (_, n) => n },
     { key: "time", label: timeLabel, width: "10rem", value: (r) => new Date(r.time).getTime() },
-    { key: "band", label: "Band", width: "4.4rem", value: (r) => bandIndex(r.band) },
-    { key: "mode", label: "Mode", width: "4.6rem", value: (r) => text(r.mode) },
     { key: "call", label: "Call", width: "7rem", value: (r) => text(r.call) },
-    { key: "country", label: "Country", value: (r) => text(r.country ?? "") },
+    { key: "freq", label: "Freq", width: "5.6rem", value: (r) => r.freq_khz ?? bandIndex(r.band) },
+    { key: "mode", label: "Mode", width: "4.6rem", value: (r) => text(r.mode) },
     { key: "sent", label: "Sent", width: "4.4rem", value: (r) => text(r.sent_rst) },
     { key: "rcvd", label: "Rcvd", width: "4.4rem", value: (r) => text(r.rcvd_rst) },
+    { key: "prefix", label: "Prefix", width: "4.6rem", value: (r) => text(wpxPrefix(r.call)) },
+    { key: "country", label: "Country", value: (r) => text(r.country ?? "") },
     { key: "name", label: "Name", value: (r) => text(r.name) },
     { key: "comment", label: "Comment", optional: true, value: (r) => text(r.comment) },
+    ...(showOperator ? [{ key: "operator", label: "Op", width: "5.5rem", value: (r: QsoRow) => operatorOf(r) }] : []),
   ]);
 
   let contestColumns = $derived<Column[]>([
-    { key: "n", label: "#", num: true, width: "4.2rem", value: (_, n) => n },
     { key: "time", label: timeLabel, width: "10rem", value: (r) => new Date(r.time).getTime() },
     // In the contest's band order (160m before 80m), not alphabetical.
     { key: "band", label: "Band", width: "4.4rem", value: (r) => bandIndex(r.band) },
@@ -211,6 +220,7 @@
     ...(hasLoc ? [{ key: "km", label: "km", num: true, width: "4.6rem", value: (r: QsoRow) => r.distance_km }] : []),
     { key: "pts", label: "Pts", num: true, width: "4rem", value: (r) => r.points },
     { key: "status", label: "Status", value: (r) => text(status(r).text) },
+    ...(showOperator ? [{ key: "operator", label: "Op", width: "5.5rem", value: (r: QsoRow) => operatorOf(r) }] : []),
   ]);
   /** Column widths the user has dragged (px), kept separately for general and contest logs. */
   let widthsKey = $derived(`qsoxchange.columns.${general ? "general" : "contest"}`);
@@ -660,19 +670,20 @@
             }}
             title="Click to select, then ↑ ↓ to move, Enter to edit, Delete to remove · Ctrl or Cmd click and Shift click select several · double-click to edit · right-click for more"
           >
-            <td class="num muted">{n}</td>
             {#if general}
               <td class="mono">{dateText(r.time)} {hhmm(r.time)}</td>
-              <td>{r.band}</td>
-              <td title={r.mode}>{r.mode}</td>
               <td class="mono call" title={r.call}>{r.call}</td>
+              <td class="mono" title={r.band}>{freqText(r)}</td>
+              <td title={r.mode}>{r.mode}</td>
+              <td class="mono">{r.sent_rst}</td>
+              <td class="mono">{r.rcvd_rst}</td>
+              <td class="mono">{wpxPrefix(r.call)}</td>
               <td title={countryTitle(r)}>
                 {#if r.new_dxcc}<span class="new" title="First contact with {r.country}">NEW</span>{/if}{r.country ?? ""}
               </td>
-              <td class="mono">{r.sent_rst}</td>
-              <td class="mono">{r.rcvd_rst}</td>
               <td title={r.name}>{r.name}</td>
               {#if showComment}<td class="muted" title={r.comment}>{r.comment}</td>{/if}
+              {#if showOperator}<td class="mono">{operatorOf(r)}</td>{/if}
             {:else}
               <td class="mono">{hhmm(r.time)}</td>
               <td>{r.band}</td>
@@ -699,6 +710,7 @@
               {#if hasLoc}<td class="num">{r.distance_km != null ? r.distance_km.toFixed(0) : ""}</td>{/if}
               <td class="num">{points(r.points)}</td>
               <td class={s.cls} title={s.title}>{s.text}</td>
+              {#if showOperator}<td class="mono">{operatorOf(r)}</td>{/if}
             {/if}
           </tr>
         {:else}

@@ -9,6 +9,27 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- A computer joined to a shared log now rejoins by itself if the connection drops, trying again after 1, 2, 4, 8 and then every 10 seconds, and loads the log again when it is back. The nav bar says it is rejoining, and a contact entered meanwhile is refused rather than going into the wrong log. It gives up only if the host stops sharing or the passphrase no longer works. A joined computer says it is there every 10 seconds, so a dead connection is noticed within 30 seconds, and the host lets go of a computer that is silent for 45.
+- A World map tile, which pops out into a window of its own and fills it. Each cluster spot is drawn as an arc, by default from the DX station to your station (or, with the Spotter switch, from the spotter's country to the DX), coloured by band, and each contact you log as a white arc from your station to theirs, with the callsign. Stations spotted in the last half hour stay as dots, and a key under the map lists the bands in use: click one to show only that band. In a general log, countries you haven't worked are marked in gold. Between new spots, Ambient flies recent ones again so the map keeps moving, and Replay flies the last half hour. The dark half of the world is dimmed with the gray line, from the real time. Hover a dot for the call, country, frequency and band, and click a spot to tune to it. Spots, QSOs, Night and Ambient can each be switched off. Places are the middle of each country from the country file, so arcs end at the country, not the station. The ▦ button cycles three maps: World (flat), Beam (centred on you, so straight lines are the beam heading, with rings at 5000, 10000 and 15000 km) and Globe (turn it by dragging). Drag to move the map, use the + and − buttons or Ctrl or Cmd and the wheel to zoom (the wheel alone in the popped-out window), ⌖ centres on your station, and a double-click resets the view. The call you are typing gets a dashed path from your station with its beam heading and distance, short and long path (also in a popped-out map). Heard marks a ring for each station that heard your call in the last half hour and draws an arc from you when a new one arrives, from the DX cluster's spots of your call and, if you turn them on in Settings, DX cluster, the Reverse Beacon Network (skimmers hearing your CW and RTTY, a live connection) and PSK Reporter (stations hearing your FT8, FT4 and other digital signals, asked every five minutes, placed by their grid squares). Log shows every contact in the log as a dot in its band's colour, at its grid square when it has one and otherwise the middle of its country. Hovering a station shows its beam heading and distance from you. A time slider under the map goes back up to six hours (as far as the spots go): drag it, or press play to watch spots, reports, your contacts and the day and night line go by at 30, 120 or 600 times real speed. The coastlines are finer (Natural Earth 1:50m), which shows when zoomed in.
+- A popped-out panel has a Pop back in button along its top, which closes the window and puts the panel back in the main window.
+- A Reset button on the spectrum puts it back to its factory view: amber trace, the usual height and the whole band.
+- A ↻ button on the spectrum and on the DX cluster tile asks the cluster for its recent spots again (`sh/dx`), so the list and spectrum catch up when they look stale.
+- Right-clicking an F-key on the voice keyer opens the voice keyer settings.
+- An Op column in the log shows who made each contact, while the log is shared or you are joined to one. The host's own contacts show the host's callsign.
+- The world map's ⤓ button saves it as a PNG, with a title, the time and the key to the band colours.
+
+### Changed
+
+- The log table loses its # column. The general log's columns are now UTC, Call, Freq, Mode, Sent, Rcvd, Prefix, Country and Name (then Comment, if shown), with the band shown when a contact has no frequency.
+- The DX cluster's spots are kept for six hours, up to 8000, instead of two hours and 5000, for the map's time slider.
+- The Voice keyer tick box is gone: the voice keyer is always on, and the Voice keyer… button is always there.
+
+### Fixed
+
+- The SPOTTED alert for your own callsign now uses the station callsign from Settings when the open log has none of its own.
+
 ## [26.11.19] - 2026-12-01
 
 ### Added

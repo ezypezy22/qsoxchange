@@ -2,7 +2,7 @@
   import PopOutButton from "./PopOutButton.svelte";
   import SpotMenu from "./SpotMenu.svelte";
   import { isMyCall } from "$lib/contestinfo";
-  import { hhmm, type ClusterStatus, type QsoRow, type Spot } from "$lib/api";
+  import { api, errorText, hhmm, type ClusterStatus, type QsoRow, type Spot } from "$lib/api";
 
   let {
     spots,
@@ -147,6 +147,7 @@
   let menu = $state<{ spot: Spot; x: number; y: number } | null>(null);
 
   let unknownCountries = $derived(spots.length > 0 && spots.every((s) => s.dxcc == null));
+  let refreshNote = $state("");
 </script>
 
 <section>
@@ -158,6 +159,13 @@
         >{shown.length}{shown.length === MAX_SHOWN ? "+" : ""}</span
       >
     {/if}
+    <button
+      class="cog"
+      onclick={() => api.clusterRefresh().catch((e) => (refreshNote = errorText(e)))}
+      disabled={!status.connected}
+      title={refreshNote || "Ask the cluster for its recent spots again (sh/dx), if the list or spectrum looks stale"}
+      aria-label="Refresh spots from the cluster">↻</button
+    >
     {#if onsettings}
       <button class="cog" onclick={onsettings} title="DX cluster settings: login, and which bands and modes to show" aria-label="DX cluster settings">
         <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">

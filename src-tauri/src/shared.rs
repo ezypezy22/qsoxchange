@@ -29,6 +29,9 @@ use crate::lock::LockExt;
 
 /// Operators that can be joined at once.
 const MAX_OPERATORS: usize = 16;
+/// A joined computer says it's there every ten seconds or so; one that is silent for this long is let go, so a dropped
+/// connection doesn't leave a ghost on the list of operators.
+const SILENT: Duration = Duration::from_secs(45);
 /// How long a new connection has to say hello.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 /// The most one message can be: a contact and its answer are far smaller.
@@ -322,10 +325,23 @@ async fn session(host: Arc<dyn Host>, stream: tokio::net::TcpStream, passphrase:
     }
     announce_online(host.as_ref());
 
+    let mut last_heard = std::time::Instant::now();
+    // Only a computer that sends "I'm here" is let go for being silent: an older version doesn't.
+    let mut pings = false;
+    let mut watch = tokio::time::interval(Duration::from_secs(5));
     loop {
         tokio::select! {
             incoming = rx.next() => match incoming {
                 Some(Ok(Message::Text(t))) => {
+                    last_heard = std::time::Instant::now();
+                    // A joined computer's "I'm here": answered, so it can tell the host is.
+                    if serde_json::from_str::<Value>(&t).is_ok_and(|v| v["type"] == "ping") {
+                        pings = true;
+                        if tx.send(say(json!({ "type": "pong" }))).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     let Ok(call) = serde_json::from_str::<Call>(&t) else { continue };
                     let host2 = host.clone();
                     let who = operator.clone();
@@ -342,6 +358,7 @@ async fn session(host: Arc<dyn Host>, stream: tokio::net::TcpStream, passphrase:
                     }
                 }
                 Some(Ok(Message::Ping(p))) => {
+                    last_heard = std::time::Instant::now();
                     let _ = tx.send(Message::Pong(p)).await;
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
@@ -362,6 +379,11 @@ async fn session(host: Arc<dyn Host>, stream: tokio::net::TcpStream, passphrase:
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
+            _ = watch.tick() => {
+                if pings && last_heard.elapsed() > SILENT {
+                    break;
+                }
+            }
             _ = stopped.changed() => {
                 let _ = tx.send(say(json!({ "type": "closing", "reason": "The host stopped sharing the log" }))).await;
                 break;
@@ -603,6 +625,9 @@ mod tests {
             assert_eq!(refused["type"], "refused");
 
             let (mut a, welcome) = join(port, "secret", "vk2aaa").await;
+            // "I'm here" is answered, so a joined computer can tell the host is still there.
+            a.send(Message::Text(json!({ "type": "ping" }).to_string().into())).await.unwrap();
+            assert_eq!(next_of(&mut a, "pong").await["type"], "pong");
             assert_eq!((welcome["type"].as_str(), welcome["you"].as_str(), welcome["host"].as_str()), (Some("welcome"), Some("VK2AAA"), Some("VK2YI")));
             let (mut b, welcome) = join(port, "secret", "VK2BBB").await;
             assert_eq!(welcome["operators"], json!(["VK2AAA", "VK2BBB"]));

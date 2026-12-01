@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** The general-log panels that can be popped out into windows of their own. */
-  export type PanelId = "dxcc" | "bands" | "cluster" | "dxped" | "conditions" | "info" | "chat";
+  export type PanelId = "dxcc" | "bands" | "cluster" | "dxped" | "conditions" | "info" | "chat" | "map";
   export const PANEL_TITLES: Record<PanelId, string> = {
     dxcc: "DXCC countries",
     bands: "By band",
@@ -9,6 +9,7 @@
     conditions: "Conditions",
     info: "Contest info",
     chat: "Chat",
+    map: "World map",
   };
 </script>
 
@@ -24,6 +25,8 @@
     type ChatConfig,
     type ClusterStatus,
     type DateRange,
+    type HeardReport,
+    type HeardStatus,
     type LogView,
     type Place,
     type QsoRow,
@@ -35,6 +38,7 @@
   import ChatPanel from "./ChatPanel.svelte";
   import ConditionsPanel from "./ConditionsPanel.svelte";
   import InfoPanel from "./InfoPanel.svelte";
+  import MapPanel from "./MapPanel.svelte";
   import ContestTiming from "./ContestTiming.svelte";
 
   let {
@@ -55,6 +59,8 @@
     onband,
     place = null,
     ownSpots = [],
+    heard = [],
+    heardStatus = null,
     onlookup,
     onsettings,
     alertSpotted = true,
@@ -86,6 +92,9 @@
     place?: Place | null;
     /** Spots of your own call, oldest first. */
     ownSpots?: Spot[];
+    /** Stations that heard you, from the Reverse Beacon Network and PSK Reporter. */
+    heard?: HeardReport[];
+    heardStatus?: HeardStatus | null;
     /** Look a station up, from the cluster list. */
     onlookup?: (spot: Spot) => void;
     /** Open the DX cluster settings, from its tile. */
@@ -174,6 +183,25 @@
   {/if}
 {/snippet}
 
+{#snippet mapPanel()}
+  {#if shows("map")}
+    <MapPanel
+      {spots}
+      qsos={view.qsos}
+      {general}
+      locator={view.setup.station.locator}
+      fill={!!only}
+      call={stationCall}
+      {ownSpots}
+      {heard}
+      {heardStatus}
+      {place}
+      {onspot}
+      onpopout={pop("map")}
+    />
+  {/if}
+{/snippet}
+
 {#snippet infoPanel()}
   {#if shows("info")}
     <InfoPanel {view} {place} {ownSpots} onpopout={pop("info")} />
@@ -221,6 +249,7 @@
       </section>
     {/if}
     {@render conditionsPanel()}
+    {@render mapPanel()}
     {#if shows("cluster")}
       <ClusterPanel
         {spots}
@@ -240,9 +269,11 @@
   {:else if only}
     {@render infoPanel()}
     {@render conditionsPanel()}
+    {@render mapPanel()}
   {:else}
     {@render infoPanel()}
     {@render conditionsPanel()}
+    {@render mapPanel()}
     {#if view.contest.generic}
       <section>
         <h3>Contacts</h3>

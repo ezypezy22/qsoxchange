@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { hhmm, type QsoRow, type Spot } from "$lib/api";
+  import { api, errorText, hhmm, type QsoRow, type Spot } from "$lib/api";
   import { PLANS, type Segment } from "$lib/bandplan";
   import { theme as appTheme } from "$lib/theme.svelte";
   import SpotMenu from "./SpotMenu.svelte";
@@ -110,6 +110,23 @@
     else return;
     e.preventDefault();
     store(HEIGHT_KEY, String(height));
+  }
+
+  /** Back to how it comes out of the box: amber trace, the usual height, the whole band. */
+  function resetView() {
+    pickTheme("amber");
+    resetHeight();
+    range = null;
+  }
+  let refreshNote = $state("");
+  /** Ask the cluster for its recent spots again, so the strip catches up. */
+  async function refreshSpots() {
+    refreshNote = "";
+    try {
+      await api.clusterRefresh();
+    } catch (e) {
+      refreshNote = errorText(e);
+    }
   }
 
   function resetHeight() {
@@ -443,7 +460,10 @@
           : `No spots ${range ? "here" : `on ${band}`} in the last 30 minutes`}
         {range ? ` · ${(view.hi - view.lo).toFixed(view.hi - view.lo < 20 ? 1 : 0)} kHz in view · double-click to reset` : ""}
       </span>
-      <span class="themes" role="radiogroup" aria-label="Spectrum colour">
+      <span class="themes">
+      <button class="act" onclick={refreshSpots} title={refreshNote || "Ask the DX cluster for its recent spots again (sh/dx)"} aria-label="Refresh spots from the cluster">↻</button>
+      <button class="act" onclick={resetView} title="Reset the spectrum to its factory view: amber trace, default height, whole band" aria-label="Reset the spectrum view">Reset</button>
+      <span class="colours" role="radiogroup" aria-label="Spectrum colour">
         {#each THEMES as t (t.id)}
           <button
             role="radio"
@@ -455,6 +475,7 @@
             onclick={() => pickTheme(t.id)}
           ></button>
         {/each}
+      </span>
       </span>
     </div>
     <!-- A focusable separator is the ARIA pattern for a resize handle. -->
@@ -764,7 +785,30 @@
     display: flex;
     gap: 3px;
   }
-  .themes button {
+  .colours {
+    display: flex;
+    gap: 3px;
+    align-items: center;
+  }
+  .themes {
+    align-items: center;
+  }
+  .themes .act {
+    all: unset;
+    font-size: 0.65rem;
+    line-height: 1;
+    padding: 1px 4px;
+    border-radius: 3px;
+    color: var(--chip-fg);
+    opacity: 0.6;
+    cursor: pointer;
+  }
+  .themes .act:hover,
+  .themes .act:focus-visible {
+    opacity: 1;
+    background: rgb(255 255 255 / 0.1);
+  }
+  .colours button {
     all: unset;
     width: 9px;
     height: 9px;
@@ -773,11 +817,11 @@
     cursor: pointer;
     box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
   }
-  .themes button:hover,
-  .themes button:focus-visible {
+  .colours button:hover,
+  .colours button:focus-visible {
     opacity: 1;
   }
-  .themes button.on {
+  .colours button.on {
     opacity: 1;
     box-shadow: 0 0 0 1px var(--sp-bg), 0 0 0 2px currentColor;
     color: var(--chip-hover);

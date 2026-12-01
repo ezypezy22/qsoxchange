@@ -20,10 +20,10 @@ use tokio::time::timeout;
 pub const SPOT_EVENT: &str = "cluster-spot";
 pub const STATUS_EVENT: &str = "cluster-status";
 
-/// Spots kept for the UI to catch up with when it starts: those from the last
-/// two hours (the longest time frame it offers), up to a limit for busy clusters.
-const KEEP_FOR: Days = Days::hours(2);
-const KEEP_MAX: usize = 5000;
+/// Spots kept for the UI to catch up with when it starts, and for the map's time
+/// slider: those from the last six hours, up to a limit for busy clusters.
+const KEEP_FOR: Days = Days::hours(6);
+const KEEP_MAX: usize = 8000;
 /// Spots asked for after logging in, so the list isn't empty until the next one.
 const BACKLOG: u32 = 200;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -45,6 +45,10 @@ pub struct ClusterConfig {
     pub hide_bands: Vec<String>,
     /// Mode classes whose spots aren't shown: "CW", "PH" (phone) or "DG" (digital).
     pub hide_modes: Vec<String>,
+    /// Listen to the Reverse Beacon Network (CW and RTTY) for stations hearing your callsign, for the map.
+    pub rbn: bool,
+    /// Ask PSK Reporter (digital modes) which stations hear your callsign, for the map.
+    pub psk: bool,
 }
 
 impl Default for ClusterConfig {
@@ -57,6 +61,8 @@ impl Default for ClusterConfig {
             alert_spotted: true,
             hide_bands: Vec::new(),
             hide_modes: Vec::new(),
+            rbn: false,
+            psk: false,
         }
     }
 }
@@ -82,6 +88,9 @@ pub struct Spot {
     /// The announced DX operation this station is on, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dxpedition: Option<Dxpedition>,
+    /// The DXCC number of the spotter's country, for drawing where the spot came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spotter_dxcc: Option<u32>,
 }
 
 /// The cluster command that spots `call`: `DX 14025.0 3B9KW comment`.
@@ -121,6 +130,7 @@ fn spot(time: DateTime<Utc>, freq: &str, call: &str, spotter: &str, comment: Str
         comment,
         country: None,
         dxpedition: None,
+        spotter_dxcc: None,
     })
 }
 
@@ -163,7 +173,7 @@ pub fn parse_show_dx(line: &str) -> Option<Spot> {
 }
 
 /// Remove telnet commands (IAC sequences) from received bytes.
-fn strip_telnet(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn strip_telnet(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -215,7 +225,7 @@ fn login_refused(line: &str, login: &str) -> Option<String> {
     l.contains("not a valid callsign").then(|| format!("The cluster doesn't accept {login} as a callsign"))
 }
 
-fn asks_for_login(text: &str) -> bool {
+pub(crate) fn asks_for_login(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
     t.contains("login:") || t.contains("your call") || t.contains("callsign:")
 }
@@ -246,7 +256,11 @@ impl Shared {
 
     fn add(&self, mut spot: Spot) {
         let state = self.app.state::<AppState>();
-        spot.country = state.cty.guard().lookup(&spot.call);
+        {
+            let cty = state.cty.guard();
+            spot.country = cty.lookup(&spot.call);
+            spot.spotter_dxcc = cty.lookup(&spot.spotter).map(|c| c.dxcc);
+        }
         spot.dxpedition = dxped::find(&state.dxpeditions.guard(), &spot.call, spot.time.date_naive()).cloned();
         {
             let mut spots = self.spots.guard();
@@ -408,6 +422,15 @@ impl Cluster {
         let tx = self.outbox.guard().clone().ok_or("The DX cluster is off")?;
         tx.send(line.clone()).map_err(|_| "The DX cluster connection has gone".to_string())?;
         Ok(line)
+    }
+
+    /// Ask the node for its recent spots again (`sh/dx`), for when the list looks stale. Spots already held are skipped.
+    pub fn refresh(&self) -> Result<(), String> {
+        if !self.status.guard().connected {
+            return Err("The DX cluster isn't connected".into());
+        }
+        let tx = self.outbox.guard().clone().ok_or("The DX cluster is off")?;
+        tx.send(format!("sh/dx {BACKLOG}")).map_err(|_| "The DX cluster connection has gone".to_string())
     }
 
     pub fn status(&self) -> ClusterStatus {

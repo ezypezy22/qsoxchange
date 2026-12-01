@@ -185,6 +185,11 @@ impl Cty {
         Some((e.lat, e.lon))
     }
 
+    /// Every country's middle, as (DXCC number, latitude north, longitude east).
+    pub fn all_coords(&self) -> Vec<(u32, f64, f64)> {
+        self.entities.iter().map(|e| (e.dxcc, e.lat, e.lon)).collect()
+    }
+
     /// The entity with this DXCC number, e.g. from an imported contact.
     pub fn by_number(&self, dxcc: u32) -> Option<Country> {
         let &i = self.by_dxcc.get(&dxcc)?;

@@ -489,6 +489,20 @@
       Mark my own callsign in the list, flashing, when it's spotted
     </label>
 
+    <h4>Where you are heard</h4>
+    <p class="hint">
+      For the Heard layer of the world map, which shows the stations that hear your callsign. Each is its own connection
+      to a free public service, and both use the callsign above.
+    </p>
+    <label class="check">
+      <input type="checkbox" bind:checked={cluster.rbn} />
+      Reverse Beacon Network: skimmers hearing your CW and RTTY (a live connection)
+    </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={cluster.psk} />
+      PSK Reporter: stations hearing your FT8, FT4 and other digital signals (asked for every five minutes)
+    </label>
+
     <h4>Spots to show</h4>
     <p class="hint">
       Untick a band or a mode to hide its spots, for example the 2m spots from Europe that can't be worked from here. Your

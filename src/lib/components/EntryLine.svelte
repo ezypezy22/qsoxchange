@@ -42,6 +42,7 @@
     qrzEnabled,
     keyer,
     onkeyerchange,
+    onkeyersettings,
     onlog,
     onmove,
     ongoband,
@@ -65,6 +66,8 @@
     /** Voice keyer settings, for the F-key bar; none until settings load. */
     keyer: KeyerConfig | null;
     onkeyerchange: (config: KeyerConfig) => void;
+    /** Open the voice keyer settings (right-clicking an F-key). */
+    onkeyersettings?: () => void;
     onlog: (input: QsoInput) => Promise<void>;
     /** A rover has moved: choose the code it sends from now on. */
     onmove: () => void;
@@ -785,6 +788,7 @@
       call={callKey}
       freqHz={rig.connected ? rig.freq_hz : null}
       onchange={onkeyerchange}
+      onsettings={onkeyersettings}
     />
   {/if}
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { emit, listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import ScorePanel, { PANEL_TITLES, type PanelId } from "./ScorePanel.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { spotAllowed } from "$lib/spotfilter";
@@ -13,21 +14,31 @@
     LOG_CHANGED_EVENT,
     LOOKUP_SPOT_EVENT,
     OPEN_SETTINGS_EVENT,
+    HEARD_REPORTS_EVENT,
+    HEARD_STATUS_EVENT,
+    type HeardReport,
+    type HeardStatus,
+    TYPED_PLACE_EVENT,
     USE_SPOT_EVENT,
     type Changed,
     type ClusterStatus,
     type LogView,
+    type Place,
     type Settings,
     type Spot,
   } from "$lib/api";
 
   /** One panel popped out of the main window. */
   let { id }: { id: PanelId } = $props();
-  const KEEP_SPOTS = 2000;
+  const KEEP_SPOTS = 8000;
 
   let view = $state<LogView | null>(null);
   let settings = $state<Settings | null>(null);
   let spots = $state<Spot[]>([]);
+  /** Where the call being typed in the main window is, for the map's path to it. */
+  let place = $state<Place | null>(null);
+  let heard = $state<HeardReport[]>([]);
+  let heardStatus = $state<HeardStatus | null>(null);
   let clusterStatus = $state<ClusterStatus>({ connected: false, node: "", error: null });
 
   async function reload() {
@@ -45,16 +56,30 @@
       }),
       listen<Spot>(CLUSTER_SPOT_EVENT, (e) => (spots = [...spots.slice(-(KEEP_SPOTS - 1)), e.payload])),
       listen<ClusterStatus>(CLUSTER_STATUS_EVENT, (e) => (clusterStatus = e.payload)),
+      listen<Place | null>(TYPED_PLACE_EVENT, (e) => (place = e.payload)),
+      listen<HeardReport[]>(HEARD_REPORTS_EVENT, (e) => (heard = [...heard, ...e.payload].slice(-5000))),
+      listen<HeardStatus>(HEARD_STATUS_EVENT, (e) => (heardStatus = e.payload)),
     ];
     (async () => {
       settings = await api.getSettings();
       await reload();
       spots = await api.clusterSpots();
       clusterStatus = await api.clusterStatus();
+      heard = await api.heardReports();
+      heardStatus = await api.heardStatus();
     })();
     return () => unlisten.forEach((u) => u.then((f) => f()));
   });
 </script>
+
+<div class="win">
+<!-- Closing the window puts the panel back in the main window. -->
+<button class="back" onclick={() => getCurrentWindow().close()} title="Close this window and put the panel back in the main window">
+  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+    <path d="M7 14H2V9M2 14l6.5-6.5M4 7V2h10v10H9" fill="none" stroke="currentColor" stroke-width="1.5" />
+  </svg>
+  Pop back in
+</button>
 
 {#if view}
   <ScorePanel
@@ -65,6 +90,9 @@
     spots={settings ? spots.filter((s) => spotAllowed(s, settings!.cluster, view?.setup.station.callsign ?? '')) : spots}
     {clusterStatus}
     only={id}
+    {place}
+    {heard}
+    {heardStatus}
     ownSpots={spots.filter((s) => isMyCall(s.call, view?.setup.station.callsign ?? ''))}
     chat={settings?.chat ?? null}
     stationCall={view.setup.station.callsign}
@@ -77,8 +105,39 @@
 {:else}
   <p class="empty">No log is open.</p>
 {/if}
+</div>
 
 <style>
+  /* The bar on top, and the panel taking the rest of the window. */
+  .win {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+  .win > :global(aside.alone) {
+    height: auto;
+    flex: 1;
+    min-height: 0;
+  }
+  .back {
+    all: unset;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 4px 10px;
+    font-size: 0.75rem;
+    color: var(--muted);
+    cursor: pointer;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .back:hover,
+  .back:focus-visible {
+    color: var(--accent);
+    background: var(--hover);
+  }
   :global(body) {
     background: var(--bg);
   }
