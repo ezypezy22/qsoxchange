@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.18] - 2026-12-01
+
 ### Added
 
 - **YUDX (International YUDX HF Contest)**, for stations outside Serbia and for YU and YT stations (it
