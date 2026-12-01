@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.17] - 2026-12-01
+
 ## [26.11.16] - 2026-12-01
 
 ### Added
