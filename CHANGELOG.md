@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.20] - 2026-12-02
+
 ### Added
 
 - A computer joined to a shared log now rejoins by itself if the connection drops, trying again after 1, 2, 4, 8 and then every 10 seconds, and loads the log again when it is back. The nav bar says it is rejoining, and a contact entered meanwhile is refused rather than going into the wrong log. It gives up only if the host stops sharing or the passphrase no longer works. A joined computer says it is there every 10 seconds, so a dead connection is noticed within 30 seconds, and the host lets go of a computer that is silent for 45.
