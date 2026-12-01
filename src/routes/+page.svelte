@@ -657,6 +657,19 @@
     }
   }
 
+  /** Delete a selection of contacts at once. */
+  async function deleteQsos(ids: number[]) {
+    try {
+      const change = await api.deleteQsos(ids);
+      if (view) setView(applyChange(view, change), change);
+      editRow = null;
+      say(`Deleted ${ids.length} contacts`);
+      refocus();
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
   async function showCabrillo() {
     try {
       cabrillo = await api.cabrilloText();
@@ -914,6 +927,7 @@
             bind:range
             onedit={(r) => (editRow = r)}
             ondelete={(r) => deleteQso(r.id)}
+            ondeleteMany={(rs) => deleteQsos(rs.map((r) => r.id))}
             ondone={refocus}
           />
         </div>
@@ -1021,7 +1035,7 @@
 
 {#if qtcDialog && view}
   <QtcDialog
-    defaultTo={[...view.qsos].reverse().find((r) => !r.mult?.startsWith("QTC"))?.call ?? ""}
+    defaultTo={[...view.qsos].reverse().find((r) => !r.qtc)?.call ?? ""}
     bands={view.contest.bands}
     modes={view.contest.modes}
     band={rig.connected && rig.band && view.contest.bands.includes(rig.band) ? rig.band : (view.qsos.at(-1)?.band ?? view.contest.bands[0])}

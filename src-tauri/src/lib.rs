@@ -122,6 +122,7 @@ pub fn run() {
             commands::log_qso,
             commands::update_qso,
             commands::delete_qso,
+            commands::delete_qsos,
             commands::cabrillo_text,
             commands::export_cabrillo,
             commands::export_adif,

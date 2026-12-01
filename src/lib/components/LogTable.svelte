@@ -18,6 +18,7 @@
     range = $bindable({ from: "", to: "" }),
     onedit,
     ondelete,
+    ondeleteMany,
     ondone,
   }: {
     rows: QsoRow[];
@@ -30,6 +31,8 @@
     range?: DateRange;
     onedit: (row: QsoRow) => void;
     ondelete: (row: QsoRow) => void;
+    /** Several selected contacts deleted at once. */
+    ondeleteMany?: (rows: QsoRow[]) => void;
     /** Escape in an empty search box, to hand focus back. */
     ondone?: () => void;
   } = $props();
@@ -38,6 +41,12 @@
   let hasExch = $derived(contest.exchange.includes("number") || contest.exchange.includes("text"));
   let hasLoc = $derived(contest.exchange.includes("locator"));
   let hasRework = $derived(contest.rework.kind !== "never");
+  /** A contest with QTC traffic (WAE) has a Series column: QSO, or the QTC and its series. */
+  let hasQtc = $derived((contest.scoring.qtc_points ?? 0) > 0);
+  const seriesText = (r: QsoRow) => (r.qtc ? `${r.qtc.direction}QTC ${r.qtc.series}`.trim() : "QSO");
+  /** A QTC row has the time of the contact reported in place of the sent exchange, and its call and serial in place of the received one. */
+  const sentOf = (r: QsoRow) => (r.qtc ? r.qtc.time : null);
+  const rcvdOf = (r: QsoRow) => (r.qtc ? `${r.qtc.call} ${r.qtc.serial}`.trim() : null);
   let general = $derived(contest.general);
   // Each row's numbered wrapper is kept while the row and its number stay the
   // same, so after a change Svelte only redraws the rows that differ, not all of them.
@@ -78,13 +87,19 @@
   });
 
   /** The right-click menu: which contact, where, and whether Delete was clicked once. */
-  let menu = $state<{ row: QsoRow; x: number; y: number; confirming: boolean } | null>(null);
+  let menu = $state<{ row: QsoRow; x: number; y: number; confirming: boolean; many: boolean } | null>(null);
   let menuEl: HTMLDivElement | undefined = $state();
 
   function openMenu(e: MouseEvent, row: QsoRow) {
     e.preventDefault();
     // Keep it on screen near the window's right and bottom edges.
-    menu = { row, x: Math.min(e.clientX, innerWidth - 200), y: Math.min(e.clientY, innerHeight - 90), confirming: false };
+    menu = {
+      row,
+      x: Math.min(e.clientX, innerWidth - 200),
+      y: Math.min(e.clientY, innerHeight - 90),
+      confirming: false,
+      many: pickedSet.has(row.id) && picked.length > 1 && !!ondeleteMany,
+    };
   }
 
   function closeMenu() {
@@ -94,7 +109,7 @@
   function menuEdit() {
     const row = menu!.row;
     closeMenu();
-    onedit(row);
+    editRow(row);
   }
 
   /** The first click asks, the second deletes. */
@@ -104,8 +119,10 @@
       return;
     }
     const row = menu!.row;
+    const many = menu!.many;
     closeMenu();
-    ondelete(row);
+    if (many) deletePicked();
+    else ondelete(row);
   }
 
   function onWindowPointerdown(e: PointerEvent) {
@@ -187,9 +204,10 @@
     { key: "band", label: "Band", width: "4.4rem", value: (r) => bandIndex(r.band) },
     { key: "mode", label: "Mode", width: "4.6rem", value: (r) => text(r.mode) },
     { key: "call", label: "Call", width: "7rem", value: (r) => text(r.call) },
+    ...(hasQtc ? [{ key: "series", label: "Series", width: "7.5rem", value: (r: QsoRow) => seriesText(r) }] : []),
     ...(hasRework ? [{ key: "rework", label: "Again in", width: "6.5rem", value: reworkMs }] : []),
-    { key: "sent", label: "Sent", value: (r) => exchange(r.sent_rst, r.sent_nr, r.sent_exch, r.sent_locator) },
-    { key: "rcvd", label: "Rcvd", value: (r) => exchange(r.rcvd_rst, r.rcvd_nr, r.rcvd_exch, r.rcvd_locator) },
+    { key: "sent", label: "Sent", value: (r) => sentOf(r) ?? exchange(r.sent_rst, r.sent_nr, r.sent_exch, r.sent_locator) },
+    { key: "rcvd", label: "Rcvd", value: (r) => rcvdOf(r) ?? exchange(r.rcvd_rst, r.rcvd_nr, r.rcvd_exch, r.rcvd_locator) },
     ...(hasLoc ? [{ key: "km", label: "km", num: true, width: "4.6rem", value: (r: QsoRow) => r.distance_km }] : []),
     { key: "pts", label: "Pts", num: true, width: "4rem", value: (r) => r.points },
     { key: "status", label: "Status", value: (r) => text(status(r).text) },
@@ -329,19 +347,71 @@
   // time, Enter edits it, and Delete removes it (asking first, as the right-click
   // menu does). Rows far off screen aren't drawn, so this is kept by id.
   let selectedId = $state<number | null>(null);
+  /** Every contact selected: Ctrl or Cmd click adds one, Shift click or Shift and the arrows a run of them. */
+  let picked = $state<number[]>([]);
+  let pickedSet = $derived(new Set(picked));
+  /** Where a Shift selection starts from. */
+  let anchorId = $state<number | null>(null);
+  /** Delete has been pressed once for the selection, and asks again. */
+  let armedMany = $state(false);
   let armedId = $state<number | null>(null);
   let armTimer: ReturnType<typeof setTimeout> | undefined;
   let selectedIndex = $derived(selectedId == null ? -1 : shown.findIndex(({ r }) => r.id === selectedId));
   let armedCall = $derived(armedId == null ? "" : (shown.find(({ r }) => r.id === armedId)?.r.call ?? ""));
 
-  function selectRow(row: QsoRow) {
-    selectedId = row.id;
+  /** The contacts from `a` to `b` in the order shown, either way round. */
+  function runBetween(a: number, b: number): number[] {
+    const i = shown.findIndex(({ r }) => r.id === a);
+    const j = shown.findIndex(({ r }) => r.id === b);
+    if (i < 0 || j < 0) return [b];
+    return shown.slice(Math.min(i, j), Math.max(i, j) + 1).map(({ r }) => r.id);
+  }
+
+  function selectRow(row: QsoRow, e?: MouseEvent) {
     disarm();
+    if (e?.shiftKey && anchorId != null) {
+      picked = runBetween(anchorId, row.id);
+    } else if (e && (e.ctrlKey || e.metaKey)) {
+      picked = pickedSet.has(row.id) ? picked.filter((id) => id !== row.id) : [...picked, row.id];
+      anchorId = row.id;
+    } else {
+      picked = [row.id];
+      anchorId = row.id;
+    }
+    selectedId = row.id;
     wrapEl?.focus({ preventScroll: true });
   }
 
+  /** The contacts picked, as they are in the log. */
+  let pickedRows = $derived(rows.filter((r) => pickedSet.has(r.id)));
+
+  /** The first press asks, the second deletes the whole selection. */
+  function deletePicked() {
+    if (picked.length < 2 || !ondeleteMany) return;
+    if (!armedMany) {
+      armedMany = true;
+      clearTimeout(armTimer);
+      armTimer = setTimeout(() => (armedMany = false), 5000);
+      return;
+    }
+    disarm();
+    ondeleteMany(pickedRows);
+    picked = [];
+    anchorId = null;
+    selectedId = null;
+  }
+
+  // Contacts that are gone (deleted, or another log) leave the selection.
+  $effect(() => {
+    if (!picked.length) return;
+    const have = new Set(rows.map((r) => r.id));
+    const keep = picked.filter((id) => have.has(id));
+    if (keep.length !== picked.length) picked = keep;
+  });
+
   function disarm() {
     armedId = null;
+    armedMany = false;
     clearTimeout(armTimer);
   }
 
@@ -371,6 +441,15 @@
   }
 
   function onrowkeys(e: KeyboardEvent) {
+    // Ctrl or Cmd and A selects every contact shown.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      picked = shown.map(({ r }) => r.id);
+      anchorId = shown[0]?.r.id ?? null;
+      selectedId = shown.at(-1)?.r.id ?? null;
+      disarm();
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const n = shown.length;
     if (!n) return;
@@ -400,11 +479,16 @@
       case "Enter":
         if (i >= 0) {
           e.preventDefault();
-          onedit(shown[i].r);
+          editRow(shown[i].r);
         }
         return;
       case "Delete":
       case "Backspace":
+        if (picked.length > 1 && ondeleteMany) {
+          e.preventDefault();
+          deletePicked();
+          return;
+        }
         if (i >= 0) {
           e.preventDefault();
           requestDelete(shown[i].r, i);
@@ -412,9 +496,11 @@
         return;
       case "Escape":
         e.preventDefault();
-        if (armedId != null) disarm();
+        if (armedId != null || armedMany) disarm();
+        else if (picked.length > 1) picked = selectedId != null ? [selectedId] : [];
         else {
           selectedId = null;
+          picked = [];
           ondone?.();
         }
         return;
@@ -423,6 +509,12 @@
     }
     e.preventDefault();
     selectedId = shown[i].r.id;
+    if (e.shiftKey && anchorId != null) {
+      picked = runBetween(anchorId, shown[i].r.id);
+    } else {
+      picked = [shown[i].r.id];
+      anchorId = shown[i].r.id;
+    }
     disarm();
     reveal(i);
   }
@@ -440,6 +532,11 @@
     if (r.warning) return { text: "CHECK", cls: "warn", title: r.warning };
     if (r.new_mult) return { text: `MULT ${r.mult}`, cls: "mult", title: "New multiplier" };
     return { text: "", cls: "", title: "" };
+  }
+
+  /** A QTC isn't edited like a contact: it reports one. It can be deleted, and sent again. */
+  function editRow(r: QsoRow) {
+    if (!r.qtc) onedit(r);
   }
 
   function reworkTitle(r: QsoRow) {
@@ -487,7 +584,18 @@
         <button class="clear" onclick={() => (range = { from: "", to: "" })} title="Show all dates">Clear dates</button>
       {/if}
     {/if}
-    {#if armedCall}
+    {#if picked.length > 1}
+      <span class="picked">{picked.length.toLocaleString()} selected</span>
+      {#if ondeleteMany}
+        <button class="clear danger" class:confirming={armedMany} onclick={deletePicked} title="Delete the selected contacts">
+          {armedMany ? `Click again to delete ${picked.length}` : `Delete ${picked.length}`}
+        </button>
+      {/if}
+      <button class="clear" onclick={() => ((picked = selectedId != null ? [selectedId] : []), disarm())}>Clear</button>
+    {/if}
+    {#if armedMany}
+      <span class="armed" role="alert">Press Delete again to remove {picked.length} contacts · Esc cancels</span>
+    {:else if armedCall}
       <span class="armed" role="alert">Press Delete again to remove {armedCall} · Esc cancels</span>
     {/if}
     {#if query || dated || typed}
@@ -538,16 +646,19 @@
             data-row
             class:stripe={(start + k) % 2 === 1}
             class:dim={r.dupe || !!r.invalid}
+            class:qtc={!!r.qtc}
+            onmousedown={(e) => e.shiftKey && e.preventDefault()}
             class:hl={highlight && r.call === highlight}
             class:menu-row={menu?.row.id === r.id}
-            class:sel={selectedId === r.id}
-            onclick={() => selectRow(r)}
-            ondblclick={() => onedit(r)}
+            class:sel={pickedSet.has(r.id) || selectedId === r.id}
+            onclick={(e) => selectRow(r, e)}
+            ondblclick={() => editRow(r)}
             oncontextmenu={(e) => {
-              selectRow(r);
+              // Right-clicking one of a selection keeps it, so the menu can delete all of them.
+              if (!(pickedSet.has(r.id) && picked.length > 1)) selectRow(r);
               openMenu(e, r);
             }}
-            title="Click to select, then ↑ ↓ to move, Enter to edit, Delete to remove · double-click to edit · right-click for more"
+            title="Click to select, then ↑ ↓ to move, Enter to edit, Delete to remove · Ctrl or Cmd click and Shift click select several · double-click to edit · right-click for more"
           >
             <td class="num muted">{n}</td>
             {#if general}
@@ -567,6 +678,7 @@
               <td>{r.band}</td>
               <td>{r.mode}</td>
               <td class="mono call">{r.call}</td>
+              {#if hasQtc}<td class="series" class:qtcs={!!r.qtc}>{seriesText(r)}</td>{/if}
               {#if hasRework}
                 <td>
                   {#if r.rework_at}
@@ -575,14 +687,14 @@
                 </td>
               {/if}
               <td class="mono">
-                {r.sent_rst}{hasNr ? ` ${r.sent_nr}` : ""}{hasExch ? ` ${r.sent_exch}` : ""}{hasLoc
-                  ? ` ${r.sent_locator}`
-                  : ""}
+                {#if r.qtc}{r.qtc.time}{:else}{r.sent_rst}{hasNr ? ` ${r.sent_nr}` : ""}{hasExch ? ` ${r.sent_exch}` : ""}{hasLoc
+                    ? ` ${r.sent_locator}`
+                    : ""}{/if}
               </td>
               <td class="mono">
-                {r.rcvd_rst}{hasNr ? ` ${r.rcvd_nr}` : ""}{hasExch ? ` ${r.rcvd_exch}` : ""}{hasLoc
-                  ? ` ${r.rcvd_locator}`
-                  : ""}
+                {#if r.qtc}{r.qtc.call} {r.qtc.serial}{:else}{r.rcvd_rst}{hasNr ? ` ${r.rcvd_nr}` : ""}{hasExch ? ` ${r.rcvd_exch}` : ""}{hasLoc
+                    ? ` ${r.rcvd_locator}`
+                    : ""}{/if}
               </td>
               {#if hasLoc}<td class="num">{r.distance_km != null ? r.distance_km.toFixed(0) : ""}</td>{/if}
               <td class="num">{points(r.points)}</td>
@@ -614,9 +726,13 @@
 
 {#if menu}
   <div class="menu" role="menu" bind:this={menuEl} style:left="{menu.x}px" style:top="{menu.y}px">
-    <button role="menuitem" onclick={menuEdit}>Edit {menu.row.call}…</button>
+    {#if !menu.many}<button role="menuitem" onclick={menuEdit}>Edit {menu.row.call}…</button>{/if}
     <button role="menuitem" class="danger" class:confirming={menu.confirming} onclick={menuDelete}>
-      {menu.confirming ? `Delete ${menu.row.call}? Click to confirm` : `Delete ${menu.row.call}`}
+      {#if menu.many}
+        {menu.confirming ? `Delete ${picked.length} contacts? Click to confirm` : `Delete ${picked.length} selected`}
+      {:else}
+        {menu.confirming ? `Delete ${menu.row.call}? Click to confirm` : `Delete ${menu.row.call}`}
+      {/if}
     </button>
   </div>
 {/if}
@@ -750,11 +866,28 @@
     background: var(--highlight);
   }
   /* The row the arrow keys are on. */
+  .picked {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--accent);
+  }
   tbody tr.sel td {
     background: color-mix(in srgb, var(--accent) 24%, var(--panel));
   }
   tbody tr.sel td:first-child {
     box-shadow: inset 3px 0 0 var(--accent);
+  }
+  /* A QTC reports earlier contacts, so it reads as a little apart from them. */
+  tr.qtc td {
+    color: var(--muted);
+  }
+  td.series {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  td.series.qtcs {
+    color: var(--accent);
   }
   tr.dim td {
     opacity: 0.55;

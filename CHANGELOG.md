@@ -24,12 +24,15 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   contacts not yet reported (not with that station), up to ten at a time and ten in all to each station,
   ticks the oldest, shows the series (1/10) and what to read out (time, call and serial number), and
   logs them as rows of their own. **Ctrl+Z** opens the window, as in N1MM+, and a box takes the number
-  of QTCs to send (the oldest contacts are taken).
-  An option, **Use voice**, adds Snd buttons (R U QRV, Snd Hdr and Snd 1 to Snd 10) that speak
-  each QTC over the radio: the computer's own speech (`say` on a Mac, Windows speech, or espeak on
+  of QTCs to send (the oldest contacts are taken). **Snd Hdr** and **Snd 1 to Snd 10** mark each
+  line as sent, greying it out, so you can see where you are in the series (press one again to send
+  it again, and Clear to start over). An option,
+  **Use voice**, makes them speak each QTC over the radio (and adds R U QRV and Stop): the computer's own speech (`say` on a Mac, Windows speech, or espeak on
   Linux) says the time and serial in digits and the call in the phonetic alphabet, and it's played
   through the voice keyer's output and key. It's off unless you turn it on. They score a point each, show in the score as QTCs, and are in the
-  Cabrillo file as QTC lines, not in the ADIF. The QTC line layout hasn't been checked against the DARC
+  Cabrillo file as QTC lines, not in the ADIF. In the log they have a **Series** column (QSO, or
+  SQTC and its series such as 39/2), and show the time, call and serial they report in the Sent and
+  Rcvd columns, as in N1MM+. The QTC line layout hasn't been checked against the DARC
   specification.
 - Importing an N1MM+ database brings in WAE QTCs as well (N1MM+'s ADIF export leaves them out).
 - A contest file can weight a multiplier by band (`band_value`) and give points for QTCs (`qtc_points`).

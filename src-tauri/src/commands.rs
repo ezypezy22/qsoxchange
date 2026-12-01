@@ -206,6 +206,34 @@ impl AppState {
     }
 }
 
+/// What a QTC row reports, as the log shows it.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct QtcView {
+    /// "S" for one sent, "R" for one received.
+    direction: String,
+    /// The series, like "39/2": the 39th sent, with two QTCs in it.
+    series: String,
+    /// When the reported contact was made, HHMM.
+    time: String,
+    /// The reported contact's call, and the serial number it sent.
+    call: String,
+    serial: String,
+}
+
+/// The QTC a row holds, if it is one.
+fn qtc_view(q: &Qso) -> Option<QtcView> {
+    let a = &q.details.adif;
+    let direction = a.get("APP_QSOX_QTC")?.clone();
+    let get = |k: &str| a.get(k).cloned().unwrap_or_default();
+    Some(QtcView {
+        direction,
+        series: get("APP_QSOX_QTC_SERIES"),
+        time: get("APP_QSOX_QTC_TIME"),
+        call: get("APP_QSOX_QTC_CALL"),
+        serial: get("APP_QSOX_QTC_SERIAL"),
+    })
+}
+
 #[derive(Serialize)]
 pub struct QsoRow {
     #[serde(flatten)]
@@ -218,6 +246,9 @@ pub struct QsoRow {
     /// In general logs: the first contact with this country.
     #[serde(skip_serializing_if = "engine::is_false")]
     new_dxcc: bool,
+    /// A QTC (WAE) rather than a contact: what it reports, for the log to show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    qtc: Option<QtcView>,
     /// Confirmed by LoTW, a QSL card or QRZ Logbook.
     #[serde(skip_serializing_if = "engine::is_false")]
     confirmed: bool,
@@ -378,6 +409,7 @@ fn general_row(cty: &Cty, q: &Qso, new_dxcc: bool) -> QsoRow {
     QsoRow {
         country: country_of(cty, q),
         confirmed: confirmed(q),
+        qtc: qtc_view(q),
         qso: q.clone(),
         result: QsoResult::default(),
         new_dxcc,
@@ -413,6 +445,7 @@ fn rows(log: &OpenLog, cty: &Cty, results: &[QsoResult]) -> Vec<QsoRow> {
             let new_dxcc = country.as_ref().is_some_and(|c| seen.insert(c.dxcc));
             QsoRow {
                 confirmed: confirmed(&qso),
+                qtc: qtc_view(&qso),
                 qso,
                 result,
                 country,
@@ -1133,6 +1166,7 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
             .map(|(qso, result)| QsoRow {
                 country: log.def.general.then(|| country_of(&cty, qso)).flatten(),
                 confirmed: confirmed(qso),
+                qtc: qtc_view(qso),
                 qso: qso.clone(),
                 result,
                 new_dxcc: false,
@@ -1213,6 +1247,7 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
             return Ok(Logged::Row {
                 row: Box::new(QsoRow {
                     confirmed: confirmed(&q),
+                    qtc: qtc_view(&q),
                     qso: q,
                     result: QsoResult::default(),
                     country,
@@ -1342,6 +1377,7 @@ fn scored_changes(
         .filter(|(q, r)| Some(q.id) == edited || before.get(&q.id) != Some(*r))
         .map(|(q, r)| QsoRow {
             confirmed: confirmed(q),
+            qtc: qtc_view(q),
             qso: q.clone(),
             result: r.clone(),
             country: None,
@@ -1349,6 +1385,24 @@ fn scored_changes(
         })
         .collect();
     (rows, eval.score.clone())
+}
+
+/// Delete several contacts at once. Contacts after them can change (a dupe that's no longer one, a
+/// multiplier that moves), so the whole log comes back, scored again.
+#[tauri::command(async)]
+pub fn delete_qsos(state: State<AppState>, ids: Vec<i64>) -> CmdResult<Changed> {
+    with_log(&state, |log| {
+        if ids.is_empty() {
+            return Err("Nothing is selected".into());
+        }
+        log.store.delete_many(&ids)?;
+        let gone: std::collections::HashSet<i64> = ids.into_iter().collect();
+        log.qsos.retain(|q| !gone.contains(&q.id));
+        log.changed();
+        Ok(Changed::View {
+            view: Box::new(view(log, &state.cty.guard())),
+        })
+    })
 }
 
 #[tauri::command(async)]
@@ -2164,9 +2218,22 @@ mod tests {
         // A reported contact, or too many, is refused.
         assert!(build_qtc_rows(&again, &[ids[0]], "DL1AAA", "20m", "PH", None, Utc::now()).is_err());
         assert!(build_qtc_rows(&again, &[], "DL1AAA", "20m", "PH", None, Utc::now()).is_err());
+        // The log shows a QTC as one, with what it reports; a contact has no such view.
+        let view = qtc_view(log.qsos.iter().find(|q| q.details.adif.contains_key("APP_QSOX_QTC")).unwrap()).unwrap();
+        assert_eq!((view.direction.as_str(), view.series.as_str(), view.call.as_str(), view.serial.as_str()), ("S", "1/2", "DL2BBB", "2"));
+        assert!(qtc_view(&log.qsos[0]).is_none());
         // The QTCs score as points, and aren't contacts.
         let e = log.evaluation(&cty).clone();
         assert_eq!((e.score.qsos, e.score.qtcs), (5, 2));
+    }
+
+    #[test]
+    fn several_contacts_are_deleted_at_once_and_stay_in_the_file() {
+        let mut log = general_log(&["JA1AA", "JA2BB", "W1AW", "K1ZZ"]);
+        let ids: Vec<i64> = log.qsos.iter().map(|q| q.id).collect();
+        log.store.delete_many(&ids[1..3]).unwrap();
+        let left: Vec<String> = log.store.qsos().unwrap().into_iter().map(|q| q.call).collect();
+        assert_eq!(left, ["JA1AA", "K1ZZ"]);
     }
 
     #[test]

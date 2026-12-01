@@ -228,6 +228,8 @@ export type QsoRow = Qso &
     new_dxcc: boolean;
     /** Confirmed by LoTW, a QSL card or QRZ Logbook (worked out by the backend). */
     confirmed: boolean;
+    /** Set for a QTC (WAE), which reports earlier contacts instead of being one. */
+    qtc?: QtcView;
   };
 
 /**
@@ -267,6 +269,19 @@ const RESULT_DEFAULTS: QsoResult = {
   next_ok: null,
   rework_at: null,
 };
+
+/** A QTC (WAE) row: what it reports. Contacts have none. */
+export interface QtcView {
+  /** "S" for one sent, "R" for one received. */
+  direction: string;
+  /** Like "39/2": the 39th series, with two QTCs in it. */
+  series: string;
+  /** When the reported contact was made, HHMM. */
+  time: string;
+  /** The reported contact's call, and the serial number it sent. */
+  call: string;
+  serial: string;
+}
 
 export function fillRow(r: Partial<QsoRow>): QsoRow {
   return { ...ROW_DEFAULTS, ...RESULT_DEFAULTS, ...r } as QsoRow;
@@ -787,6 +802,8 @@ export const api = {
     ),
   updateQso: (qso: Qso) => invoke<Changed>("update_qso", { qso }).then(fillChanged),
   deleteQso: (id: number) => invoke<Changed>("delete_qso", { id }).then(fillChanged),
+  /** Several contacts at once: the whole log comes back, scored again. */
+  deleteQsos: (ids: number[]) => invoke<Changed>("delete_qsos", { ids }).then(fillChanged),
   cabrilloText: () => invoke<string>("cabrillo_text"),
   exportCabrillo: (path: string) => invoke<void>("export_cabrillo", { path }),
   /** Returns how many contacts were exported. */

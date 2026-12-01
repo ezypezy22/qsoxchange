@@ -56,6 +56,23 @@
     }
   }
 
+  // Which lines have been sent, as N1MM+'s Snd buttons show you: pressing one marks that QTC as sent
+  // (and, with voice on, says it), so you can see where you are in the series.
+  let sentIds = $state<number[]>([]);
+  let headerSent = $state(false);
+  // A different series is a fresh start.
+  $effect(() => {
+    picked.map((c) => c.id).join(",");
+    to;
+    sentIds = [];
+    headerSent = false;
+  });
+
+  async function snd(text: string, mark: () => void) {
+    mark();
+    if (voice) await say(text);
+  }
+
   /** Say something over the radio: a line, the header, or a question to the other station. */
   async function say(text: string) {
     error = "";
@@ -113,6 +130,8 @@
       const n = offer.series;
       const change = await api.qtcSend(to.trim().toUpperCase(), picked.map((c) => c.id), useBand, useMode, freqKhz);
       onsent(change);
+      sentIds = [];
+      headerSent = false;
       done = `QTC ${n}/${picked.length} to ${to.trim().toUpperCase()} logged: ${text}`;
       // What's left for this station, and the next series.
       const call = to.trim().toUpperCase();
@@ -193,14 +212,31 @@
             <span>QTC {offer.series}/{picked.length}</span>
             {#if voice}
               <button class="snd" onclick={() => say("Are you ready for QTC")}>R U QRV</button>
-              <button class="snd" onclick={() => say(`QTC ${offer!.series} ${picked.length}`)}>Snd Hdr</button>
+            {/if}
+            <button class="snd" class:sent={headerSent} onclick={() => snd(`QTC ${offer!.series} ${picked.length}`, () => (headerSent = true))}>
+              {headerSent ? "✓ " : ""}Snd Hdr
+            </button>
+            {#if voice}
               <button class="snd" onclick={() => api.keyerStop()}>Stop</button>
             {/if}
+            <span class="tally">
+              Sent {sentIds.length} of {picked.length}
+              {#if sentIds.length || headerSent}
+                <button class="link" onclick={() => ((sentIds = []), (headerSent = false))}>Clear</button>
+              {/if}
+            </span>
           </div>
           {#each picked as c, i (c.id)}
-            <div class="line">
+            <div class="line" class:sent={sentIds.includes(c.id)}>
               <span class="mono">{c.time} {c.call} {c.serial}</span>
-              {#if voice}<button class="snd" onclick={() => say(`${c.time} ${c.call} ${c.serial}`)}>Snd {i + 1}</button>{/if}
+              <button
+                class="snd"
+                class:sent={sentIds.includes(c.id)}
+                title={voice ? "Say this QTC and mark it sent" : "Mark this QTC as sent"}
+                onclick={() => snd(`${c.time} ${c.call} ${c.serial}`, () => (sentIds = [...new Set([...sentIds, c.id])]))}
+              >
+                {sentIds.includes(c.id) ? "✓ " : ""}Snd {i + 1}
+              </button>
             </div>
           {/each}
         </div>
@@ -312,6 +348,33 @@
   .snd {
     padding: 1px 8px;
     font-size: 0.75rem;
+  }
+  /* A QTC that's been sent is greyed out. Its button still works, to send it again if asked. */
+  .snd.sent {
+    background: var(--panel-2);
+    border-color: var(--border);
+    color: var(--muted);
+    opacity: 0.7;
+  }
+  .line.sent .mono {
+    color: var(--muted);
+    opacity: 0.55;
+    text-decoration: line-through;
+  }
+  .link {
+    all: unset;
+    cursor: pointer;
+    margin-left: 6px;
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .tally {
+    margin-left: auto;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--muted);
   }
   .read .head {
     display: flex;

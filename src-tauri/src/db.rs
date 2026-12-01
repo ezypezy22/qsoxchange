@@ -438,6 +438,20 @@ impl LogStore {
         tx.commit().map_err(err)
     }
 
+    /// Several contacts deleted at once, all or none. They stay in the file, as one deleted alone does.
+    pub fn delete_many(&self, ids: &[i64]) -> Result<(), String> {
+        let tx = self.conn.unchecked_transaction().map_err(err)?;
+        {
+            let mut stmt = tx
+                .prepare("UPDATE qso SET deleted = 1 WHERE id = ?1 AND log_id = ?2")
+                .map_err(err)?;
+            for id in ids {
+                stmt.execute(params![id, self.log_id]).map_err(err)?;
+            }
+        }
+        tx.commit().map_err(err)
+    }
+
     /// Deleted contacts stay in the file so a mistaken delete can be recovered.
     pub fn delete(&self, id: i64) -> Result<(), String> {
         self.conn
