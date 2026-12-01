@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.11.19] - 2026-12-01
+
 ### Added
 
 - **Multi-operator logging over a network.** One computer keeps the log and **shares** it (Share log…, with a

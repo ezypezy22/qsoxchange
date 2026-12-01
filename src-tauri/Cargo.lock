@@ -3165,7 +3165,7 @@ dependencies = [
 
 [[package]]
 name = "qsoxchange"
-version = "26.11.18"
+version = "26.11.19"
 dependencies = [
  "chrono",
  "futures-util",
