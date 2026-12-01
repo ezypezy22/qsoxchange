@@ -187,7 +187,7 @@ fn exchange_warning(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places
     let mut problems = Vec::new();
     let numeric = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
     // ARRL 10 Meter: only the stations outside W/VE/XE send a serial number.
-    let sends_state = def.number_rules == NumberRules::Arrl10
+    let sends_state = matches!(def.number_rules, NumberRules::Arrl10 | NumberRules::Yudx)
         && places.of(&q.call).is_some_and(|c| def.home_dxcc().contains(&c.dxcc));
     if def.has_field(ExchField::Serial) && !numeric(&q.rcvd_nr) && !sends_state {
         problems.push("received serial number missing".to_string());
@@ -220,6 +220,10 @@ fn exchange_warning(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places
         if q.sent_locator.len() < 6 || !geo::is_valid(&q.sent_locator) {
             problems.push("own locator must be at least 6 characters".to_string());
         }
+    }
+    // A YU or YT station sends its county, so it has to be set in the log setup.
+    if def.number_rules == NumberRules::Yudx && places.me_home(def) == Some(true) && rules::county(&setup.sent_number).is_none() {
+        problems.push("your county isn't set: add it in the log setup".to_string());
     }
     if def.needs_countries() && places.cty.is_empty() {
         problems.push("country file not loaded (Settings, Lookups)".to_string());
@@ -295,6 +299,15 @@ fn structured_problem(def: &ContestDef, q: &Qso, places: &Places) -> Option<Stri
                 _ => None,
             }
         }
+        // A YU or YT station sends its county; everyone else sends a serial number, checked above.
+        NumberRules::Yudx => match places.of(&q.call) {
+            Some(c) if def.home_dxcc().contains(&c.dxcc) => match rules::county(x) {
+                None => Some("received county missing, like SBB".to_string()),
+                Some(k) if !rules::YU_COUNTIES.contains(&k.as_str()) => Some(format!("{k} isn't a county I know: check it")),
+                Some(_) => None,
+            },
+            _ => None,
+        },
         NumberRules::FieldDay => rules::field_day(x)
             .is_none()
             .then(|| "received class and section missing, like 3A CT".to_string()),
@@ -388,6 +401,7 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             same_country,
             same_continent,
             other_continent,
+            home_points,
             continent_points,
             band_factor,
         } => {
@@ -396,6 +410,9 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             };
             let p = if me.dxcc == them.dxcc {
                 *same_country
+            } else if *home_points > 0.0 && def.home_dxcc().contains(&them.dxcc) && !def.home_dxcc().contains(&me.dxcc) {
+                // YU and YT stations score 10 for everyone outside Serbia.
+                *home_points
             } else {
                 let p = if me.cont == them.cont {
                     continent_points.get(&me.cont).copied().unwrap_or(*same_continent)
@@ -621,6 +638,14 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
         },
         MultKind::Callsign => callsign::normalize(&q.call),
         MultKind::Iota => rules::iota_ref(&q.rcvd_exch)?,
+        MultKind::County => {
+            // Only a YU or YT station sends a county.
+            let theirs = places.of(&q.call)?;
+            if !def.home_dxcc().contains(&theirs.dxcc) {
+                return None;
+            }
+            format!("YU {}", rules::county(&q.rcvd_exch)?)
+        }
         MultKind::Prefecture => {
             // Only a Japanese station sends a prefecture; everyone else sends their zone.
             let theirs = places.of(&q.call)?;

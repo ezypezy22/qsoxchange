@@ -120,7 +120,7 @@
   let hasRst = $derived(contest.exchange.includes("rst"));
   /** A fixed-shape exchange (zone, state or power, Sweepstakes parts): capitals, and spaces are typed. */
   let structured = $derived(contest.number_rules !== "plain");
-  const exchHint: Record<string, string> = { cq_zone: "zone", arrl_dx: "state / power", sweepstakes: "A 72 CT", jidx: "pref / zone", age: "age", cq160: "state / zone", iaru: "zone / HQ", arrl10: "state", field_day: "3A CT", cwt: "NAME 1234", iota: "IOTA ref" };
+  const exchHint: Record<string, string> = { cq_zone: "zone", arrl_dx: "state / power", sweepstakes: "A 72 CT", jidx: "pref / zone", age: "age", cq160: "state / zone", iaru: "zone / HQ", arrl10: "state", field_day: "3A CT", cwt: "NAME 1234", iota: "IOTA ref", yudx: "county" };
   let general = $derived(contest.general);
   let defaultRst = $derived(rstFor(mode));
 

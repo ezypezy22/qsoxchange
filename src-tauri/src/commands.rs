@@ -794,6 +794,11 @@ fn log_from_records(
                 .map(|c| c.cqz.to_string())
                 .unwrap_or_default()
         }),
+        // A YU or YT station's county, as N1MM keeps it in the sent exchange; empty for anyone else.
+        contest::def::NumberRules::Yudx => sent_exchange
+            .as_deref()
+            .and_then(|s| s.split_whitespace().find_map(contest::rules::county))
+            .unwrap_or_default(),
         // An island station's reference, as N1MM keeps it ("# OC001"); empty for a world station.
         contest::def::NumberRules::Iota => sent_exchange
             .as_deref()

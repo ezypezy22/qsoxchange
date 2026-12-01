@@ -9,7 +9,34 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **YUDX (International YUDX HF Contest)**, for stations outside Serbia and for YU and YT stations (it
+  tells which you are from your callsign): RST and a serial number from you,
+  and a county (like SBB) from YU and YT stations. 10 points for a YU or YT station, 1 for your own country,
+  2 for another country on your continent, 4 for another continent. Multipliers are each DXCC country and
+  each Serbian county, once per band whatever the mode; the same station can be worked once per band and mode.
+  Written from the published rules and checked only against worked examples. The county list is a best effort,
+  and an unknown county still counts and is flagged; whether Serbia also counts as a country multiplier is
+  taken as no, which hasn't been checked against a real log.
+  A YU or YT station sends its own county, set in the log setup, and scores 1 point for another YU or
+  YT station, 2 for another country in Europe and 4 for another continent, with the DXCC countries only,
+  once per band, as multipliers.
+
 ## [26.11.17] - 2026-12-01
+
+### Added
+
+- **Snd buttons in the QTC window mark each line as sent**: **Snd Hdr** and **Snd 1 to Snd 10** grey a
+  line out, so you can see where you are in the series (press one again to send it again, **Clear**
+  starts over). With **Use voice** on they also say the line.
+- **A Series column in the log** for contests with QTCs: `QSO`, or `SQTC` and its series such as 39/2.
+  A QTC row shows the time, call and serial it reports in the Sent and Rcvd columns, as in N1MM+, and
+  isn't opened in the contact editor.
+- **Select several contacts in the log**: Ctrl or Cmd click adds or removes one, Shift click selects a run,
+  Shift with the arrow keys extends it, and Ctrl or Cmd and A selects them all. With several selected, a
+  **Delete** button (or the Delete key, or the right-click menu) removes them all after one more click, and
+  Escape or **Clear** drops the selection. Deleted contacts stay in the database file, as before.
 
 ## [26.11.16] - 2026-12-01
 
@@ -22,20 +49,15 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   multiplier. Two of three real N1MM+ SSB logs score exactly the same as N1MM+ (34,968 and 75,168); in
   the third, N1MM+'s own multiplier marks look inconsistent. The ADIF of the 2026 log gives every contact the same
   points and multiplier as N1MM+.
-- **QTCs**: for WAE a **QTC…** button opens a window to send QTCs to a European station: it lists the
-  contacts not yet reported (not with that station), up to ten at a time and ten in all to each station,
-  ticks the oldest, shows the series (1/10) and what to read out (time, call and serial number), and
-  logs them as rows of their own. **Ctrl+Z** opens the window, as in N1MM+, and a box takes the number
-  of QTCs to send (the oldest contacts are taken). **Snd Hdr** and **Snd 1 to Snd 10** mark each
-  line as sent, greying it out, so you can see where you are in the series (press one again to send
-  it again, and Clear to start over). An option,
-  **Use voice**, makes them speak each QTC over the radio (and adds R U QRV and Stop): the computer's own speech (`say` on a Mac, Windows speech, or espeak on
-  Linux) says the time and serial in digits and the call in the phonetic alphabet, and it's played
-  through the voice keyer's output and key. It's off unless you turn it on. They score a point each, show in the score as QTCs, and are in the
-  Cabrillo file as QTC lines, not in the ADIF. In the log they have a **Series** column (QSO, or
-  SQTC and its series such as 39/2), and show the time, call and serial they report in the Sent and
-  Rcvd columns, as in N1MM+. The QTC line layout hasn't been checked against the DARC
-  specification.
+- **QTCs**: for WAE a **QTC…** button (or **Ctrl+Z**, as in N1MM+) opens a window to send QTCs to a
+  European station: it lists the contacts not yet reported (not with that station), up to ten at a time and
+  ten in all to each station, and a box takes the number of QTCs to send (the oldest contacts are taken). It
+  shows the series (1/10) and what to read out (time, call and serial number), and logs them as rows of
+  their own. An option, **Use voice**, speaks each QTC over the radio: the computer's own speech (`say` on a
+  Mac, Windows speech, or espeak on Linux) says the time and serial in digits and the call in the phonetic
+  alphabet, and it's played through the voice keyer's output and key. It's off unless you turn it on.
+  QTCs score a point each, show in the score as QTCs, and are in the Cabrillo file as QTC lines, not in the
+  ADIF. The QTC line layout hasn't been checked against the DARC specification.
 - Importing an N1MM+ database brings in WAE QTCs as well (N1MM+'s ADIF export leaves them out).
 - A contest file can weight a multiplier by band (`band_value`) and give points for QTCs (`qtc_points`).
 

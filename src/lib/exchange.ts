@@ -13,6 +13,7 @@ export const sentHint: Record<string, string> = {
   field_day: "3A CT",
   cwt: "NAME 1234",
   iota: "Your IOTA ref, or empty",
+  yudx: "Your county (YU/YT stations only)",
 };
 
 /** What's wrong with the exchange you send, if anything. The full lists of states and
@@ -46,6 +47,10 @@ export function sentNumberProblem(contest: ContestDef, value: string): string | 
     case "iota":
       // A world station has no reference to send, so empty is right for it.
       return v === "" || /^(AF|AN|AS|EU|NA|OC|SA)-?\d{3}$/.test(v) ? null : "Enter your IOTA reference, like OC-001, or leave it empty if you are not on an island.";
+    case "yudx":
+      // Stations outside Serbia send a serial number, which is added for them: nothing to enter. A YU or YT
+      // station sends its county, and is told on each contact if it hasn't set one.
+      return v === "" || /^[A-Z]{2,3}$/.test(v) ? null : "Enter your county (like SBB) if you are a YU or YT station, otherwise leave it empty.";
     case "field_day":
       return /^\d{1,2}[A-G] [A-Z]{2,3}$/.test(v) ? null : "Enter your class and section, like 3A CT.";
     case "cwt":

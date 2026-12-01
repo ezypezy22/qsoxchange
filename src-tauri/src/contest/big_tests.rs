@@ -24,6 +24,7 @@ BY,China,318,AS,24,44,36.00,-103.00,-8.0,BY BA BD;
 UA9,Asiatic Russia,15,AS,17,30,55.88,-84.08,-7.0,R8 R9 UA9;
 YB,Indonesia,327,OC,28,51,-2.00,-110.00,-7.0,YB YC YD;
 XE,Mexico,50,NA,6,10,23.00,102.00,6.0,XE XF;
+YU,Serbia,296,EU,15,28,44.00,-21.00,-1.0,YT YU;
 ";
 
 fn def(id: &str) -> ContestDef {
@@ -985,4 +986,112 @@ fn wae_counts_african_italy_and_cabrillo_writes_qtc_lines() {
     // QTC rows stay out of the ADIF export.
     let adif = crate::export::adif::render(&d, &s, &[qtc_row(1, 1, "DL1ABC", "1/10", "1", "0814", "S56B", "7")], &Cty::parse(CTY), "test");
     assert!(!adif.contains("DL1ABC"));
+}
+
+#[test]
+fn yudx_scores_by_country_and_counts_countries_and_counties_per_band() {
+    let d = def("yudx");
+    let s = setup("yudx", "VK3AAA", "");
+    let mut n = 0;
+    let mut mk = |call: &str, band: &str, mode: &str, county: &str| {
+        n += 1;
+        let mut x = qso(n, n, call, band, mode, "", county);
+        if county.is_empty() {
+            x.rcvd_nr = n.to_string();
+        }
+        x
+    };
+    let q = [
+        mk("YT1AAA", "20m", "PH", "SBB"),   // a YU or YT station: 10, and the county SBB
+        mk("YU2BBB", "20m", "PH", "ZAJ"),   // another county
+        mk("YT3CCC", "20m", "CW", "SBB"),   // SBB on the same band: the multiplier counts whatever the mode, so no new one
+        mk("DL1ABC", "20m", "PH", ""),      // another continent: 4, and Germany
+        mk("ZL1ABC", "20m", "PH", ""),      // your continent, another country: 2
+        mk("VK2XYZ", "20m", "PH", ""),      // your own country: 1
+        mk("DL1ABC", "20m", "PH", ""),      // a repeat on the same band and mode
+        mk("DL1ABC", "20m", "CW", ""),      // the same station on CW is allowed: 4, and Germany isn't new
+        mk("YT4DDD", "40m", "PH", "SBB"),   // SBB on another band counts again
+        mk("YT5EEE", "40m", "PH", "XYZ"),   // a county not in the list: flagged, and it still counts
+        mk("YT6FFF", "40m", "PH", ""),      // no county sent
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [10.0, 10.0, 10.0, 4.0, 2.0, 1.0, 0.0, 4.0, 10.0, 10.0, 10.0]);
+    assert!(e.results[6].dupe);
+    assert!(e.results[9].warning.as_deref().unwrap().contains("XYZ"));
+    assert!(e.results[10].warning.as_deref().unwrap().contains("county"));
+    // The YU stations send a county and no serial, so they don't need one.
+    assert!(e.results[0].warning.is_none());
+    // 20m: SBB, ZAJ, Germany, New Zealand, Australia; 40m: SBB and XYZ.
+    assert_eq!(e.score.groups[0].mults, 7);
+    assert!(e.results[2].mult == "YU SBB" && !e.results[2].new_mult);
+    assert_eq!(e.results[0].mult, "YU SBB");
+    // A station outside Serbia must send a serial number.
+    let e = run(&d, &s, &[qso(1, 1, "DL2ABC", "20m", "PH", "", "")]);
+    assert!(e.results[0].warning.as_deref().unwrap().contains("serial"));
+}
+
+#[test]
+fn yudx_cabrillo_sends_a_serial_and_gets_a_county() {
+    let d = def("yudx");
+    let mut x = qso(1, 1, "YT1AAA", "20m", "PH", "", "sbb");
+    x.sent_nr = "7".into();
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &x));
+    assert!(line.ends_with("VK3AAA 59 7 YT1AAA 59 SBB"), "{line}");
+    let mut y = qso(2, 2, "DL1ABC", "20m", "PH", "", "");
+    y.sent_nr = "8".into();
+    y.rcvd_nr = "33".into();
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &y));
+    assert!(line.ends_with("VK3AAA 59 8 DL1ABC 59 33"), "{line}");
+}
+
+#[test]
+fn imports_a_yudx_county_from_n1mm() {
+    let adi = "Contest Name: YUDX - 2025-09-27\n<EOH>\n <CALL:6>YT1AAA <QSO_DATE:8>20250927 <TIME_ON:6>130000 <BAND:3>20M <STATION_CALLSIGN:5>VK2YI <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <SECTION:3>SBB <STX:1>1 <CONTEST_ID:4>YUDX <EOR>\n <CALL:6>DL1ABC <QSO_DATE:8>20250927 <TIME_ON:6>130100 <BAND:3>20M <STATION_CALLSIGN:5>VK2YI <MODE:3>SSB <RST_RCVD:2>59 <RST_SENT:2>59 <SRX:2>33 <STX:1>2 <CONTEST_ID:4>YUDX <EOR>\n";
+    let (d, s, qsos, _) = import_adif(adi.as_bytes(), "VK2YI");
+    assert_eq!(d.id, "yudx");
+    assert_eq!(s.start, Utc.with_ymd_and_hms(2025, 9, 27, 12, 0, 0).unwrap());
+    assert_eq!((qsos[0].rcvd_exch.as_str(), qsos[0].rcvd_nr.as_str()), ("SBB", ""));
+    assert_eq!((qsos[1].rcvd_exch.as_str(), qsos[1].rcvd_nr.as_str()), ("", "33"));
+}
+
+#[test]
+fn yudx_from_a_station_in_serbia() {
+    let d = def("yudx");
+    // A YT station in the SBB county.
+    let s = setup("yudx", "YT1AAA", "SBB");
+    let mut n = 0;
+    let mut mk = |call: &str, band: &str, rcvd_exch: &str, rcvd_nr: &str| {
+        n += 1;
+        let mut x = qso(n, n, call, band, "PH", "SBB", rcvd_exch);
+        x.rcvd_nr = rcvd_nr.into();
+        x
+    };
+    let q = [
+        mk("YU2BBB", "20m", "ZAJ", ""),   // another YU station: 1 point, and no county or country multiplier
+        mk("DL1ABC", "20m", "", "12"),    // another country in Europe: 2, and Germany
+        mk("DL2ABC", "20m", "", "13"),    // Germany again on this band: points only
+        mk("JA1ABC", "20m", "", "14"),    // another continent: 4, and Japan
+        mk("DL3ABC", "40m", "", "15"),    // Germany on a new band counts again
+        mk("DL4ABC", "40m", "", ""),      // no serial number sent: a warning
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [1.0, 2.0, 2.0, 4.0, 2.0, 2.0]);
+    // Counties don't count for a station in Serbia: Germany and Japan on 20m, Germany on 40m.
+    assert!(e.results[0].mult.is_empty());
+    assert_eq!(e.score.groups[0].mults, 3);
+    assert!(e.results[0].warning.is_none());
+    assert!(e.results[5].warning.as_deref().unwrap().contains("serial"));
+    // What it sends is its county, and it says so if that isn't set.
+    let unset = setup("yudx", "YT1AAA", "");
+    let e = run(&d, &unset, &[qso(1, 1, "DL1ABC", "20m", "PH", "", "")]);
+    assert!(e.results[0].warning.as_deref().unwrap().contains("county isn't set"));
+    // Cabrillo: its county, then a serial number from a station outside Serbia and a county from a YU one.
+    let mut x = qso(1, 1, "DL1ABC", "20m", "PH", "SBB", "");
+    x.rcvd_nr = "12".into();
+    let line = squeeze(&cabrillo::qso_line(&d, "YT1AAA", &x));
+    assert!(line.ends_with("YT1AAA 59 SBB DL1ABC 59 12"), "{line}");
+    let line = squeeze(&cabrillo::qso_line(&d, "YT1AAA", &qso(2, 2, "YU2BBB", "20m", "PH", "SBB", "zaj")));
+    assert!(line.ends_with("YT1AAA 59 SBB YU2BBB 59 ZAJ"), "{line}");
 }

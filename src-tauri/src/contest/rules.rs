@@ -165,6 +165,19 @@ pub fn iota_ref(s: &str) -> Option<String> {
     .then(|| format!("{group}-{number}"))
 }
 
+/// The Serbian counties (districts) a YU or YT station sends in YUDX. This is a best effort from the contest's
+/// published examples: a county not on it still counts, and is flagged as unknown.
+pub const YU_COUNTIES: &[&str] = &[
+    "BGD", "BOR", "BRA", "JAB", "JBB", "JBN", "KMO", "KOL", "KPO", "MAC", "MOR", "NIS", "PCI", "PEC", "PIR", "POD", "POM", "PRI", "RAN",
+    "RAS", "SBB", "SBN", "SBT", "SRM", "SUM", "TOP", "ZAJ", "ZBB", "ZLA",
+];
+
+/// A county as a YU or YT station sends it: three letters (or two, like BG for Belgrade in older logs).
+pub fn county(s: &str) -> Option<String> {
+    let s = s.trim().to_ascii_uppercase();
+    ((2..=3).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphabetic())).then_some(s)
+}
+
 /// An ARRL Field Day exchange, "3A CT": the class (transmitters and category) and the section.
 pub fn field_day(s: &str) -> Option<(String, String)> {
     let parts: Vec<String> = s.split_whitespace().map(|p| p.to_ascii_uppercase()).collect();
@@ -237,6 +250,8 @@ mod tests {
         assert_eq!(iota_ref("oc001").as_deref(), Some("OC-001"));
         assert_eq!(iota_ref(" EU-005 ").as_deref(), Some("EU-005"));
         assert!(iota_ref("XX-001").is_none() && iota_ref("OC-01").is_none() && iota_ref("OC--001").is_none() && iota_ref("").is_none());
+        assert_eq!(county("sbb").as_deref(), Some("SBB"));
+        assert!(county("S").is_none() && county("SBBB").is_none() && county("12").is_none());
         assert_eq!(cq_zone("05"), Some(5));
         assert_eq!(cq_zone("41"), None);
         assert_eq!(cq_zone("0"), None);

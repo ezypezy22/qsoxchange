@@ -237,6 +237,12 @@ fn n1mm_exchange(rec: &Record, def: &ContestDef) -> String {
                 .collect::<Vec<_>>()
                 .join(" ")
         }
+        // A YU or YT station's county, where N1MM keeps it; the serial numbers of the rest come in as SRX.
+        NumberRules::Yudx => ["SECTION", "STATE", "ARRL_SECT", "APP_N1MM_EXCHANGE1", "COMMENT"]
+            .iter()
+            .map(|k| get(rec, k))
+            .find(|s| !s.is_empty() && s.parse::<u32>().is_err() && crate::contest::rules::county(s).is_some())
+            .unwrap_or_default(),
         // The reference an island station sent: ADIF's IOTA field, or where N1MM keeps it ("OC001").
         NumberRules::Iota => ["IOTA", "SECTION", "ARRL_SECT", "APP_N1MM_EXCHANGE1", "COMMENT"]
             .iter()

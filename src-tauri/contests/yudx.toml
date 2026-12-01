@@ -1,0 +1,87 @@
+# International YUDX HF Contest
+# https://yudx.yu1srs.org.rs/rules
+#
+# Last full weekend of September, 1200 UTC Saturday to 1159 UTC Sunday, CW and SSB, 80 to 10 m. Exchange: RST and
+# a serial number from stations outside Serbia; YU and YT stations send RST and their county (599 SBB).
+# Written for stations outside Serbia. Points: 10 for a YU or YT station, 1 for a station in your own
+# country, 2 for another country on your continent, 4 for another continent. Multipliers: each DXCC
+# country and each Serbian county, once per band whatever the mode; Serbia itself counts by county.
+#
+# From a station in Serbia (a YU or YT callsign, which the country file tells): you send RST and your
+# county, set in the log setup, and receive a serial number from stations outside Serbia and a county from YU
+# and YT ones. 1 point for another YU or YT station, 2 for another country in Europe and 4 for another continent;
+# the multipliers are the DXCC countries only, once per band, with no counties.
+#
+# The same station once per band and mode. The county list is a best effort: an unknown county still counts
+# and is flagged. Needs the country file (cty.csv). Written from the published rules; not yet checked
+# against a real log.
+id = "yudx"
+name = "YUDX"
+region = "Europe"
+cabrillo_name = "YUDX"
+aliases = ["YUDXCONTEST", "YU-DX"]
+rules_url = "https://yudx.yu1srs.org.rs/rules"
+duration_minutes = 1440
+default_start_utc = "12:00"
+bands = ["80m", "40m", "20m", "15m", "10m"]
+modes = ["PH", "CW"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your county (YU/YT stations only)"
+number_rules = "yudx"
+trade = "any"
+
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "region"
+same_country = 1
+same_continent = 2
+other_continent = 4
+home_points = 10
+
+# Each DXCC country, once per band, except Serbia...
+[multiplier]
+kind = "country"
+per = ["band"]
+exclude_home = true
+
+# ...which counts by county, for a station outside Serbia (a Serbian station's multipliers are countries only).
+[[multipliers]]
+kind = "county"
+per = ["band"]
+when_home = false
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["MIXED", "SSB", "CW"]
+default = "MIXED"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"

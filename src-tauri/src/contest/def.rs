@@ -184,6 +184,8 @@ pub enum NumberRules {
     Cwt,
     /// RSGB IOTA: an island station's IOTA reference (OC-001); world stations send none.
     Iota,
+    /// YUDX: a YU or YT station sends its county (SBB); everyone else sends a serial number.
+    Yudx,
 }
 
 /// Who may work whom, in contests where stations are "home" or "away" (W/VE and the rest, or Japan and DX).
@@ -383,6 +385,10 @@ pub enum Points {
         same_country: f64,
         same_continent: f64,
         other_continent: f64,
+        /// Points for a station in the home countries (YU and YT in YUDX) when you are not one yourself, in place
+        /// of the others. Zero means no such rule.
+        #[serde(default)]
+        home_points: f64,
         /// Same-continent points that differ by continent, e.g. NA = 2.
         #[serde(default)]
         continent_points: BTreeMap<String, f64>,
@@ -461,6 +467,8 @@ pub enum MultKind {
     Callsign,
     /// An IOTA reference, as in the RSGB IOTA contest.
     Iota,
+    /// A Serbian county in a YUDX exchange.
+    County,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -546,6 +554,8 @@ impl ContestDef {
             NumberRules::Cq160 => &[291, 1],
             // W, VE and XE send a state or province; Hawaii and Alaska count as states here too.
             NumberRules::Arrl10 => &[291, 1, 50, 110, 6],
+            // Serbia: YU and YT stations, which send a county.
+            NumberRules::Yudx => &[296],
             _ => &[],
         }
     }
@@ -667,7 +677,14 @@ impl ContestDef {
         for m in self.all_multipliers() {
             let needs_number = matches!(
                 m.kind,
-                MultKind::Number | MultKind::State | MultKind::Section | MultKind::Prefecture | MultKind::ItuZone | MultKind::Society | MultKind::Iota
+                MultKind::Number
+                    | MultKind::State
+                    | MultKind::Section
+                    | MultKind::Prefecture
+                    | MultKind::ItuZone
+                    | MultKind::Society
+                    | MultKind::Iota
+                    | MultKind::County
             );
             if needs_number && !self.has_field(ExchField::Number) {
                 return Err(format!("{}: this kind of multiplier needs a number in the exchange", self.id));
@@ -676,6 +693,9 @@ impl ContestDef {
                 && !matches!(self.number_rules, NumberRules::ArrlDx | NumberRules::Cq160 | NumberRules::Arrl10)
             {
                 return Err(format!("{}: state multipliers need number_rules arrl_dx, cq160 or arrl10", self.id));
+            }
+            if m.kind == MultKind::County && self.number_rules != NumberRules::Yudx {
+                return Err(format!("{}: county multipliers need number_rules = \"yudx\"", self.id));
             }
             if m.kind == MultKind::Iota && self.number_rules != NumberRules::Iota {
                 return Err(format!("{}: IOTA multipliers need number_rules = \"iota\"", self.id));
