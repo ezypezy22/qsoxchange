@@ -2,7 +2,7 @@ use crate::bands;
 use crate::contest::ContestDef;
 use crate::contest::def::{ExchField, NumberRules};
 use crate::contest::rules;
-use crate::contest::engine::Score;
+use crate::contest::engine::{QsoResult, Score};
 use crate::model::{LogSetup, Qso};
 
 /// A Sweepstakes exchange in Cabrillo: serial, precedence, the call again, check, section.
@@ -143,6 +143,127 @@ pub fn render(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], score: &Score, v
     text
 }
 
+/// How much a problem the check found matters.
+#[derive(serde::Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// The log checker is likely to reject the file, or the entry is wrong: fix it first.
+    Error,
+    /// Worth a look: points lost, or something a checker may query.
+    Warning,
+}
+
+/// One thing the check found: about the header, or about one contact.
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct Finding {
+    pub level: Level,
+    pub text: String,
+    /// The contact's place in the log, counted from 1, when it's about a contact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qso: Option<usize>,
+    /// The contact's callsign.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub call: String,
+}
+
+fn looks_like_call(call: &str) -> bool {
+    let c = call.trim();
+    !c.is_empty()
+        && c.len() <= 13
+        && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '/')
+        && c.chars().any(|ch| ch.is_ascii_digit())
+        && c.chars().any(|ch| ch.is_ascii_alphabetic())
+}
+
+/// Check a log before it's sent as Cabrillo: the header a log checker needs, and each
+/// contact (with the scoring's own verdict on it, `results`, in the same order as `qsos`).
+/// Errors first, then warnings, each in log order.
+pub fn check(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], results: &[QsoResult]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let header = |level, text: String| Finding { level, text, qso: None, call: String::new() };
+    let st = &setup.station;
+
+    // The header.
+    if st.callsign.trim().is_empty() {
+        out.push(header(Level::Error, "Your callsign isn't set (log setup)".into()));
+    } else if !looks_like_call(&st.callsign) {
+        out.push(header(Level::Error, format!("{} doesn't look like a callsign (log setup)", st.callsign.trim())));
+    }
+    if def.cabrillo_name.trim().is_empty() {
+        out.push(header(Level::Error, "This contest has no Cabrillo name: the checker won't know which contest it is".into()));
+    }
+    for cat in &def.categories {
+        let value = setup.categories.get(&cat.key).unwrap_or(&cat.default).trim();
+        let name = if cat.label.is_empty() { cat.key.as_str() } else { cat.label.as_str() };
+        if value.is_empty() {
+            out.push(header(Level::Error, format!("{name} isn't chosen (log setup)")));
+        } else if !cat.options.is_empty() && !cat.options.iter().any(|o| o.eq_ignore_ascii_case(value)) {
+            out.push(header(Level::Error, format!("{name} is {value}, which isn't one of this contest's choices (log setup)")));
+        }
+    }
+    let multi = setup.categories.get("CATEGORY-OPERATOR").is_some_and(|v| v.to_ascii_uppercase().starts_with("MULTI"));
+    if multi && st.operators.trim().is_empty() {
+        out.push(header(Level::Warning, "A multi-operator entry, but no operators are listed (log setup)".into()));
+    }
+    if st.email.trim().is_empty() {
+        out.push(header(Level::Warning, "No email address: most log checkers send their confirmation there (log setup)".into()));
+    }
+    if st.name.trim().is_empty() {
+        out.push(header(Level::Warning, "No name (log setup)".into()));
+    }
+
+    // The contacts.
+    let contacts: Vec<usize> = (0..qsos.len()).filter(|&i| crate::contest::engine::qtc_series(&qsos[i]).is_none()).collect();
+    if contacts.is_empty() {
+        out.push(header(Level::Error, "There are no contacts in the log".into()));
+    }
+    let mut serials: std::collections::HashMap<(String, String), usize> = Default::default();
+    let mut previous: Option<chrono::DateTime<chrono::Utc>> = None;
+    let mut dupes = 0;
+    for &i in &contacts {
+        let q = &qsos[i];
+        let at = |level, text: String| Finding { level, text, qso: Some(i + 1), call: q.call.to_ascii_uppercase() };
+        if !looks_like_call(&q.call) {
+            out.push(at(Level::Error, format!("\"{}\" doesn't look like a callsign", q.call.trim())));
+        }
+        if !def.modes.is_empty() && !def.modes.iter().any(|m| m.eq_ignore_ascii_case(&q.mode)) {
+            out.push(at(Level::Error, format!("Mode {} isn't one of this contest's ({})", q.mode, def.modes.join(", "))));
+        }
+        if bands::cabrillo_freq(&q.band, q.freq_khz).is_empty() {
+            out.push(at(Level::Error, format!("No frequency for band \"{}\"", q.band)));
+        }
+        if previous.is_some_and(|t| q.time < t) {
+            out.push(at(Level::Warning, "Earlier than the contact before it: the log is out of time order".into()));
+        }
+        previous = Some(previous.map_or(q.time, |t| t.max(q.time)));
+        let sent = q.sent_nr.trim();
+        if def.has_field(ExchField::Serial) && !sent.is_empty() {
+            let series = if setup.serial_per_band || def.serial_per_band { q.band.clone() } else { String::new() };
+            if let Some(first) = serials.insert((series, sent.to_string()), i + 1) {
+                out.push(at(Level::Warning, format!("Sent serial {sent} again (also contact {first})")));
+            }
+        }
+        if let Some(r) = results.get(i) {
+            if let Some(why) = &r.invalid {
+                out.push(at(Level::Warning, format!("Won't count: {why}")));
+            } else if let Some(w) = &r.warning {
+                out.push(at(Level::Warning, w.clone()));
+            }
+            if r.dupe {
+                dupes += 1;
+            }
+        }
+    }
+    if dupes > 0 {
+        out.push(header(
+            Level::Warning,
+            format!("{dupes} dupe{} in the log: they're sent as logged, and the checker scores them zero", if dupes == 1 { " is" } else { "s are" }),
+        ));
+    }
+    out.sort_by_key(|f| f.level != Level::Error);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +351,46 @@ mod tests {
                     .unwrap_or((line.trim_end_matches(':'), ""))
             })
             .collect()
+    }
+
+    #[test]
+    fn check_finds_header_and_contact_problems() {
+        let (defs, _) = load_all(None);
+        let def = defs.iter().find(|d| d.id == "wia-vhfuhf").unwrap();
+        let mut st = setup(def);
+        let good = |n: &str, min: u32| {
+            let mut q = sample("2m", Some(144_150.0));
+            q.sent_nr = n.into();
+            q.time = st.start + chrono::Duration::minutes(min as i64);
+            q
+        };
+        let results = |qs: &[Qso]| vec![QsoResult::default(); qs.len()];
+        let qsos = vec![good("1", 10), good("2", 20)];
+        let found = check(def, &st, &qsos, &results(&qsos));
+        assert!(found.iter().all(|f| f.level != Level::Error), "{found:?}");
+
+        // A missing callsign and email, a mode the contest doesn't have, a contact out of
+        // time order and a serial sent twice.
+        st.station.callsign = String::new();
+        st.station.email = String::new();
+        let mut rtty = good("3", 30);
+        rtty.mode = "XX".into();
+        let qsos = vec![good("1", 10), good("2", 20), rtty, good("2", 5)];
+        let found = check(def, &st, &qsos, &results(&qsos));
+        let has = |level, qso: Option<usize>, text: &str| {
+            found.iter().any(|f| f.level == level && f.qso == qso && f.text.contains(text))
+        };
+        assert!(has(Level::Error, None, "callsign isn't set"), "{found:?}");
+        assert!(has(Level::Warning, None, "No email"), "{found:?}");
+        assert!(has(Level::Error, Some(3), "Mode XX"), "{found:?}");
+        assert!(has(Level::Warning, Some(4), "out of time order"), "{found:?}");
+        assert!(has(Level::Warning, Some(4), "Sent serial 2 again (also contact 2)"), "{found:?}");
+        // Errors come first.
+        let first_warning = found.iter().position(|f| f.level == Level::Warning).unwrap();
+        assert!(found[first_warning..].iter().all(|f| f.level == Level::Warning));
+
+        // No contacts at all.
+        assert!(check(def, &st, &[], &[]).iter().any(|f| f.text.contains("no contacts")));
     }
 
     #[test]

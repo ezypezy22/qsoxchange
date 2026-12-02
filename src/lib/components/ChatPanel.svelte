@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import PopOutButton from "./PopOutButton.svelte";
   import { api, type ChatConfig, type ChatMessage } from "$lib/api";
 
@@ -112,8 +112,9 @@
 
     const connect = async () => {
       // A new try: an earlier connection's error no longer applies (but the wait for
-      // approval still shows while it asks again).
-      if (status !== "pending") error = "";
+      // approval still shows while it asks again). Untracked: the connection mustn't start
+      // over whenever its status changes.
+      if (untrack(() => status) !== "pending") error = "";
       status = "connecting";
       const key = await api.chatKey(server, station).catch(() => null);
       if (closed) return;

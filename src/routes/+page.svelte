@@ -49,6 +49,7 @@
     type DatabaseState,
     type ClusterStatus,
     type Spot,
+    type CabrilloFinding,
   } from "$lib/api";
   import EntryLine from "$lib/components/EntryLine.svelte";
   import LogTable from "$lib/components/LogTable.svelte";
@@ -122,6 +123,8 @@
   let aboutDialog = $state(false);
   let editRow = $state<QsoRow | null>(null);
   let cabrillo = $state<string | null>(null);
+  /** What the Cabrillo check found in the log being exported. */
+  let cabrilloFindings = $state<CabrilloFinding[]>([]);
   let adifDialog = $state<{ kind: "import" | "export"; file?: string } | null>(null);
   /** Dates the log is shown between, in general logs. */
   let range = $state<DateRange>({ from: "", to: "" });
@@ -846,7 +849,9 @@
 
   async function showCabrillo() {
     try {
-      cabrillo = await api.cabrilloText();
+      const [text, findings] = await Promise.all([api.cabrilloText(), api.cabrilloCheck()]);
+      cabrilloFindings = findings;
+      cabrillo = text;
     } catch (e) {
       say(errorText(e), true);
     }
@@ -1446,7 +1451,16 @@
 {#if cabrillo != null}
   <CabrilloDialog
     text={cabrillo}
+    findings={cabrilloFindings}
     onsave={saveCabrillo}
+    onedit={(n, call) => {
+      // The check counts contacts in log order, as the log view lists them.
+      const rows = view?.qsos ?? [];
+      const row = rows[n - 1]?.call.toUpperCase() === call ? rows[n - 1] : rows.find((r) => r.call.toUpperCase() === call);
+      if (!row) return;
+      cabrillo = null;
+      editRow = row;
+    }}
     onclose={() => {
       cabrillo = null;
       refocus();

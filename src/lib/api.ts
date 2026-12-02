@@ -721,6 +721,14 @@ export interface ChatConfig {
 }
 
 /** A message on the chat server. */
+/** Something the Cabrillo check found: `qso` (from 1) and `call` when it's about a contact. */
+export interface CabrilloFinding {
+  level: "error" | "warning";
+  text: string;
+  qso?: number;
+  call?: string;
+}
+
 export interface ChatMessage {
   id: number;
   room: string;
@@ -984,6 +992,7 @@ export const api = {
   /** Several contacts at once: the whole log comes back, scored again. */
   deleteQsos: (ids: number[]) => routed<Changed>("delete_qsos", { ids }).then(fillChanged),
   cabrilloText: () => invoke<string>("cabrillo_text"),
+  cabrilloCheck: () => invoke<CabrilloFinding[]>("cabrillo_check"),
   exportCabrillo: (path: string) => invoke<void>("export_cabrillo", { path }),
   /** Returns how many contacts were exported. */
   exportAdif: (path: string, from: string | null, to: string | null) =>

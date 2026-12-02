@@ -40,7 +40,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
@@ -91,7 +92,7 @@ macro_rules! log {
     ($($arg:tt)*) => { eprintln!($($arg)*) };
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct ChatMessage {
     id: u64,
     room: String,
@@ -172,6 +173,8 @@ struct Hub {
     registry: Arc<Registry>,
     /// Emails the operator about callsigns waiting for approval, when set up.
     notifier: Option<Arc<Notifier>>,
+    /// Messages posted since the history was last saved.
+    unsaved: AtomicBool,
 }
 
 impl Hub {
@@ -197,6 +200,7 @@ impl Hub {
         Hub {
             registry: Arc::new(registry),
             notifier: None,
+            unsaved: AtomicBool::new(false),
             history: Mutex::new(HashMap::new()),
             online: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
@@ -291,8 +295,74 @@ impl Hub {
                 kept.pop_front();
             }
         }
+        self.unsaved.store(true, Ordering::Release);
         let _ = self.events.send(Arc::new(json(&ToClient::Message(msg))));
     }
+}
+
+impl Hub {
+    /// Take up the history saved in `path` by an earlier run, the last `keep` messages of
+    /// each room. Returns how many. A missing file is no history; a damaged one is an error.
+    fn load_history(&self, path: &Path) -> std::io::Result<usize> {
+        let saved: Vec<ChatMessage> = match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{}: {e}", path.display())))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = 1;
+        for msg in saved {
+            // Rooms that no longer exist are let go.
+            let Some(r) = room(&msg.room) else { continue };
+            next = next.max(msg.id + 1);
+            let kept = history.entry(r).or_default();
+            kept.push_back(msg);
+            while kept.len() > self.keep {
+                kept.pop_front();
+            }
+        }
+        self.next_id.fetch_max(next, Ordering::Relaxed);
+        Ok(history.values().map(VecDeque::len).sum())
+    }
+
+    /// Save the history to `path`, if anything's been said since it was last saved.
+    fn save_history(&self, path: &Path) {
+        if !self.unsaved.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let saved = serde_json::to_vec(&self.history()).map_err(std::io::Error::other).and_then(|bytes| {
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(&tmp, bytes)?;
+            std::fs::rename(&tmp, path)
+        });
+        if let Err(e) = saved {
+            self.unsaved.store(true, Ordering::Release);
+            log!("can't save the chat history to {}: {e}", path.display());
+        }
+    }
+}
+
+/// How often the history is saved while messages come in: what a crash could lose.
+const SAVE_EVERY: Duration = Duration::from_secs(5);
+
+/// The folder the server keeps its files in (QSOX_CHAT_DATA).
+fn data_dir() -> PathBuf {
+    std::env::var("QSOX_CHAT_DATA").unwrap_or_else(|_| "data".into()).into()
+}
+
+/// Until the server is told to stop: Ctrl+C, or SIGTERM from `docker stop` or systemd.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 fn json(msg: &ToClient) -> String {
@@ -577,7 +647,7 @@ fn env_number(name: &str, default: usize) -> usize {
 }
 
 fn registry() -> Registry {
-    let dir = std::env::var("QSOX_CHAT_DATA").unwrap_or_else(|_| "data".into());
+    let dir = data_dir();
     let approval = !std::env::var("QSOX_CHAT_APPROVAL").is_ok_and(|v| v.trim().eq_ignore_ascii_case("auto"));
     Registry::new(dir, approval)
 }
@@ -696,12 +766,29 @@ async fn serve() {
         registry,
     );
     hub.notifier = Notifier::from_env().map(Arc::new);
+    // The history, kept through restarts unless QSOX_CHAT_SAVE_HISTORY is 0.
+    let save = std::env::var("QSOX_CHAT_SAVE_HISTORY").map_or(true, |v| !matches!(v.trim(), "0" | "false" | "no"));
+    let history_path = save.then(|| data_dir().join("history.json"));
+    if let Some(path) = &history_path {
+        match hub.load_history(path) {
+            Ok(0) => {}
+            Ok(n) => log!("{n} message{} of history from {}", if n == 1 { "" } else { "s" }, path.display()),
+            // Not fatal: the chat goes on, and the damaged file is kept to look at.
+            Err(e) => {
+                let aside = path.with_extension("json.damaged");
+                let _ = std::fs::rename(path, &aside);
+                log!("can't read the chat history ({e}): starting without it; the file is now {}", aside.display());
+            }
+        }
+    }
     match &hub.notifier {
         Some(n) if approval => log!("emails about callsigns waiting for approval go to {}", n.to()),
         Some(_) => log!("email is set up, but new callsigns don't wait for approval, so none is sent"),
         None => {}
     }
     let hub = Arc::new(hub);
+    // Saves the history; the router has the hub itself.
+    let saver = Arc::clone(&hub);
     let app = Router::new()
         .route("/ws", get(ws))
         .route("/health", get(|| async { "ok" }))
@@ -711,17 +798,62 @@ async fn serve() {
         if trust { "yes" } else { "no" },
         if approval { "wait for approval" } else { "in at once" }
     );
+    if let Some(path) = history_path.clone() {
+        let hub = Arc::clone(&saver);
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(SAVE_EVERY);
+            loop {
+                every.tick().await;
+                let (hub, path) = (Arc::clone(&hub), path.clone());
+                let _ = tokio::task::spawn_blocking(move || hub.save_history(&path)).await;
+            }
+        });
+    }
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(stop_signal())
         .await
-        .unwrap();
+        .unwrap_or_else(|e| fail(format!("The chat server stopped: {e}")));
+    // Whatever was said since the last save.
+    if let Some(path) = &history_path {
+        saver.save_history(path);
+    }
+    log!("QSOXchange chat stopped");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_is_kept_through_a_restart() {
+        let dir = std::env::temp_dir().join(format!("qsox-chat-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.json");
+        let _ = std::fs::remove_file(&path);
+        let before = Hub::new(2, 10, 5, 10);
+        before.save_history(&path);
+        assert!(!path.exists(), "nothing said, nothing saved");
+        for text in ["one", "two", "three"] {
+            before.post("dx", "VK2YI", text.into());
+        }
+        before.post("general", "VK2TST", "hello".into());
+        before.save_history(&path);
+
+        // A new run: the last 2 of each room, and new messages numbered after them.
+        let after = Hub::new(2, 10, 5, 10);
+        assert_eq!(after.load_history(&path).unwrap(), 3);
+        let texts: Vec<String> = after.history().into_iter().map(|m| m.text).collect();
+        assert_eq!(texts, ["two", "three", "hello"]);
+        after.post("dx", "VK2YI", "four".into());
+        let last = after.history().into_iter().last().unwrap();
+        assert_eq!((last.id, last.text.as_str()), (5, "four"));
+
+        // No file: no history. A damaged one: an error.
+        assert_eq!(Hub::new(2, 10, 5, 10).load_history(&dir.join("none.json")).unwrap(), 0);
+        std::fs::write(&path, "[{ half").unwrap();
+        assert!(Hub::new(2, 10, 5, 10).load_history(&path).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn checks_callsigns() {

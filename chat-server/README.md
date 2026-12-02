@@ -2,8 +2,8 @@
 
 The chat that QSOXchange connects to: four rooms (General, DX, HF, VHF/UHF)
 where stations running QSOXchange talk, with who's online. One small program,
-no database: the last 200 messages in each room are kept in memory, so they're
-gone when it restarts.
+no database: the last 200 messages in each room are kept, in a file in its data folder,
+so they're still there after a restart or an update.
 
 A callsign belongs to the first station that signs in with it: the server gives that
 station's QSOXchange a secret key, and from then on the callsign only signs in with that
@@ -33,8 +33,8 @@ docker run -d --name qsoxchange-chat --restart unless-stopped \
   -p 127.0.0.1:8080:8080 qsoxchange-chat
 ```
 
-The `-v` volume keeps the callsign registrations when the container is replaced; it's the
-only place the server writes.
+The `-v` volume keeps the callsign registrations and the rooms' recent messages when the
+container is replaced; it's the only place the server writes.
 
 To update (and pick up the base image's security fixes, worth doing monthly), build
 again and replace the container: `docker rm -f qsoxchange-chat`, then the `run` above.
@@ -47,7 +47,8 @@ again and replace the container: `docker rm -f qsoxchange-chat`, then the `run` 
 | `QSOX_CHAT_MAX_PER_IP` | `5`         | Connections from one address at once |
 | `QSOX_CHAT_CONNECTS_PER_MINUTE` | `10` | New connections from one address in a minute |
 | `QSOX_CHAT_APPROVAL` | `manual`      | `manual`: new callsigns wait for your approval. `auto`: they're in at once (still kept for the first station to claim them) |
-| `QSOX_CHAT_DATA`    | `/data` (Docker), `./data` | Folder for the callsign registrations |
+| `QSOX_CHAT_DATA`    | `/data` (Docker), `./data` | Folder for the callsign registrations and the history |
+| `QSOX_CHAT_SAVE_HISTORY` | `1`       | Keep the rooms' recent messages through restarts, in `history.json`. `0`: kept in memory only, gone when the server stops |
 | `QSOX_CHAT_TRUST_PROXY` | `1`        | Take the station's address from the proxy's `X-Forwarded-For`. Set `0` if the server is ever reached without the proxy, or the header could be forged to dodge the limits |
 
 Pass them to Docker with `-e`, e.g. `-e QSOX_CHAT_MAX_PER_IP=3`.
@@ -136,6 +137,10 @@ The server logs who connects and leaves (address and callsign), connections refu
 stations slowed down for sending too much, never what's said: `docker logs qsoxchange-chat`
 (add `-t` for the times). They're what to look at when someone misbehaves; the `--log-opt`
 settings above keep the last 30 MB.
+
+What's said is in `history.json` in the volume (the last 200 messages of each room, as every
+station joining is shown them), saved every few seconds and when the server stops. A file
+that can't be read is set aside as `history.json.damaged` and the chat starts empty.
 
 ## Put it behind HTTPS
 

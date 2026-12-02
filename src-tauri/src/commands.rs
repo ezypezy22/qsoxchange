@@ -1585,6 +1585,19 @@ pub fn cabrillo_text(state: State<AppState>) -> CmdResult<String> {
     })
 }
 
+/// What the Cabrillo check finds in the open log: errors to fix before sending it, and
+/// warnings worth a look.
+#[tauri::command(async)]
+pub fn cabrillo_check(state: State<AppState>) -> CmdResult<Vec<cabrillo::Finding>> {
+    with_log(&state, |log| {
+        if log.def.general {
+            return Err("General logs have no contest entry to export".into());
+        }
+        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &state.cty.guard());
+        Ok(cabrillo::check(&log.def, &log.setup, &log.qsos, &eval.results))
+    })
+}
+
 #[tauri::command(async)]
 pub fn export_cabrillo(state: State<AppState>, path: String) -> CmdResult<()> {
     let text = cabrillo_text(state)?;

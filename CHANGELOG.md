@@ -9,6 +9,21 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.3] - 2026-12-02
+
+### Added
+
+- **A Cabrillo check.** Cabrillo… checks the log before you save it, and lists what it finds at the top: errors to fix first (no callsign, a category not chosen or not one of the contest's, a mode the contest doesn't have, a callsign that doesn't look like one, no contacts) and warnings worth a look (contacts that won't count or have an exchange problem, contacts out of time order, a serial number sent twice, dupes, no email or name, a multi-operator entry with no operators). Click a contact in the list to edit it. With errors, Save as… becomes Save anyway….
+
+### Changed
+
+- The chat server keeps the rooms' recent messages through a restart or an update, in `history.json` in its data volume (`QSOX_CHAT_SAVE_HISTORY=0` to keep them in memory only), and stops cleanly on `docker stop`.
+- The chat server's admin commands can be typed as `qsoxchat list`, `qsoxchat approve VK2ABC` and so on, with its `qsoxchat` script installed on the server; `reset` is now `remove`. Run without a command while the server is already running, it says so and lists the commands.
+
+### Fixed
+
+- The chat no longer gets stuck on "Connecting…" (26.12.2): waiting for approval, it asked the server again at once instead of every 30 seconds, ran into the server's limit of connections a minute, and stopped trying for a while.
+
 ## [26.12.2] - 2026-12-02
 
 ### Changed

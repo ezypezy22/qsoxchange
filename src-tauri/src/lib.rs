@@ -149,6 +149,7 @@ pub fn run() {
             commands::delete_qso,
             commands::delete_qsos,
             commands::cabrillo_text,
+            commands::cabrillo_check,
             commands::export_cabrillo,
             commands::export_adif,
             commands::import_adif,
