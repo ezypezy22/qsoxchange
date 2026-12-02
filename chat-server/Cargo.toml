@@ -12,3 +12,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync",
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures-util = "0.3"
+getrandom = "0.3"
+sha2 = "0.10"
+# Email to the operator. rustls with built-in root certificates: the slim image has no system ones.
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots", "hostname"] }

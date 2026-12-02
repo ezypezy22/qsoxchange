@@ -1009,6 +1009,10 @@ export const api = {
   /** Stop playing (unkeying the radio) or recording. */
   keyerStop: () => invoke<void>("keyer_stop"),
   wsjtxStatus: () => invoke<WsjtxStatus>("wsjtx_status"),
+  /** The key a chat server gave this callsign when it registered it, if any. */
+  chatKey: (server: string, call: string) => invoke<string | null>("chat_key", { server, call }),
+  /** Keep (or, with null, forget) the key a chat server gave this callsign. */
+  chatKeySet: (server: string, call: string, key: string | null) => invoke<void>("chat_key_set", { server, call, key }),
   /** Where TQSL is (from `path`, or the usual places), or null if it isn't. */
   lotwTqsl: (path: string) => invoke<string | null>("lotw_tqsl", { path }),
   /** Mark the contacts LoTW has confirmed as confirmed. */

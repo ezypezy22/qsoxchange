@@ -621,9 +621,11 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 }
 
 #[tauri::command(async)]
-pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> CmdResult<()> {
+pub fn save_settings(app: AppHandle, state: State<AppState>, mut settings: Settings) -> CmdResult<()> {
     // New settings, perhaps a new token: Club Log may be tried again.
     clublog::reset_refused();
+    // The chat keys are the chat's to change: a page holding older settings can't undo them.
+    settings.chat.keys = state.settings.guard().chat.keys.clone();
     settings.save(&state.settings_path)?;
     let old = std::mem::replace(&mut *state.settings.guard(), settings.clone());
     if old.keyer.cw != settings.keyer.cw {
@@ -721,6 +723,25 @@ pub fn backup_status(
     let path = state.database.guard().as_ref().map(|d| d.path().to_path_buf())?;
     let cfg = config.unwrap_or_else(|| state.settings.guard().backup.clone());
     Some(crate::backup::status(&cfg, &path))
+}
+
+/// The key `server` gave `call`, if it has given one.
+#[tauri::command]
+pub fn chat_key(state: State<AppState>, server: String, call: String) -> Option<String> {
+    let name = crate::settings::ChatConfig::key_name(&server, &call);
+    state.settings.guard().chat.keys.get(&name).cloned()
+}
+
+/// Keep the key `server` gave `call` when it registered it (or forget it, with none).
+#[tauri::command]
+pub fn chat_key_set(state: State<AppState>, server: String, call: String, key: Option<String>) -> CmdResult<()> {
+    let name = crate::settings::ChatConfig::key_name(&server, &call);
+    let mut settings = state.settings.guard();
+    match key.filter(|k| !k.trim().is_empty()) {
+        Some(k) => settings.chat.keys.insert(name, k.trim().to_string()),
+        None => settings.chat.keys.remove(&name),
+    };
+    settings.save(&state.settings_path)
 }
 
 /// Whether QSOXchange is listening for WSJT-X, and what it last heard.

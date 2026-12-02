@@ -10,15 +10,35 @@
 //! - `QSOX_CHAT_ADDR`: where to listen (default `0.0.0.0:8080`). Put it behind
 //!   a TLS proxy (Caddy, nginx) so clients connect with `wss://`.
 //! - `QSOX_CHAT_HISTORY`: messages kept per room (default 200).
+//! - `QSOX_CHAT_MAX_CONNECTIONS`: stations connected at once (default 500).
+//! - `QSOX_CHAT_MAX_PER_IP`: connections from one address at once (default 5).
+//! - `QSOX_CHAT_CONNECTS_PER_MINUTE`: new connections from one address in a minute (default 10).
+//! - `QSOX_CHAT_TRUST_PROXY`: take the station's address from the proxy's `X-Forwarded-For`
+//!   (default on; turn off with `0` if the server is ever reached without the proxy, or the
+//!   header could be forged to dodge the limits).
+//! - `QSOX_CHAT_DATA`: the folder for the callsign registrations (default `./data`).
+//! - `QSOX_CHAT_APPROVAL`: `manual` (default), new callsigns wait for the operator's
+//!   approval; `auto`, they're in at once, still kept for the first station that claims them.
+//!
+//! Admin commands, the same program with arguments: `list`, `approve CALL`, `reset CALL`,
+//! `block CALL` (in Docker: `docker exec qsoxchange-chat qsoxchange-chat list`).
+
+mod notify;
+mod stations;
+
+use notify::Notifier;
+use stations::{Outcome, Registry};
 
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -38,6 +58,37 @@ const MAX_FRAME: usize = 4096;
 /// Stations connected at once, unless `QSOX_CHAT_MAX_CONNECTIONS` says otherwise: past this,
 /// new connections are refused, so a flood can't use up a small server.
 const DEFAULT_MAX_CONNECTIONS: usize = 500;
+/// Connections from one address at once, so one computer can't fill every place.
+const DEFAULT_MAX_PER_IP: usize = 5;
+/// New connections from one address in a minute: each is sent the history, so a loop of
+/// reconnects would otherwise cost the server a lot of sending.
+const DEFAULT_CONNECTS_PER_MINUTE: usize = 10;
+/// Messages from one address, over all its connections, in `BURST_WINDOW`.
+const IP_BURST: usize = 8;
+/// A connection that hasn't been heard from in this long (it's pinged every 30 s, and
+/// answers by itself while it's there) is gone, and its place is given back.
+const SILENT_LIMIT: Duration = Duration::from_secs(75);
+
+/// What one address is doing: its open connections, and its recent connects and messages.
+#[derive(Default)]
+struct IpUse {
+    open: usize,
+    connects: VecDeque<Instant>,
+    said: VecDeque<Instant>,
+}
+
+/// Drop the times older than `window` from the front of `times`.
+fn prune(times: &mut VecDeque<Instant>, now: Instant, window: Duration) {
+    while times.front().is_some_and(|t| now.duration_since(*t) > window) {
+        times.pop_front();
+    }
+}
+
+/// Log a line (connections, refusals and limits; never what's said). Docker or systemd
+/// adds the time.
+macro_rules! log {
+    ($($arg:tt)*) => { eprintln!($($arg)*) };
+}
 
 #[derive(Clone, Serialize)]
 struct ChatMessage {
@@ -63,12 +114,25 @@ enum ToClient<'a> {
         rooms: Vec<Room>,
         history: Vec<ChatMessage>,
         online: Vec<String>,
+        /// The station's key, when this sign-in registered its callsign: it keeps it and
+        /// signs in with it from then on.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
+    /// Registered, but waiting for the operator's approval; the connection then closes.
+    Pending {
+        you: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
     },
     Message(ChatMessage),
     Online {
         calls: Vec<String>,
     },
     Error {
+        /// What went wrong, for the app to act on: `taken`, `blocked`, `full`,
+        /// `unavailable`, `callsign` or `slow`.
+        code: &'a str,
         text: &'a str,
     },
 }
@@ -76,9 +140,17 @@ enum ToClient<'a> {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum FromClient {
-    Hello { call: String },
+    Hello {
+        call: String,
+        /// The key this station was given when it registered its callsign.
+        #[serde(default)]
+        key: Option<String>,
+    },
     Say { room: String, text: String },
 }
+
+/// Longest key accepted from a station (they're 64 hex characters).
+const MAX_KEY: usize = 128;
 
 struct Hub {
     history: Mutex<HashMap<&'static str, VecDeque<ChatMessage>>>,
@@ -91,9 +163,100 @@ struct Hub {
     active: AtomicUsize,
     /// Every message and presence change, as JSON, to every connection.
     events: broadcast::Sender<Arc<String>>,
+    /// Each address's use, for the limits per address.
+    ips: Mutex<HashMap<IpAddr, IpUse>>,
+    max_per_ip: usize,
+    connects_per_minute: usize,
+    /// Which station may use which callsign.
+    registry: Arc<Registry>,
+    /// Emails the operator about callsigns waiting for approval, when set up.
+    notifier: Option<Arc<Notifier>>,
 }
 
 impl Hub {
+    /// A hub for tests, whose registrations aren't used.
+    #[cfg(test)]
+    fn new(keep: usize, max_connections: usize, max_per_ip: usize, connects_per_minute: usize) -> Hub {
+        Hub::with_registry(
+            keep,
+            max_connections,
+            max_per_ip,
+            connects_per_minute,
+            Registry::new(std::env::temp_dir().join("qsox-chat-unused"), false),
+        )
+    }
+
+    fn with_registry(
+        keep: usize,
+        max_connections: usize,
+        max_per_ip: usize,
+        connects_per_minute: usize,
+        registry: Registry,
+    ) -> Hub {
+        Hub {
+            registry: Arc::new(registry),
+            notifier: None,
+            history: Mutex::new(HashMap::new()),
+            online: Mutex::new(BTreeMap::new()),
+            next_id: AtomicU64::new(1),
+            keep,
+            max_connections,
+            active: AtomicUsize::new(0),
+            events: broadcast::channel(256).0,
+            ips: Mutex::new(HashMap::new()),
+            max_per_ip,
+            connects_per_minute,
+        }
+    }
+
+    /// Let `ip` open a connection, if it's within its limits.
+    fn admit(&self, ip: IpAddr) -> Result<(), &'static str> {
+        let now = Instant::now();
+        let mut ips = self.ips.lock().unwrap_or_else(|e| e.into_inner());
+        // Forget addresses with nothing open and nothing recent, so the table can't grow without end.
+        if ips.len() > 10_000 {
+            ips.retain(|_, u| {
+                prune(&mut u.connects, now, Duration::from_secs(60));
+                prune(&mut u.said, now, BURST_WINDOW);
+                u.open > 0 || !u.connects.is_empty() || !u.said.is_empty()
+            });
+        }
+        let used = ips.entry(ip).or_default();
+        prune(&mut used.connects, now, Duration::from_secs(60));
+        if used.connects.len() >= self.connects_per_minute {
+            return Err("Too many connections from your address: wait a minute and try again");
+        }
+        if used.open >= self.max_per_ip {
+            return Err("Too many connections from your address at once");
+        }
+        used.connects.push_back(now);
+        used.open += 1;
+        Ok(())
+    }
+
+    /// A connection from `ip` has closed.
+    fn release(&self, ip: IpAddr) {
+        let mut ips = self.ips.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(used) = ips.get_mut(&ip) {
+            used.open = used.open.saturating_sub(1);
+            if used.open == 0 && used.connects.is_empty() && used.said.is_empty() {
+                ips.remove(&ip);
+            }
+        }
+    }
+
+    /// Whether `ip` may send another message now, over all its connections.
+    fn may_say(&self, ip: IpAddr) -> bool {
+        let now = Instant::now();
+        let mut ips = self.ips.lock().unwrap_or_else(|e| e.into_inner());
+        let used = ips.entry(ip).or_default();
+        prune(&mut used.said, now, BURST_WINDOW);
+        if used.said.len() >= IP_BURST {
+            return false;
+        }
+        used.said.push_back(now);
+        true
+    }
     fn online_calls(&self) -> Vec<String> {
         let mut calls: Vec<String> = self.online.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
         calls.sort();
@@ -148,62 +311,126 @@ fn callsign(raw: &str) -> Option<String> {
     ok.then_some(call)
 }
 
-/// Message text with control characters removed, or None if nothing's left.
+/// Unicode's invisible formatting characters (category Cf): direction overrides that make
+/// text show differently from what it says, zero-width spaces and joiners, and tags.
+fn is_format(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
+/// Message text with control and invisible formatting characters removed, or None if
+/// nothing's left.
 fn clean(text: &str) -> Option<String> {
-    let text: String = text.chars().filter(|c| !c.is_control()).take(MAX_TEXT).collect();
+    let text: String = text.chars().filter(|c| !c.is_control() && !is_format(*c)).take(MAX_TEXT).collect();
     let text = text.trim().to_string();
     (!text.is_empty()).then_some(text)
+}
+
+/// The station's address: the one the proxy (Caddy) puts last in `X-Forwarded-For` when
+/// it's trusted, else the connection's own.
+fn client_ip(headers: &HeaderMap, peer: SocketAddr, trust_proxy: bool) -> IpAddr {
+    if trust_proxy
+        && let Some(ip) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit(',').next())
+            .and_then(|v| v.trim().parse::<IpAddr>().ok())
+    {
+        return ip;
+    }
+    peer.ip()
 }
 
 fn room(id: &str) -> Option<&'static str> {
     ROOMS.iter().map(|(r, _)| *r).find(|r| *r == id)
 }
 
-/// One of the connections the server allows: given back when it's dropped.
-struct Slot(Arc<Hub>);
+/// One of the connections the server allows, from one address: given back when it's dropped.
+struct Slot(Arc<Hub>, IpAddr);
 
 impl Slot {
-    fn take(hub: &Arc<Hub>) -> Option<Slot> {
+    fn take(hub: &Arc<Hub>, ip: IpAddr) -> Result<Slot, (StatusCode, &'static str)> {
         if hub.active.fetch_add(1, Ordering::AcqRel) >= hub.max_connections {
             hub.active.fetch_sub(1, Ordering::AcqRel);
-            return None;
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "The chat is full: try again later"));
         }
-        Some(Slot(Arc::clone(hub)))
+        if let Err(why) = hub.admit(ip) {
+            hub.active.fetch_sub(1, Ordering::AcqRel);
+            return Err((StatusCode::TOO_MANY_REQUESTS, why));
+        }
+        Ok(Slot(Arc::clone(hub), ip))
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
+        self.0.release(self.1);
         self.0.active.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
-async fn ws(upgrade: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> axum::response::Response {
-    let Some(slot) = Slot::take(&hub) else {
-        return (axum::http::StatusCode::SERVICE_UNAVAILABLE, "The chat is full: try again later").into_response();
+/// Whether to believe the proxy's `X-Forwarded-For` (QSOX_CHAT_TRUST_PROXY, default on).
+static TRUST_PROXY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+async fn ws(
+    upgrade: WebSocketUpgrade,
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    let ip = client_ip(&headers, peer, *TRUST_PROXY.get().unwrap_or(&true));
+    let slot = match Slot::take(&hub, ip) {
+        Ok(slot) => slot,
+        Err((status, why)) => {
+            log!("refused {ip}: {why}");
+            return (status, why).into_response();
+        }
     };
     upgrade
         .max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .on_upgrade(move |socket| async move {
             let _slot = slot;
-            session(socket, hub).await
+            session(socket, hub, ip).await
         })
 }
 
 static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
 
-async fn session(socket: WebSocket, hub: Arc<Hub>) {
+async fn session(socket: WebSocket, hub: Arc<Hub>, ip: IpAddr) {
     let (mut tx, mut rx) = socket.split();
-    let error = |text: &str| Message::Text(json(&ToClient::Error { text }).into());
+    let error = |code: &str, text: &str| Message::Text(json(&ToClient::Error { code, text }).into());
 
-    // The station says who it is first.
-    let call = match tokio::time::timeout(HELLO_WAIT, rx.next()).await {
+    // The station says who it is first, with its key once it has one.
+    let (call, key) = match tokio::time::timeout(HELLO_WAIT, rx.next()).await {
         Ok(Some(Ok(Message::Text(t)))) => match serde_json::from_str::<FromClient>(&t) {
-            Ok(FromClient::Hello { call }) => match callsign(&call) {
-                Some(c) => c,
+            Ok(FromClient::Hello { call, key }) => match callsign(&call) {
+                Some(c) => (c, key.filter(|k| !k.is_empty() && k.len() <= MAX_KEY)),
                 None => {
-                    let _ = tx.send(error("That doesn't look like a callsign")).await;
+                    log!("refused {ip}: not a callsign");
+                    let _ = tx.send(error("callsign", "That doesn't look like a callsign")).await;
                     return;
                 }
             },
@@ -212,7 +439,67 @@ async fn session(socket: WebSocket, hub: Arc<Hub>) {
         _ => return,
     };
 
+    // Is this station the one the callsign belongs to?
+    let registry = Arc::clone(&hub.registry);
+    let (c, k, from) = (call.clone(), key.clone(), ip.to_string());
+    let outcome = tokio::task::spawn_blocking(move || registry.sign_in(&c, k.as_deref(), &from))
+        .await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    let new_key = match outcome {
+        Ok(Outcome::Welcome(new_key)) => new_key,
+        Ok(Outcome::Resent { key, approved: true }) => {
+            log!("resent {ip} {call}: a new key, the first never used");
+            Some(key)
+        }
+        Ok(outcome @ (Outcome::Pending(_) | Outcome::Resent { approved: false, .. })) => {
+            let new_key = match outcome {
+                Outcome::Pending(Some(key)) => {
+                    // Logged and emailed once, when the callsign is first registered, not each
+                    // time the station asks again.
+                    log!("pending {ip} {call}: approve with: docker exec qsoxchange-chat qsoxchange-chat approve {call}");
+                    if let Some(n) = hub.notifier.clone() {
+                        let (c, from) = (call.clone(), ip.to_string());
+                        tokio::spawn(async move { n.pending(&c, &from).await });
+                    }
+                    Some(key)
+                }
+                Outcome::Resent { key, .. } => {
+                    log!("resent {ip} {call}: a new key, the first never used; still waiting for approval");
+                    Some(key)
+                }
+                _ => None,
+            };
+            let _ = tx.send(Message::Text(json(&ToClient::Pending { you: &call, key: new_key }).into())).await;
+            return;
+        }
+        Ok(Outcome::Taken) => {
+            log!("refused {ip} {call}: registered to another station");
+            let text = format!(
+                "{call} is registered to another computer. If it's yours, ask the chat's operator to reset it."
+            );
+            let _ = tx.send(error("taken", &text)).await;
+            return;
+        }
+        Ok(Outcome::Blocked) => {
+            log!("refused {ip} {call}: blocked");
+            let _ = tx.send(error("blocked", "This callsign can't use the chat")).await;
+            return;
+        }
+        Ok(Outcome::Full) => {
+            log!("refused {ip} {call}: too many callsigns waiting for approval");
+            let _ = tx.send(error("full", "Too many stations are waiting to join: try again later")).await;
+            return;
+        }
+        Err(e) => {
+            log!("refused {ip} {call}: can't read the registrations: {e}");
+            let _ = tx.send(error("unavailable", "The chat can't check callsigns just now: try again later")).await;
+            return;
+        }
+    };
+
     let conn = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
+    let started = Instant::now();
+    log!("connect {ip} {call}{}", if new_key.is_some() { " (registered)" } else { "" });
     let mut events = hub.events.subscribe();
     hub.online.lock().unwrap_or_else(|e| e.into_inner()).insert(conn, call.clone());
     let welcome = ToClient::Welcome {
@@ -220,6 +507,7 @@ async fn session(socket: WebSocket, hub: Arc<Hub>) {
         rooms: ROOMS.iter().map(|&(id, name)| Room { id, name }).collect(),
         history: hub.history(),
         online: hub.online_calls(),
+        key: new_key,
     };
     if tx.send(Message::Text(json(&welcome).into())).await.is_err() {
         hub.online.lock().unwrap_or_else(|e| e.into_inner()).remove(&conn);
@@ -229,6 +517,9 @@ async fn session(socket: WebSocket, hub: Arc<Hub>) {
 
     let mut recent: VecDeque<Instant> = VecDeque::new();
     let mut ping = tokio::time::interval(Duration::from_secs(30));
+    // Anything from the station (its answer to a ping included) shows it's still there.
+    let mut heard = Instant::now();
+    let mut slowed = false;
     loop {
         tokio::select! {
             event = events.recv() => match event {
@@ -243,23 +534,32 @@ async fn session(socket: WebSocket, hub: Arc<Hub>) {
             },
             incoming = rx.next() => match incoming {
                 Some(Ok(Message::Text(t))) => {
+                    heard = Instant::now();
                     let Ok(FromClient::Say { room: r, text }) = serde_json::from_str::<FromClient>(&t) else { continue };
                     let (Some(r), Some(text)) = (room(&r), clean(&text)) else { continue };
                     let now = Instant::now();
-                    while recent.front().is_some_and(|t| now.duration_since(*t) > BURST_WINDOW) {
-                        recent.pop_front();
-                    }
-                    if recent.len() >= BURST {
-                        let _ = tx.send(error("Slow down: too many messages")).await;
+                    prune(&mut recent, now, BURST_WINDOW);
+                    // Both this connection's limit and its address's, over all its connections.
+                    if recent.len() >= BURST || !hub.may_say(ip) {
+                        if !slowed {
+                            log!("rate-limited {ip} {call}");
+                            slowed = true;
+                        }
+                        let _ = tx.send(error("slow", "Slow down: too many messages")).await;
                         continue;
                     }
+                    slowed = false;
                     recent.push_back(now);
                     hub.post(r, &call, text);
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => heard = Instant::now(),
             },
             _ = ping.tick() => {
+                if heard.elapsed() > SILENT_LIMIT {
+                    log!("dropped {ip} {call}: not heard from in {} s", heard.elapsed().as_secs());
+                    break;
+                }
                 if tx.send(Message::Ping(Vec::new().into())).await.is_err() {
                     break;
                 }
@@ -268,28 +568,113 @@ async fn session(socket: WebSocket, hub: Arc<Hub>) {
     }
     hub.online.lock().unwrap_or_else(|e| e.into_inner()).remove(&conn);
     hub.announce_online();
+    log!("disconnect {ip} {call} after {} s", started.elapsed().as_secs());
 }
 
-#[tokio::main]
-async fn main() {
+fn env_number(name: &str, default: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+}
+
+fn registry() -> Registry {
+    let dir = std::env::var("QSOX_CHAT_DATA").unwrap_or_else(|_| "data".into());
+    let approval = !std::env::var("QSOX_CHAT_APPROVAL").is_ok_and(|v| v.trim().eq_ignore_ascii_case("auto"));
+    Registry::new(dir, approval)
+}
+
+/// The admin commands: `list`, `approve CALL`, `reset CALL`, `block CALL`.
+fn admin(args: &[String]) -> i32 {
+    let reg = registry();
+    let call = args.get(1).and_then(|c| callsign(c));
+    let done = |r: std::io::Result<bool>, what: &str, call: &str| match r {
+        Ok(true) => {
+            println!("{call} {what}");
+            0
+        }
+        Ok(false) => {
+            eprintln!("{call} isn't registered: `list` shows the callsigns that are");
+            1
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            2
+        }
+    };
+    match (args[0].as_str(), call) {
+        ("list", _) => match reg.list() {
+            Ok(all) if all.is_empty() => {
+                println!("No callsigns registered yet.");
+                0
+            }
+            Ok(all) => {
+                let when = |s: u64| {
+                    let days = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).saturating_sub(s) / 86_400;
+                    if days == 0 { "today".to_string() } else { format!("{days} d ago") }
+                };
+                println!("{:<12} {:<9} {:<12} {:<12} registered from", "CALLSIGN", "STATUS", "REGISTERED", "LAST SEEN");
+                for (call, s) in all {
+                    let status = format!("{:?}", s.status).to_lowercase();
+                    println!("{call:<12} {status:<9} {:<12} {:<12} {}", when(s.first_seen), when(s.last_seen), s.registered_from);
+                }
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                2
+            }
+        },
+        ("approve", Some(c)) => done(reg.approve(&c), "approved: it can chat now", &c),
+        ("reset", Some(c)) => done(reg.reset(&c), "reset: the next station to sign in with it registers it", &c),
+        ("block", Some(c)) => done(reg.block(&c), "blocked", &c),
+        _ => {
+            eprintln!("Usage: qsoxchange-chat [list | approve CALL | reset CALL | block CALL]");
+            2
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        std::process::exit(admin(&args));
+    }
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio").block_on(serve());
+}
+
+async fn serve() {
     let addr = std::env::var("QSOX_CHAT_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into());
-    let keep = std::env::var("QSOX_CHAT_HISTORY").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
-    let hub = Arc::new(Hub {
-        history: Mutex::new(HashMap::new()),
-        online: Mutex::new(BTreeMap::new()),
-        next_id: AtomicU64::new(1),
-        keep,
-        max_connections: std::env::var("QSOX_CHAT_MAX_CONNECTIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_MAX_CONNECTIONS),
-        active: AtomicUsize::new(0),
-        events: broadcast::channel(256).0,
-    });
+    let trust = std::env::var("QSOX_CHAT_TRUST_PROXY").map_or(true, |v| !matches!(v.trim(), "0" | "false" | "no"));
+    let _ = TRUST_PROXY.set(trust);
+    let registry = registry();
+    let approval = registry.approval;
+    // Fail now, not at the first sign-in, if the registrations can't be read or written.
+    if let Err(e) = registry.list() {
+        panic!("Can't use the registrations (QSOX_CHAT_DATA): {e}");
+    }
+    let mut hub = Hub::with_registry(
+        env_number("QSOX_CHAT_HISTORY", 200),
+        env_number("QSOX_CHAT_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS),
+        env_number("QSOX_CHAT_MAX_PER_IP", DEFAULT_MAX_PER_IP).max(1),
+        env_number("QSOX_CHAT_CONNECTS_PER_MINUTE", DEFAULT_CONNECTS_PER_MINUTE).max(1),
+        registry,
+    );
+    hub.notifier = Notifier::from_env().map(Arc::new);
+    match &hub.notifier {
+        Some(n) if approval => log!("emails about callsigns waiting for approval go to {}", n.to()),
+        Some(_) => log!("email is set up, but new callsigns don't wait for approval, so none is sent"),
+        None => {}
+    }
+    let hub = Arc::new(hub);
     let app = Router::new()
         .route("/ws", get(ws))
         .route("/health", get(|| async { "ok" }))
         .with_state(hub);
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| panic!("{addr}: {e}"));
-    eprintln!("QSOXchange chat listening on {addr}");
-    axum::serve(listener, app)
+    log!(
+        "QSOXchange chat listening on {addr} (addresses from the proxy: {}; new callsigns: {})",
+        if trust { "yes" } else { "no" },
+        if approval { "wait for approval" } else { "in at once" }
+    );
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -311,24 +696,68 @@ mod tests {
         assert_eq!(callsign("VK2YI<script>"), None);
     }
 
+    fn ip(last: u8) -> IpAddr {
+        IpAddr::from([203, 0, 113, last])
+    }
+
     #[test]
     fn refuses_connections_past_the_limit_and_frees_them_again() {
-        let hub = Arc::new(Hub {
-            history: Mutex::new(HashMap::new()),
-            online: Mutex::new(BTreeMap::new()),
-            next_id: AtomicU64::new(1),
-            keep: 10,
-            max_connections: 2,
-            active: AtomicUsize::new(0),
-            events: broadcast::channel(4).0,
-        });
-        let a = Slot::take(&hub).unwrap();
-        let _b = Slot::take(&hub).unwrap();
-        assert!(Slot::take(&hub).is_none());
+        let hub = Arc::new(Hub::new(10, 2, 5, 10));
+        let a = Slot::take(&hub, ip(1)).unwrap();
+        let _b = Slot::take(&hub, ip(2)).unwrap();
+        assert!(Slot::take(&hub, ip(3)).is_err());
         // A refused connection doesn't use up a place.
         assert_eq!(hub.active.load(Ordering::Acquire), 2);
         drop(a);
-        assert!(Slot::take(&hub).is_some());
+        assert!(Slot::take(&hub, ip(3)).is_ok());
+    }
+
+    #[test]
+    fn one_address_cant_fill_the_server() {
+        let hub = Arc::new(Hub::new(10, 100, 2, 10));
+        let a = Slot::take(&hub, ip(1)).unwrap();
+        let _b = Slot::take(&hub, ip(1)).unwrap();
+        let (status, _) = Slot::take(&hub, ip(1)).err().unwrap();
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        // Others still get in (that one closes again at once), and the refused one used up nothing.
+        assert!(Slot::take(&hub, ip(2)).is_ok());
+        assert_eq!(hub.active.load(Ordering::Acquire), 2);
+        drop(a);
+        assert!(Slot::take(&hub, ip(1)).is_ok());
+    }
+
+    #[test]
+    fn reconnecting_over_and_over_is_slowed() {
+        let hub = Arc::new(Hub::new(10, 100, 5, 3));
+        for _ in 0..3 {
+            drop(Slot::take(&hub, ip(1)).unwrap());
+        }
+        // Nothing open, but three connects in the last minute.
+        assert!(Slot::take(&hub, ip(1)).is_err());
+        assert!(Slot::take(&hub, ip(2)).is_ok());
+    }
+
+    #[test]
+    fn an_address_shares_one_message_limit() {
+        let hub = Hub::new(10, 100, 5, 10);
+        for _ in 0..IP_BURST {
+            assert!(hub.may_say(ip(1)));
+        }
+        assert!(!hub.may_say(ip(1)));
+        assert!(hub.may_say(ip(2)));
+    }
+
+    #[test]
+    fn address_from_the_proxy() {
+        let peer: SocketAddr = "172.17.0.1:40000".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        assert_eq!(client_ip(&headers, peer, true), peer.ip());
+        // Caddy adds the station's address last; anything before it the station may have sent itself.
+        headers.insert("x-forwarded-for", "10.9.9.9, 198.51.100.7".parse().unwrap());
+        assert_eq!(client_ip(&headers, peer, true), "198.51.100.7".parse::<IpAddr>().unwrap());
+        assert_eq!(client_ip(&headers, peer, false), peer.ip());
+        headers.insert("x-forwarded-for", "nonsense".parse().unwrap());
+        assert_eq!(client_ip(&headers, peer, true), peer.ip());
     }
 
     #[test]
@@ -336,5 +765,10 @@ mod tests {
         assert_eq!(clean("  hi\u{7}  there \n"), Some("hi  there".into()));
         assert_eq!(clean(" \n "), None);
         assert_eq!(clean(&"x".repeat(900)).unwrap().len(), MAX_TEXT);
+        // Direction overrides, zero-width spaces and the byte-order mark are dropped.
+        assert_eq!(clean("abc\u{202E}fed\u{200B}\u{FEFF}"), Some("abcfed".into()));
+        assert_eq!(clean("\u{2066}\u{200D}"), None);
+        // Ordinary accented and non-Latin text is kept.
+        assert_eq!(clean("Grüße 73 de JA1 こんにちは"), Some("Grüße 73 de JA1 こんにちは".into()));
     }
 }

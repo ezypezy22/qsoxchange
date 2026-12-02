@@ -164,6 +164,8 @@ pub fn run() {
             commands::wsjtx_status,
             commands::backup_now,
             commands::backup_status,
+            commands::chat_key,
+            commands::chat_key_set,
             commands::lotw_tqsl,
             commands::lotw_sync,
             commands::lotw_upload,

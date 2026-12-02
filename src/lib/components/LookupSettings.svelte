@@ -682,6 +682,11 @@
       You chat as {stationCall || "the callsign in your log setup"}. The chat shows in the side panels and can be popped
       out into its own window; click a callsign in it to put it on the entry line.
     </p>
+    <p class="hint">
+      The first time you join a server, it registers your callsign to this computer, so no one else can chat as you,
+      and the server's operator may need to approve it first: the chat says when it's waiting. To chat from another
+      computer, ask the operator to reset your callsign, then join from the new one.
+    </p>
     {/if}
     {#if section === "wsjtx"}
     <h3>WSJT-X</h3>

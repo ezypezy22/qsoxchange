@@ -27,6 +27,18 @@ pub struct ChatConfig {
     pub enabled: bool,
     /// The server's WebSocket address, e.g. wss://chat.example.org/ws.
     pub server: String,
+    /// The key each chat server gave this station's callsign when it registered it, by
+    /// `server|CALLSIGN`: what proves it's this station. Kept only here, in this private
+    /// file, and changed only by the chat (`chat_key_set`), never by saving settings.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub keys: std::collections::BTreeMap<String, String>,
+}
+
+impl ChatConfig {
+    /// Where a server's key for a callsign is kept.
+    pub fn key_name(server: &str, call: &str) -> String {
+        format!("{}|{}", server.trim().to_ascii_lowercase(), call.trim().to_ascii_uppercase())
+    }
 }
 
 /// App-wide preferences, kept separately from any one log.

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import PopOutButton from "./PopOutButton.svelte";
-  import type { ChatConfig, ChatMessage } from "$lib/api";
+  import { api, type ChatConfig, type ChatMessage } from "$lib/api";
 
   let {
     config,
@@ -26,7 +26,8 @@
   let messages = $state<ChatMessage[]>([]);
   let online = $state<string[]>([]);
   let me = $state("");
-  let status = $state<"off" | "connecting" | "on" | "error">("off");
+  /** `pending`: registered, waiting for the server's operator to approve the callsign. */
+  let status = $state<"off" | "connecting" | "on" | "pending" | "error">("off");
   let error = $state("");
   let draft = $state("");
   let room = $state(savedRoom());
@@ -68,12 +69,54 @@
       error = !config.enabled ? "" : !server ? "Set the chat server in Settings → Chat." : "Set your callsign in the log setup.";
       return;
     }
+    // Only wss://, which is encrypted; plain ws:// only to this computer, for trying a server out.
+    let url: URL;
+    try {
+      url = new URL(server);
+    } catch {
+      status = "error";
+      error = `${server} isn't a chat server address: it should look like wss://chat.example.org/ws`;
+      return;
+    }
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "wss:" && !(url.protocol === "ws:" && local)) {
+      status = "error";
+      error =
+        url.protocol === "ws:"
+          ? `${server} isn't encrypted: use wss:// (Settings → Chat)`
+          : `${server} isn't a chat server address: it should start with wss://`;
+      return;
+    }
     let closed = false;
     let wait = 2000;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** The server refused this callsign for good (registered to another station, or
+     * blocked): don't keep trying until the settings change. */
+    let refused = false;
+    /** Waiting for approval: ask again every 30 seconds. */
+    const PENDING_RETRY = 30_000;
 
-    const connect = () => {
+    /** Keep a key the server gave this callsign, so it signs in with it from now on. If it
+     * can't be kept, say so: the server only gives a lost key again for a few minutes. */
+    const keep = (key: unknown) => {
+      if (typeof key !== "string" || !key) return;
+      api.chatKeySet(server, station, key).catch((e) => {
+        if (closed) return;
+        status = "error";
+        refused = true;
+        error = `Couldn't save the key the chat server gave ${station} (${e}). Restart QSOXchange to try again; if it still fails, ask the chat's operator to reset ${station}.`;
+        clearTimeout(timer);
+        socket?.close();
+      });
+    };
+
+    const connect = async () => {
+      // A new try: an earlier connection's error no longer applies (but the wait for
+      // approval still shows while it asks again).
+      if (status !== "pending") error = "";
       status = "connecting";
+      const key = await api.chatKey(server, station).catch(() => null);
+      if (closed) return;
       let ws: WebSocket;
       try {
         ws = new WebSocket(server);
@@ -83,7 +126,7 @@
         return;
       }
       socket = ws;
-      ws.onopen = () => ws.send(JSON.stringify({ type: "hello", call: station }));
+      ws.onopen = () => ws.send(JSON.stringify({ type: "hello", call: station, ...(key ? { key } : {}) }));
       ws.onmessage = (e) => {
         let m: { type: string; [k: string]: unknown };
         try {
@@ -91,7 +134,13 @@
         } catch {
           return;
         }
-        if (m.type === "welcome") {
+        if (m.type === "pending") {
+          keep(m.key);
+          status = "pending";
+          error = `Waiting for the chat's operator to approve ${station}. Let them know you've asked; this checks again every 30 seconds.`;
+          wait = PENDING_RETRY;
+        } else if (m.type === "welcome") {
+          keep(m.key);
           status = "on";
           error = "";
           wait = 2000;
@@ -110,11 +159,20 @@
           online = m.calls as string[];
         } else if (m.type === "error") {
           error = m.text as string;
+          if (m.code === "taken" || m.code === "blocked" || m.code === "callsign") refused = true;
         }
       };
       ws.onclose = () => {
         if (socket === ws) socket = null;
         if (closed) return;
+        if (refused) {
+          status = "error";
+          return;
+        }
+        if (status === "pending") {
+          timer = setTimeout(connect, PENDING_RETRY);
+          return;
+        }
         status = "error";
         error ||= `Can't reach the chat server; trying again in ${Math.round(wait / 1000)} s`;
         timer = setTimeout(connect, wait);
@@ -161,7 +219,14 @@
   {#if rooms.length}
     <div class="rooms" role="tablist" aria-label="Chat rooms">
       {#each rooms as r (r.id)}
-        <button role="tab" aria-selected={r.id === room} class:on={r.id === room} onclick={() => pick(r.id)}>
+        <button
+          role="tab"
+          aria-selected={r.id === room}
+          class:on={r.id === room}
+          class:unread={r.id !== room && !!unread[r.id]}
+          onclick={() => pick(r.id)}
+          title={r.id !== room && unread[r.id] ? `${unread[r.id]} new in ${r.name}` : r.name}
+        >
           {r.name}{#if unread[r.id]}<i>{unread[r.id]}</i>{/if}
         </button>
       {/each}
@@ -274,6 +339,29 @@
   }
   .rooms button:focus-visible {
     outline: 2px solid var(--accent);
+  }
+  /* A room with messages you haven't seen pulses until you open it. */
+  .rooms button.unread {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    animation: room-pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes room-pulse {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+    }
+    50% {
+      box-shadow: 0 0 8px 2px color-mix(in srgb, var(--accent) 70%, transparent);
+      background: color-mix(in srgb, var(--accent) 38%, transparent);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rooms button.unread {
+      animation: none;
+      background: color-mix(in srgb, var(--accent) 35%, transparent);
+    }
   }
   .rooms i {
     margin-left: 4px;
