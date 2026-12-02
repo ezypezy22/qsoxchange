@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.5] - 2026-12-03
+
 ### Added
 
 - **Settings › Connections**: when the DX cluster, the Reverse Beacon Network, PSK Reporter and the chat connected, dropped or were refused, and why, since QSOXchange started, newest first. **Copy** puts it on the clipboard, for asking for help.
