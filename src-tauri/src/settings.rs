@@ -20,8 +20,11 @@ impl Default for CheckUpdates {
     }
 }
 
+/// The chat server a new install talks on, until it's changed.
+pub const DEFAULT_CHAT_SERVER: &str = "wss://chat.vk2yi.com:23755/ws";
+
 /// The QSOXchange chat server to talk on.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatConfig {
     pub enabled: bool,
@@ -32,6 +35,12 @@ pub struct ChatConfig {
     /// file, and changed only by the chat (`chat_key_set`), never by saving settings.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub keys: std::collections::BTreeMap<String, String>,
+}
+
+impl Default for ChatConfig {
+    fn default() -> Self {
+        ChatConfig { enabled: false, server: DEFAULT_CHAT_SERVER.into(), keys: Default::default() }
+    }
 }
 
 impl ChatConfig {
@@ -84,10 +93,16 @@ impl Settings {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Settings::default();
         };
-        serde_json::from_str(&text).unwrap_or_else(|_| {
+        let mut settings: Settings = serde_json::from_str(&text).unwrap_or_else(|_| {
             let _ = std::fs::copy(path, path.with_extension("json.bad"));
             Settings::default()
-        })
+        });
+        // No chat server is never what's wanted (settings saved before there was a default,
+        // or brought from OpenVKCL): the default it is.
+        if settings.chat.server.trim().is_empty() {
+            settings.chat.server = DEFAULT_CHAT_SERVER.into();
+        }
+        settings
     }
 
     /// Saved whole or not at all: written beside the file and moved into place, so a crash
@@ -129,6 +144,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("qsoxchange-settings-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_blank_chat_server_is_the_default() {
+        let dir = scratch("chat-default");
+        let path = dir.join("settings.json");
+        assert_eq!(Settings::load(&path).chat.server, DEFAULT_CHAT_SERVER);
+        std::fs::write(&path, r#"{"chat":{"enabled":true,"server":""}}"#).unwrap();
+        assert_eq!(Settings::load(&path).chat.server, DEFAULT_CHAT_SERVER);
+        // One that's been set is kept.
+        std::fs::write(&path, r#"{"chat":{"server":"wss://chat.example.org/ws"}}"#).unwrap();
+        assert_eq!(Settings::load(&path).chat.server, "wss://chat.example.org/ws");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -10,6 +10,7 @@
     type SettingsSection,
     type SettingsTab,
   } from "./LookupSettings.svelte";
+  import { DEFAULT_CHAT_SERVER } from "$lib/api";
   import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, ContestDef, LogSetup, LogView, LotwConfig, QrzConfig, Settings, WsjtxConfig } from "$lib/api";
 
   /** App-wide settings on the Lookups tab. */
@@ -98,7 +99,7 @@
           qrz: $state.snapshot(qrz) as QrzConfig,
           cluster: $state.snapshot(cluster) as ClusterConfig,
           clublog: { ...($state.snapshot(clublog) as ClubLogConfig), callsign: clublog.callsign.trim() || settings.station.callsign },
-          chat: { ...($state.snapshot(chat) as ChatConfig), server: chat.server.trim() },
+          chat: { ...($state.snapshot(chat) as ChatConfig), server: chat.server.trim() || DEFAULT_CHAT_SERVER },
           wsjtx: { ...($state.snapshot(wsjtx) as WsjtxConfig), address: wsjtx.address.trim() || "127.0.0.1", port: Number(wsjtx.port) || 2237 },
           backup: { ...($state.snapshot(backup) as BackupConfig), folder: backup.folder.trim(), keep: Math.max(1, Math.round(Number(backup.keep)) || 20) },
           lotw: {

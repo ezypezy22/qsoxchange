@@ -626,6 +626,10 @@ pub fn save_settings(app: AppHandle, state: State<AppState>, mut settings: Setti
     clublog::reset_refused();
     // The chat keys are the chat's to change: a page holding older settings can't undo them.
     settings.chat.keys = state.settings.guard().chat.keys.clone();
+    // A cleared chat server goes back to the default (turning chat off is the tick box).
+    if settings.chat.server.trim().is_empty() {
+        settings.chat.server = crate::settings::DEFAULT_CHAT_SERVER.into();
+    }
     settings.save(&state.settings_path)?;
     let old = std::mem::replace(&mut *state.settings.guard(), settings.clone());
     if old.keyer.cw != settings.keyer.cw {
@@ -1583,6 +1587,22 @@ pub fn cabrillo_text(state: State<AppState>) -> CmdResult<String> {
         let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &state.cty.guard());
         Ok(cabrillo::render(&log.def, &log.setup, &log.qsos, &eval.score, VERSION))
     })
+}
+
+/// What's happened to the connections lately (cluster, RBN, PSK Reporter, chat), oldest first.
+#[tauri::command]
+pub fn connection_log() -> Vec<crate::netlog::Entry> {
+    crate::netlog::entries()
+}
+
+/// Note what happened to a connection the page makes itself (the chat).
+#[tauri::command]
+pub fn connection_log_note(service: String, ok: bool, text: String) -> CmdResult<()> {
+    if service != "chat" {
+        return Err(format!("Not a connection the page makes: {service}"));
+    }
+    crate::netlog::note(&service, ok, text);
+    Ok(())
 }
 
 /// What the Cabrillo check finds in the open log: errors to fix before sending it, and

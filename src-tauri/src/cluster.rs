@@ -30,6 +30,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Log in anyway if the node hasn't asked for a callsign by then.
 const LOGIN_WAIT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(20);
+/// After the node refuses the login (the callsign is logged in elsewhere, say): long enough
+/// not to knock the other login off over and over, short enough to come back by itself.
+const RETRY_REFUSED: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -49,6 +52,8 @@ pub struct ClusterConfig {
     pub rbn: bool,
     /// Ask PSK Reporter (digital modes) which stations hear your callsign, for the map.
     pub psk: bool,
+    /// Clusters the operator has added to the list to choose from, as "host:port".
+    pub nodes: Vec<String>,
 }
 
 impl Default for ClusterConfig {
@@ -63,6 +68,7 @@ impl Default for ClusterConfig {
             hide_modes: Vec::new(),
             rbn: false,
             psk: false,
+            nodes: Vec::new(),
         }
     }
 }
@@ -249,6 +255,12 @@ impl Shared {
     fn publish(&self, status: ClusterStatus) {
         let mut cur = self.status.guard();
         if *cur != status {
+            match (&status.error, status.connected) {
+                (Some(e), _) => crate::netlog::note("cluster", false, e.clone()),
+                (None, true) => crate::netlog::note("cluster", true, format!("Connected to {}", status.node)),
+                (None, false) if cur.connected => crate::netlog::note("cluster", true, "Disconnected"),
+                _ => {}
+            }
             *cur = status.clone();
             let _ = self.app.emit(STATUS_EVENT, status);
         }
@@ -392,22 +404,19 @@ impl Cluster {
         let task = tauri::async_runtime::spawn(async move {
             let login = callsign::normalize(&login);
             loop {
-                let (error, again) = match session(&shared, &cfg, &login, &node, &mut rx).await {
+                let (error, wait) = match session(&shared, &cfg, &login, &node, &mut rx).await {
                     Ok(()) => continue,
-                    Err(End::Retry(e)) => (e, true),
-                    Err(End::Stop(e)) => (e, false),
+                    Err(End::Retry(e)) => (e, RETRY),
+                    // Refused (another program has the same callsign, say): trying again at
+                    // once would only knock that program off in turn, so wait a while.
+                    Err(End::Stop(e)) => (format!("{e}. Trying again in {} minutes.", RETRY_REFUSED.as_secs() / 60), RETRY_REFUSED),
                 };
                 shared.publish(ClusterStatus {
                     connected: false,
                     node: node.clone(),
                     error: Some(error),
                 });
-                // Something only the operator can change (another program has the same
-                // callsign): trying again would only knock that program off in turn.
-                if !again {
-                    return;
-                }
-                tokio::time::sleep(RETRY).await;
+                tokio::time::sleep(wait).await;
             }
         });
         *self.task.guard() = Some(task);

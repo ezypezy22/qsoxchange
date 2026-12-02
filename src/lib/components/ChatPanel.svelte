@@ -76,6 +76,7 @@
     } catch {
       status = "error";
       error = `${server} isn't a chat server address: it should look like wss://chat.example.org/ws`;
+      api.noteChat(false, error);
       return;
     }
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -85,6 +86,7 @@
         url.protocol === "ws:"
           ? `${server} isn't encrypted: use wss:// (Settings → Chat)`
           : `${server} isn't a chat server address: it should start with wss://`;
+      api.noteChat(false, error);
       return;
     }
     let closed = false;
@@ -105,6 +107,7 @@
         status = "error";
         refused = true;
         error = `Couldn't save the key the chat server gave ${station} (${e}). Restart QSOXchange to try again; if it still fails, ask the chat's operator to remove ${station}.`;
+        api.noteChat(false, error);
         clearTimeout(timer);
         socket?.close();
       });
@@ -139,6 +142,7 @@
           keep(m.key);
           status = "pending";
           error = `Waiting for the chat's operator to approve ${station}. Let them know you've asked; this checks again every 30 seconds.`;
+          api.noteChat(true, `${server}: ${station} is waiting for the operator's approval`);
           wait = PENDING_RETRY;
         } else if (m.type === "welcome") {
           keep(m.key);
@@ -146,6 +150,7 @@
           error = "";
           wait = 2000;
           me = m.you as string;
+          api.noteChat(true, `Connected to ${server} as ${me}`);
           rooms = m.rooms as Room[];
           messages = (m.history as ChatMessage[]).slice(-KEEP);
           online = m.online as string[];
@@ -160,6 +165,7 @@
           online = m.calls as string[];
         } else if (m.type === "error") {
           error = m.text as string;
+          api.noteChat(false, `${server} said: ${error}`);
           if (m.code === "taken" || m.code === "blocked" || m.code === "callsign") refused = true;
         }
       };
@@ -174,6 +180,8 @@
           timer = setTimeout(connect, PENDING_RETRY);
           return;
         }
+        if (status === "on") api.noteChat(false, `Lost the connection to ${server}`);
+        else if (!error) api.noteChat(false, `Can't reach ${server}`);
         status = "error";
         error ||= `Can't reach the chat server; trying again in ${Math.round(wait / 1000)} s`;
         timer = setTimeout(connect, wait);

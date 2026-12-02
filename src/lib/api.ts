@@ -721,6 +721,18 @@ export interface ChatConfig {
 }
 
 /** A message on the chat server. */
+/** The chat server used when none is set (as the app's settings have it). */
+export const DEFAULT_CHAT_SERVER = "wss://chat.vk2yi.com:23755/ws";
+
+/** Something that happened to a connection (Settings › Connections). */
+export interface ConnectionEntry {
+  time: string;
+  /** "cluster", "rbn", "psk" or "chat". */
+  service: string;
+  ok: boolean;
+  text: string;
+}
+
 /** Something the Cabrillo check found: `qso` (from 1) and `call` when it's about a contact. */
 export interface CabrilloFinding {
   level: "error" | "warning";
@@ -839,6 +851,8 @@ export interface ClusterConfig {
   rbn: boolean;
   /** Ask PSK Reporter (digital modes) which stations hear your callsign. */
   psk: boolean;
+  /** Clusters the operator has added to the list to choose from, as "host:port". */
+  nodes: string[];
 }
 
 /** A station that heard you: from the Reverse Beacon Network or PSK Reporter. */
@@ -995,6 +1009,9 @@ export const api = {
   deleteQsos: (ids: number[]) => routed<Changed>("delete_qsos", { ids }).then(fillChanged),
   cabrilloText: () => invoke<string>("cabrillo_text"),
   cabrilloCheck: () => invoke<CabrilloFinding[]>("cabrillo_check"),
+  connectionLog: () => invoke<ConnectionEntry[]>("connection_log"),
+  /** Note what happened to the chat's connection, for Settings › Connections. */
+  noteChat: (ok: boolean, text: string) => invoke<void>("connection_log_note", { service: "chat", ok, text }).catch(() => {}),
   exportCabrillo: (path: string) => invoke<void>("export_cabrillo", { path }),
   /** Returns how many contacts were exported. */
   exportAdif: (path: string, from: string | null, to: string | null) =>

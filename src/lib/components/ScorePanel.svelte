@@ -11,6 +11,8 @@
     chat: "Chat",
     map: "World map",
   };
+  /** Where the tiles' order is kept on this computer. */
+  export const TILE_ORDER_KEY = "qsoxchange.tiles.order";
 </script>
 
 <script lang="ts">
@@ -170,47 +172,141 @@
   function fmt(n: number) {
     return n % 1 ? n.toFixed(1) : n.toLocaleString("en-AU");
   }
+
+  // ---- The tiles' order: dragged by their titles, kept on this computer. ----
+  type TileId =
+    | "dxcc"
+    | "bands"
+    | "info"
+    | "conditions"
+    | "map"
+    | "score"
+    | "time"
+    | "contestBands"
+    | "cluster"
+    | "dxped"
+    | "chat"
+    | "previous";
+  /** The order they come in until they're moved: general logs' tiles and contest logs' in one list. */
+  const DEFAULT_ORDER: TileId[] = ["dxcc", "bands", "info", "conditions", "map", "score", "time", "contestBands", "cluster", "dxped", "chat", "previous"];
+
+  function savedOrder(): TileId[] {
+    try {
+      const saved = JSON.parse(localStorage.getItem(TILE_ORDER_KEY) ?? "[]");
+      const known = Array.isArray(saved) ? saved.filter((t): t is TileId => DEFAULT_ORDER.includes(t)) : [];
+      // Tiles added since the order was saved go where they'd be by default.
+      return [...new Set([...known, ...DEFAULT_ORDER.filter((t) => !known.includes(t))])];
+    } catch {
+      return [...DEFAULT_ORDER];
+    }
+  }
+  let order = $state<TileId[]>(savedOrder());
+
+  /** Whether a tile shows here, for this log. */
+  function present(t: TileId): boolean {
+    switch (t) {
+      case "dxcc":
+        return general && shows("dxcc");
+      case "bands":
+        return general && dx.bands.length > 0 && shows("bands");
+      case "cluster":
+      case "dxped":
+        return general && shows(t);
+      case "info":
+        return !general && shows("info");
+      case "conditions":
+      case "map":
+        return shows(t);
+      case "score":
+      case "time":
+        return !general && !only;
+      case "contestBands":
+        return !general && !only && view.score.by_band.length > 0;
+      case "chat":
+        return !!chat?.enabled && shows("chat");
+      case "previous":
+        return !only && !!check?.previous.length;
+    }
+  }
+  let tiles = $derived(order.filter(present));
+
+  let column = $state<HTMLElement>();
+  /** The tile being dragged, and where it would go (an index in `tiles`). */
+  let dragging = $state<TileId | null>(null);
+  let dropAt = $state(0);
+  /** Where the drop line is drawn, from the top of the column's content. */
+  let dropY = $state(0);
+
+  /** Each shown tile's box, in `tiles` order. */
+  function boxes(): DOMRect[] {
+    return tiles.map((t) => column?.querySelector(`[data-tile="${t}"]`)?.getBoundingClientRect() ?? new DOMRect());
+  }
+
+  /** Start dragging a tile by its title (not by a button or box in the title bar). */
+  function grab(e: PointerEvent) {
+    const target = e.target as HTMLElement;
+    if (!target.closest("h3") || target.closest("button, input, select, a, label")) return;
+    const id = target.closest<HTMLElement>("[data-tile]")?.dataset.tile as TileId | undefined;
+    if (id) startDrag(e, id);
+  }
+
+  /** Drag tile `id` up or down the column; a line shows where it will go. */
+  function startDrag(e: PointerEvent, id: TileId) {
+    if (only || e.button !== 0 || !column) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const col = column;
+    const startY = e.clientY;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientY - startY) < 5) return;
+      moved = true;
+      dragging = id;
+      const rects = boxes();
+      // Before the first tile whose middle is below the pointer.
+      let at = rects.findIndex((r) => ev.clientY < r.top + r.height / 2);
+      if (at < 0) at = rects.length;
+      dropAt = at;
+      const top = col.getBoundingClientRect().top - col.scrollTop;
+      // Never above the column's top, where the line would be out of sight.
+      dropY = Math.max(2, (at < rects.length ? rects[at].top - 6 : rects[rects.length - 1].bottom + 6) - top);
+      // Near the column's top or bottom edge: scroll it, to drag past what's showing.
+      const c = col.getBoundingClientRect();
+      if (ev.clientY < c.top + 30) col.scrollTop -= 12;
+      else if (ev.clientY > c.bottom - 30) col.scrollTop += 12;
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (moved && dragging) moveTile(dragging, dropAt);
+      dragging = null;
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+  /** Put tile `id` before the tile at `at` in `tiles` (or after the last), and keep the order. */
+  function moveTile(id: TileId, at: number) {
+    const before = tiles[at];
+    if (before === id) return;
+    const rest = order.filter((t) => t !== id);
+    const i = before ? rest.indexOf(before) : -1;
+    // Last among those showing: just after the last one showing, so hidden tiles keep their places.
+    const last = tiles.filter((t) => t !== id).at(-1);
+    rest.splice(i >= 0 ? i : last ? rest.indexOf(last) + 1 : rest.length, 0, id);
+    order = rest;
+    try {
+      localStorage.setItem(TILE_ORDER_KEY, JSON.stringify(order));
+    } catch {
+      // Not kept: the order lasts until QSOXchange closes.
+    }
+  }
 </script>
 
-{#snippet conditionsPanel()}
-  {#if shows("conditions")}
-    <ConditionsPanel
-      locator={view.setup.station.locator}
-      {band}
-      {onband}
-      onpopout={pop("conditions")}
-    />
-  {/if}
-{/snippet}
-
-{#snippet mapPanel()}
-  {#if shows("map")}
-    <MapPanel
-      {spots}
-      qsos={view.qsos}
-      {general}
-      locator={view.setup.station.locator}
-      fill={!!only}
-      call={stationCall}
-      {ownSpots}
-      {heard}
-      {heardStatus}
-      {place}
-      {onspot}
-      onpopout={pop("map")}
-    />
-  {/if}
-{/snippet}
-
-{#snippet infoPanel()}
-  {#if shows("info")}
-    <InfoPanel {view} {place} {ownSpots} onpopout={pop("info")} />
-  {/if}
-{/snippet}
-
-<aside class:alone={!!only}>
-  {#if general}
-    {#if shows("dxcc")}
+{#snippet tile(id: TileId)}
+  {#if id === "dxcc"}
     <section>
       <div class="head"><h3>DXCC countries</h3>{#if pop("dxcc")}<PopOutButton onclick={pop("dxcc")!} />{/if}</div>
       <div class="total">{dx.all.worked.size}</div>
@@ -232,48 +328,54 @@
         </table>
       {/if}
     </section>
-    {/if}
-    {#if dx.bands.length && shows("bands")}
-      <section>
-        <div class="head"><h3>By band</h3>{#if pop("bands")}<PopOutButton onclick={pop("bands")!} />{/if}</div>
-        <table>
-          <thead>
-            <tr><th></th><th>QSOs</th><th>Worked</th><th>Cfmd</th></tr>
-          </thead>
-          <tbody>
-            {#each dx.bands as [band, t] (band)}
-              <tr><td>{band}</td><td>{t.qsos.toLocaleString()}</td><td>{t.worked.size}</td><td>{t.confirmed.size}</td></tr>
-            {/each}
-          </tbody>
-        </table>
-      </section>
-    {/if}
-    {@render conditionsPanel()}
-    {@render mapPanel()}
-    {#if shows("cluster")}
-      <ClusterPanel
-        {spots}
-        status={clusterStatus}
-        qsos={view.qsos}
-        {onspot}
-        {onlookup}
-        {onsettings}
-        {alertSpotted}
-        myCall={stationCall}
-        onpopout={pop("cluster")}
-      />
-    {/if}
-    {#if shows("dxped")}
-      <DxpeditionPanel {spots} qsos={view.qsos} {onspot} onpopout={pop("dxped")} />
-    {/if}
-  {:else if only}
-    {@render infoPanel()}
-    {@render conditionsPanel()}
-    {@render mapPanel()}
-  {:else}
-    {@render infoPanel()}
-    {@render conditionsPanel()}
-    {@render mapPanel()}
+  {:else if id === "bands"}
+    <section>
+      <div class="head"><h3>By band</h3>{#if pop("bands")}<PopOutButton onclick={pop("bands")!} />{/if}</div>
+      <table>
+        <thead>
+          <tr><th></th><th>QSOs</th><th>Worked</th><th>Cfmd</th></tr>
+        </thead>
+        <tbody>
+          {#each dx.bands as [band, t] (band)}
+            <tr><td>{band}</td><td>{t.qsos.toLocaleString()}</td><td>{t.worked.size}</td><td>{t.confirmed.size}</td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </section>
+  {:else if id === "info"}
+    <InfoPanel {view} {place} {ownSpots} onpopout={pop("info")} />
+  {:else if id === "conditions"}
+    <ConditionsPanel locator={view.setup.station.locator} {band} {onband} onpopout={pop("conditions")} />
+  {:else if id === "map"}
+    <MapPanel
+      {spots}
+      qsos={view.qsos}
+      {general}
+      locator={view.setup.station.locator}
+      fill={!!only}
+      call={stationCall}
+      {ownSpots}
+      {heard}
+      {heardStatus}
+      {place}
+      {onspot}
+      onpopout={pop("map")}
+    />
+  {:else if id === "cluster"}
+    <ClusterPanel
+      {spots}
+      status={clusterStatus}
+      qsos={view.qsos}
+      {onspot}
+      {onlookup}
+      {onsettings}
+      {alertSpotted}
+      myCall={stationCall}
+      onpopout={pop("cluster")}
+    />
+  {:else if id === "dxped"}
+    <DxpeditionPanel {spots} qsos={view.qsos} {onspot} onpopout={pop("dxped")} />
+  {:else if id === "score"}
     {#if view.contest.generic}
       <section>
         <h3>Contacts</h3>
@@ -281,40 +383,40 @@
         <p class="muted">Not scored here. Cabrillo lists this count as the claimed score.</p>
       </section>
     {:else}
-    <section>
-      <h3>Score</h3>
-      <div class="total">{fmt(view.score.total)}</div>
-      <table>
-        <thead>
-          <tr>
-            <th></th>
-            <th>QSOs</th>
-            <th>Pts</th>
-            {#if usesMults}<th>Mults</th>{/if}
-            <th>Score</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each groups as g (g.name)}
+      <section>
+        <h3>Score</h3>
+        <div class="total">{fmt(view.score.total)}</div>
+        <table>
+          <thead>
             <tr>
-              <td>{g.name}</td>
-              <td>{g.qsos}</td>
-              <td>{fmt(g.points)}</td>
-              {#if usesMults}<td>{g.mults}</td>{/if}
-              <td>{fmt(g.score)}</td>
+              <th></th>
+              <th>QSOs</th>
+              <th>Pts</th>
+              {#if usesMults}<th>Mults</th>{/if}
+              <th>Score</th>
             </tr>
-          {/each}
-        </tbody>
-      </table>
-      {#if view.score.qtcs}
-        <p class="muted">{view.score.qtcs.toLocaleString()} QTCs</p>
-      {/if}
-      {#if view.score.dupes || view.score.invalid}
-        <p class="muted">{view.score.dupes} dupes, {view.score.invalid} invalid</p>
-      {/if}
-    </section>
+          </thead>
+          <tbody>
+            {#each groups as g (g.name)}
+              <tr>
+                <td>{g.name}</td>
+                <td>{g.qsos}</td>
+                <td>{fmt(g.points)}</td>
+                {#if usesMults}<td>{g.mults}</td>{/if}
+                <td>{fmt(g.score)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        {#if view.score.qtcs}
+          <p class="muted">{view.score.qtcs.toLocaleString()} QTCs</p>
+        {/if}
+        {#if view.score.dupes || view.score.invalid}
+          <p class="muted">{view.score.dupes} dupes, {view.score.invalid} invalid</p>
+        {/if}
+      </section>
     {/if}
-
+  {:else if id === "time"}
     <section>
       <h3>Contest time</h3>
       <ContestTiming startIso={view.setup.start} contest={view.contest} />
@@ -331,26 +433,20 @@
         <p class="muted">{dateTimeText(start.toISOString())} – {hhmm(end.toISOString())} {zoneLabel()}</p>
       {/if}
     </section>
-
-    {#if view.score.by_band.length}
-      <section>
-        <h3>By band</h3>
-        <table>
-          <tbody>
-            {#each view.score.by_band as [band, n] (band)}
-              <tr><td>{band}</td><td>{n}</td></tr>
-            {/each}
-          </tbody>
-        </table>
-      </section>
-    {/if}
-  {/if}
-
-  {#if chat?.enabled && shows("chat")}
+  {:else if id === "contestBands"}
+    <section>
+      <h3>By band</h3>
+      <table>
+        <tbody>
+          {#each view.score.by_band as [band, n] (band)}
+            <tr><td>{band}</td><td>{n}</td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </section>
+  {:else if id === "chat" && chat}
     <ChatPanel config={chat} call={stationCall} {oncall} onpopout={pop("chat")} />
-  {/if}
-
-  {#if !only && check?.previous.length}
+  {:else if id === "previous" && check}
     <section>
       <h3>Worked before</h3>
       <table>
@@ -373,6 +469,27 @@
       </table>
     </section>
   {/if}
+{/snippet}
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<aside class:alone={!!only} class:moving={!!dragging} bind:this={column} onpointerdown={grab}>
+  {#each tiles as id (id)}
+    <div class="tile" class:dragged={dragging === id} data-tile={id}>
+      {#if !only}
+        <button
+          class="grip"
+          aria-label="Move this panel: drag it up or down"
+          title="Drag to move"
+          tabindex="-1"
+          onpointerdown={(e) => startDrag(e, id)}
+        ></button>
+      {/if}
+      {@render tile(id)}
+    </div>
+  {/each}
+  {#if dragging}<div class="drop" style:top="{dropY}px" aria-hidden="true"></div>{/if}
+
+
 </aside>
 
 <style>
@@ -392,16 +509,79 @@
   }
   /* Docked, panels keep their size and the column scrolls, rather than
      squashing the lists to nothing in a short window. */
-  aside:not(.alone) > :global(section) {
+  aside:not(.alone) > :global(section),
+  aside:not(.alone) > .tile {
     flex-shrink: 0;
   }
   aside.alone {
     height: 100vh;
     padding: 10px;
   }
-  aside.alone > :global(section) {
+  aside.alone > .tile {
     flex: 1;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  aside.alone > .tile > :global(section) {
+    flex: 1;
+    min-height: 0;
+  }
+  .tile {
+    position: relative;
+  }
+  /* A handle on each tile's top edge, shown on hover, as on the main column's panels. */
+  .grip {
+    all: unset;
+    position: absolute;
+    /* On the top border, inside the column, which would cut off anything above it. */
+    top: -2px;
+    left: 50%;
+    z-index: 2;
+    width: 44px;
+    height: 9px;
+    margin-left: -22px;
+    border-radius: 5px;
+    background:
+      radial-gradient(circle, var(--muted) 1px, transparent 1.5px) 0 0 / 6px 4px,
+      var(--panel);
+    border: 1px solid var(--border);
+    cursor: grab;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .tile:hover > .grip,
+  aside.moving .grip {
+    opacity: 1;
+  }
+  .grip:hover {
+    border-color: var(--accent);
+  }
+  aside {
+    position: relative;
+  }
+  /* Tiles are moved by dragging their titles. */
+  aside:not(.alone) .tile :global(h3) {
+    cursor: grab;
+  }
+  aside.moving,
+  aside.moving :global(*) {
+    cursor: grabbing !important;
+    user-select: none;
+  }
+  .tile.dragged {
+    opacity: 0.45;
+  }
+  .drop {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    margin-top: -1px;
+    border-radius: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 6px var(--accent);
+    pointer-events: none;
   }
   aside.alone :global(ul) {
     max-height: none;

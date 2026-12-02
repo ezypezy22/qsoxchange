@@ -9,6 +9,7 @@
     checkUpdates = true,
     oncheckupdates,
     onsetup,
+    onresetlayout,
     onclose,
   }: {
     version: string;
@@ -17,6 +18,8 @@
     oncheckupdates?: (on: boolean) => void;
     /** Run the setup guide again. */
     onsetup?: () => void;
+    /** Put the panels back in their first order and size. */
+    onresetlayout?: () => void;
     onclose: () => void;
   } = $props();
 
@@ -62,8 +65,15 @@
         Look for a new version when QSOXchange starts
       </label>
     {/if}
-    {#if onsetup}
-      <p><button onclick={onsetup}>Run the setup guide…</button></p>
+    {#if onsetup || onresetlayout}
+      <p class="actions">
+        {#if onsetup}<button onclick={onsetup}>Run the setup guide…</button>{/if}
+        {#if onresetlayout}
+          <button onclick={onresetlayout} title="The tiles and the spectrum, entry line and log back in their first order, and the side panel its first width">
+            Reset panel layout
+          </button>
+        {/if}
+      </p>
     {/if}
     <dl>
       <dt>Maintainer</dt>
@@ -144,6 +154,11 @@
   label.check {
     display: flex;
     align-items: center;
+    gap: 8px;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
 </style>

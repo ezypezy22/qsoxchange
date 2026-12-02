@@ -9,6 +9,17 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **Settings › Connections**: when the DX cluster, the Reverse Beacon Network, PSK Reporter and the chat connected, dropped or were refused, and why, since QSOXchange started, newest first. **Copy** puts it on the clipboard, for asking for help.
+
+### Changed
+
+- The tiles can be put in any order. In the side panel (DX cluster, DXpeditions, chat, map, conditions, scores, Worked before and the rest), and in the main column (the band spectrum, the entry line and the log), drag a panel by the grip on its top edge, shown on hover; side panel tiles can also be dragged by their titles. A line shows where it will go, and the order is kept for next time. The band spectrum is now a panel of its own, above the entry line to start with. **About › Reset panel layout** puts both columns back in their first order, and the side panel back to its first width.
+- The DX cluster is chosen from a list (Settings › DX cluster, and the setup guide): the HRD cluster (WA9PIE) to start with, and **Add my own cluster…** for any other node, which stays in the list, with Remove to take it off.
+- A new install has the QSOXchange chat server (`wss://chat.vk2yi.com:23755/ws`) filled in; chat is still off until it's turned on.
+- When the DX cluster refuses the login (the callsign is logged in from another program, say), QSOXchange tries again five minutes later instead of giving up until it's restarted, and says so.
+
 ## [26.12.4] - 2026-12-02
 
 ### Added

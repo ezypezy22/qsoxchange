@@ -2,8 +2,7 @@
   import { tick, untrack } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import BandGrid from "./BandGrid.svelte";
-  import BandSpectrum from "./BandSpectrum.svelte";
-  import { PLANS, namedMode, spotMode } from "$lib/bandplan";
+  import { namedMode, spotMode } from "$lib/bandplan";
   import KeyerBar from "./KeyerBar.svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
   import {
@@ -54,6 +53,7 @@
     spots = [],
     qsos = [],
     band = $bindable(""),
+    freqKhz = $bindable(null),
   }: {
     contest: ContestDef;
     setup: LogSetup;
@@ -87,6 +87,8 @@
     qsos?: QsoRow[];
     /** The band on the entry line. */
     band?: string;
+    /** The radio's frequency, while the entry line follows it (for the band spectrum). */
+    freqKhz?: number | null;
   } = $props();
   let sentRst = $state("");
   let rcvdRst = $state("");
@@ -97,7 +99,6 @@
   let name = $state("");
   let comment = $state("");
   let mode = $state("");
-  let freqKhz = $state<number | null>(null);
   let followRig = $state(true);
   let manualTime = $state(false);
   let timeText = $state("");
@@ -503,18 +504,6 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="entry" class:steady={!!keyer} role="group" aria-label="QSO entry" {onkeydown}>
-  {#if general && band in PLANS}
-    <BandSpectrum
-      {band}
-      freqKhz={rig.connected ? freqKhz : null}
-      {spots}
-      {qsos}
-      onspot={workSpot}
-      selected={call}
-      onclear={clear}
-      {onlookup}
-    />
-  {/if}
   <div class="workarea">
   <div class="bandstrip" role="group" aria-label="Band">
     <span class="modeclass" title="The mode: {mode}">{modeClass(mode)}</span>

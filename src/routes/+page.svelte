@@ -52,8 +52,10 @@
     type CabrilloFinding,
   } from "$lib/api";
   import EntryLine from "$lib/components/EntryLine.svelte";
+  import BandSpectrum from "$lib/components/BandSpectrum.svelte";
+  import { PLANS } from "$lib/bandplan";
   import LogTable from "$lib/components/LogTable.svelte";
-  import ScorePanel, { PANEL_TITLES, type PanelId } from "$lib/components/ScorePanel.svelte";
+  import ScorePanel, { PANEL_TITLES, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
   import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { emit } from "@tauri-apps/api/event";
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
@@ -1010,6 +1012,92 @@
       qtcDialog = true;
     }
   }
+
+  // ---- The left column's blocks (spectrum, entry line, log): reordered by their grips. ----
+  type LeftBlock = "spectrum" | "entry" | "log";
+  const LEFT_DEFAULT: LeftBlock[] = ["spectrum", "entry", "log"];
+  const LEFT_KEY = "qsoxchange.left.order";
+  function savedLeftOrder(): LeftBlock[] {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LEFT_KEY) ?? "[]");
+      const known = Array.isArray(saved) ? saved.filter((b): b is LeftBlock => LEFT_DEFAULT.includes(b)) : [];
+      return [...new Set([...known, ...LEFT_DEFAULT])];
+    } catch {
+      return [...LEFT_DEFAULT];
+    }
+  }
+  let leftOrder = $state<LeftBlock[]>(savedLeftOrder());
+  /** Changed to draw the side panel afresh, in its first order. */
+  let tilesKey = $state(0);
+
+  /** Both columns back in their first order, and the side panel its first width. */
+  function resetLayout() {
+    try {
+      for (const key of [LEFT_KEY, TILE_ORDER_KEY, SIDE_KEY]) localStorage.removeItem(key);
+    } catch {
+      // Nothing kept to forget.
+    }
+    leftOrder = [...LEFT_DEFAULT];
+    sideWidth = SIDE_MIN;
+    tilesKey++;
+    say("Panels back where they started");
+  }
+  /** The radio's frequency as the entry line follows it, for the spectrum. */
+  let entryFreq = $state<number | null>(null);
+  let leftColumn = $state<HTMLElement>();
+  let leftDragging = $state<LeftBlock | null>(null);
+  let leftDropAt = $state(0);
+  let leftDropY = $state(0);
+
+  /** Drag a left-column block by its grip; a line shows where it will go. */
+  function grabLeft(e: PointerEvent, id: LeftBlock) {
+    if (e.button !== 0 || !leftColumn) return;
+    e.preventDefault();
+    const col = leftColumn;
+    const startY = e.clientY;
+    let moved = false;
+    const shown = () => leftOrder.filter((b) => col.querySelector(`[data-block="${b}"]`));
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientY - startY) < 5) return;
+      moved = true;
+      leftDragging = id;
+      const ids = shown();
+      const rects = ids.map((b) => col.querySelector(`[data-block="${b}"]`)!.getBoundingClientRect());
+      let at = rects.findIndex((r) => ev.clientY < r.top + r.height / 2);
+      if (at < 0) at = rects.length;
+      leftDropAt = at;
+      const top = col.getBoundingClientRect().top;
+      leftDropY = (at < rects.length ? rects[at].top - 6 : rects[rects.length - 1].bottom + 6) - top;
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (moved) {
+        const ids = shown();
+        const before = ids[leftDropAt];
+        if (before !== id) {
+          const rest = leftOrder.filter((b) => b !== id);
+          const last = ids.filter((b) => b !== id).at(-1);
+          const i = before ? rest.indexOf(before) : last ? rest.indexOf(last) + 1 : rest.length;
+          rest.splice(i, 0, id);
+          leftOrder = rest;
+          try {
+            localStorage.setItem(LEFT_KEY, JSON.stringify(leftOrder));
+          } catch {
+            // Not kept: the order lasts until QSOXchange closes.
+          }
+        }
+      }
+      leftDragging = null;
+      refocus();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+
 </script>
 
 <svelte:window onkeydown={onWindowKeydown} />
@@ -1146,44 +1234,75 @@
 
   {#if view}
     <main style:grid-template-columns="minmax(0, 1fr) 8px {sideWidth}px">
-      <div class="left">
-        <EntryLine
-          bind:this={entry}
-          bind:check
-          bind:call={typedCall}
-          spots={visibleSpots}
-          qsos={view.qsos}
-          bind:band={entryBand}
-          ongoband={goToBand}
-          onedit={editLast}
-          onnotice={say}
-          onlookup={(s) => (lookupSpot = s)}
-          contest={view.contest}
-          setup={view.setup}
-          {rig}
-          {logVersion}
-          {worked}
-          qrzEnabled={!!settings?.qrz.enabled}
-          keyer={settings?.keyer ?? null}
-          onkeyerchange={saveKeyer}
-          onkeyersettings={() => (keyerDialog = true)}
-          onlog={logQso}
-          onmove={() => (moveDialog = true)}
-        />
-        <div class="table">
-          <LogTable
-            rows={view.qsos}
-            contest={view.contest}
-            highlight={check?.previous[0]?.call ?? ""}
-            callFilter={typedCall}
-            bind:range
-            hostCall={joined ? remote.hostCall : sharedOperators.length ? settings?.station.callsign.trim().toUpperCase() || "HOST" : ""}
-            onedit={(r) => (editRow = r)}
-            ondelete={(r) => deleteQso(r.id)}
-            ondeleteMany={(rs) => deleteQsos(rs.map((r) => r.id))}
-            ondone={refocus}
-          />
-        </div>
+      <div class="left" class:moving={!!leftDragging} bind:this={leftColumn}>
+        {#each leftOrder as b (b)}
+          {#if b !== "spectrum" || (view.contest.general && entryBand in PLANS)}
+            <div class="block {b}" class:dragged={leftDragging === b} data-block={b}>
+              <button
+                class="grip"
+                aria-label="Move the {b === "spectrum" ? "band spectrum" : b === "entry" ? "entry line" : "log"}: drag it up or down"
+                title="Drag to move"
+                tabindex="-1"
+                onpointerdown={(e) => grabLeft(e, b)}
+              ></button>
+              {#if b === "spectrum"}
+                <div class="spectrum-panel">
+                  <BandSpectrum
+                    band={entryBand}
+                    freqKhz={rig.connected ? entryFreq : null}
+                    spots={visibleSpots}
+                    qsos={view.qsos}
+                    onspot={(s) => entry?.workSpot(s)}
+                    selected={typedCall}
+                    onclear={() => entry?.clear()}
+                    onlookup={(s) => (lookupSpot = s)}
+                  />
+                </div>
+              {:else if b === "entry"}
+                <EntryLine
+                  bind:this={entry}
+                  bind:check
+                  bind:call={typedCall}
+                  spots={visibleSpots}
+                  qsos={view.qsos}
+                  bind:band={entryBand}
+                  bind:freqKhz={entryFreq}
+                  ongoband={goToBand}
+                  onedit={editLast}
+                  onnotice={say}
+                  onlookup={(s) => (lookupSpot = s)}
+                  contest={view.contest}
+                  setup={view.setup}
+                  {rig}
+                  {logVersion}
+                  {worked}
+                  qrzEnabled={!!settings?.qrz.enabled}
+                  keyer={settings?.keyer ?? null}
+                  onkeyerchange={saveKeyer}
+                  onkeyersettings={() => (keyerDialog = true)}
+                  onlog={logQso}
+                  onmove={() => (moveDialog = true)}
+                />
+              {:else}
+                <div>
+                  <LogTable
+                    rows={view.qsos}
+                    contest={view.contest}
+                    highlight={check?.previous[0]?.call ?? ""}
+                    callFilter={typedCall}
+                    bind:range
+                    hostCall={joined ? remote.hostCall : sharedOperators.length ? settings?.station.callsign.trim().toUpperCase() || "HOST" : ""}
+                    onedit={(r) => (editRow = r)}
+                    ondelete={(r) => deleteQso(r.id)}
+                    ondeleteMany={(rs) => deleteQsos(rs.map((r) => r.id))}
+                    ondone={refocus}
+                  />
+                </div>
+              {/if}
+            </div>
+          {/if}
+        {/each}
+        {#if leftDragging}<div class="drop" style:top="{leftDropY}px" aria-hidden="true"></div>{/if}
       </div>
       <!-- A focusable separator is the ARIA pattern for a resize handle. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -1200,29 +1319,31 @@
         onpointerdown={dragSide}
         onkeydown={nudgeSide}
       ></div>
-      <ScorePanel
-        {view}
-        {check}
-        rows={rangeRows}
-        {range}
-        spots={visibleSpots}
-        {clusterStatus}
-        hidden={popped}
-        onpopout={joined ? undefined : popOut}
-        band={entryBand}
-        onband={goToBand}
-        chat={settings?.chat ?? null}
-        place={check?.place ?? null}
-        onlookup={(s) => (lookupSpot = s)}
-        onsettings={() => openSettings("cluster")}
-        alertSpotted={settings?.cluster.alert_spotted ?? true}
-        {ownSpots}
-        {heard}
-        {heardStatus}
-        stationCall={myCall()}
-        oncall={(c) => entry?.useSpot(c, null)}
-        onspot={(s) => entry?.workSpot(s)}
-      />
+      {#key tilesKey}
+        <ScorePanel
+          {view}
+          {check}
+          rows={rangeRows}
+          {range}
+          spots={visibleSpots}
+          {clusterStatus}
+          hidden={popped}
+          onpopout={joined ? undefined : popOut}
+          band={entryBand}
+          onband={goToBand}
+          chat={settings?.chat ?? null}
+          place={check?.place ?? null}
+          onlookup={(s) => (lookupSpot = s)}
+          onsettings={() => openSettings("cluster")}
+          alertSpotted={settings?.cluster.alert_spotted ?? true}
+          {ownSpots}
+          {heard}
+          {heardStatus}
+          stationCall={myCall()}
+          oncall={(c) => entry?.useSpot(c, null)}
+          onspot={(s) => entry?.workSpot(s)}
+        />
+      {/key}
     </main>
   {:else}
     <section class="welcome">
@@ -1411,6 +1532,10 @@
           welcomeWizard = true;
         }
       : undefined}
+    onresetlayout={() => {
+      aboutDialog = false;
+      resetLayout();
+    }}
     onclose={() => {
       aboutDialog = false;
       refocus();
@@ -1772,9 +1897,79 @@
     min-height: 0;
     min-width: 0;
   }
-  .table {
+  .left {
+    position: relative;
+  }
+  .block {
+    position: relative;
+    flex: none;
+    min-width: 0;
+  }
+  /* The log takes the room the others leave. */
+  .block.log {
     flex: 1;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .block.log > div {
+    flex: 1;
+    min-height: 0;
+  }
+  .spectrum-panel {
+    padding: 8px 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-top: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    border-radius: var(--radius);
+    box-shadow: var(--bevel);
+  }
+  /* A handle on each block's top edge, to drag it up or down the column. */
+  .grip {
+    all: unset;
+    position: absolute;
+    top: -5px;
+    left: 50%;
+    z-index: 2;
+    width: 44px;
+    height: 9px;
+    margin-left: -22px;
+    border-radius: 5px;
+    background:
+      radial-gradient(circle, var(--muted) 1px, transparent 1.5px) 0 0 / 6px 4px,
+      var(--panel);
+    border: 1px solid var(--border);
+    cursor: grab;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .block:hover > .grip,
+  .grip:focus-visible,
+  .left.moving .grip {
+    opacity: 1;
+  }
+  .grip:hover {
+    border-color: var(--accent);
+  }
+  .left.moving,
+  .left.moving :global(*) {
+    cursor: grabbing !important;
+    user-select: none;
+  }
+  .block.dragged {
+    opacity: 0.45;
+  }
+  .left > .drop {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    margin-top: -1px;
+    border-radius: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 6px var(--accent);
+    pointer-events: none;
+    z-index: 3;
   }
   .welcome {
     display: flex;

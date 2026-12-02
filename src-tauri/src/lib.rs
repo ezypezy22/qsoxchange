@@ -21,6 +21,7 @@ mod lotw;
 mod migrate;
 mod model;
 mod n1mm;
+mod netlog;
 mod modes;
 mod open_file;
 mod qrz;
@@ -150,6 +151,8 @@ pub fn run() {
             commands::delete_qsos,
             commands::cabrillo_text,
             commands::cabrillo_check,
+            commands::connection_log,
+            commands::connection_log_note,
             commands::export_cabrillo,
             commands::export_adif,
             commands::import_adif,

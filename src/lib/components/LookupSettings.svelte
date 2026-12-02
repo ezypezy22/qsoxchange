@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat" | "wsjtx" | "backup" | "lotw";
+  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat" | "wsjtx" | "backup" | "lotw" | "connections";
   /** The online services, together under one tab. */
   export type Integration = "qrz" | "clublog" | "lotw";
   export const INTEGRATIONS: [Integration, string][] = [
@@ -20,6 +20,7 @@
     ["country", "Country file"],
     ["scp", "Check partial"],
     ["lists", "Code lists"],
+    ["connections", "Connections"],
   ];
 </script>
 
@@ -28,7 +29,7 @@
   import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, dateTimeText, errorText, zoneLabel, type BackupConfig, type BackupStatus, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type LogView, type LotwConfig, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus, type WsjtxConfig, type WsjtxStatus } from "$lib/api";
+  import { api, dateTimeText, errorText, zoneLabel, type BackupConfig, type BackupStatus, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type ConnectionEntry, type LogView, type LotwConfig, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus, type WsjtxConfig, type WsjtxStatus } from "$lib/api";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
   let {
@@ -86,6 +87,91 @@
   let testError = $state(false);
 
   let wsjtxStatus = $state<WsjtxStatus | null>(null);
+
+  /** Clusters everyone can choose from; the operator adds their own (kept in `cluster.nodes`). */
+  const KNOWN_CLUSTERS: { node: string; name: string }[] = [{ node: "hrd.wa9pie.net:8000", name: "HRD cluster (WA9PIE)" }];
+  const ADD_CLUSTER = "+add";
+  /** The cluster chosen, as "host:port". */
+  let clusterNode = $derived(`${cluster.host.trim()}:${cluster.port}`);
+  /** The operator's own clusters: those added, and the one in use if it isn't listed. */
+  let ownClusters = $derived.by(() => {
+    const own = (cluster.nodes ?? []).filter((n) => !KNOWN_CLUSTERS.some((k) => k.node === n));
+    if (cluster.host.trim() && !KNOWN_CLUSTERS.some((k) => k.node === clusterNode) && !own.includes(clusterNode)) own.push(clusterNode);
+    return own;
+  });
+  let addingCluster = $state(false);
+  let newClusterHost = $state("");
+  let newClusterPort = $state(7300);
+  let newClusterProblem = $state("");
+
+  function chooseCluster(value: string) {
+    if (value === ADD_CLUSTER) {
+      addingCluster = true;
+      newClusterHost = "";
+      newClusterPort = 7300;
+      newClusterProblem = "";
+      return;
+    }
+    addingCluster = false;
+    const at = value.lastIndexOf(":");
+    cluster.host = value.slice(0, at);
+    cluster.port = Number(value.slice(at + 1));
+  }
+
+  function addCluster() {
+    const host = newClusterHost.trim().replace(/^telnet:\/\//i, "");
+    const port = Math.round(Number(newClusterPort));
+    if (!/^[a-z0-9.-]+$/i.test(host)) {
+      newClusterProblem = "Type the cluster's address, e.g. dxc.example.org";
+      return;
+    }
+    if (!(port >= 1 && port <= 65535)) {
+      newClusterProblem = "The port is a number from 1 to 65535";
+      return;
+    }
+    const node = `${host}:${port}`;
+    if (!KNOWN_CLUSTERS.some((k) => k.node === node) && !(cluster.nodes ?? []).includes(node)) cluster.nodes = [...(cluster.nodes ?? []), node];
+    cluster.host = host;
+    cluster.port = port;
+    addingCluster = false;
+  }
+
+  /** Take the chosen cluster off the list, and go back to the first known one. */
+  function removeCluster() {
+    cluster.nodes = (cluster.nodes ?? []).filter((n) => n !== clusterNode);
+    chooseCluster(KNOWN_CLUSTERS[0].node);
+  }
+
+  /** The connection log, newest first, kept fresh while it's showing. */
+  let connections = $state<ConnectionEntry[]>([]);
+  let connectionsCopied = $state(false);
+  const SERVICE_NAMES: Record<string, string> = { cluster: "DX cluster", rbn: "RBN", psk: "PSK Reporter", chat: "Chat" };
+  $effect(() => {
+    if (section !== "connections") return;
+    const load = () => api.connectionLog().then((all) => (connections = all.reverse())).catch(() => {});
+    load();
+    const timer = setInterval(load, 2000);
+    return () => clearInterval(timer);
+  });
+  /** When, in UTC: the time today, else the date too. */
+  function whenText(iso: string): string {
+    const t = new Date(iso);
+    const today = new Date().toISOString().slice(0, 10) === iso.slice(0, 10);
+    return today ? t.toISOString().slice(11, 19) : `${iso.slice(0, 10)} ${t.toISOString().slice(11, 19)}`;
+  }
+  async function copyConnections() {
+    const text = [...connections]
+      .reverse()
+      .map((e) => `${e.time.slice(0, 19).replace("T", " ")}Z  ${SERVICE_NAMES[e.service] ?? e.service}  ${e.ok ? "ok  " : "FAIL"}  ${e.text}`)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      connectionsCopied = true;
+      setTimeout(() => (connectionsCopied = false), 2000);
+    } catch {
+      // Not copied: the list is still there to read.
+    }
+  }
   let backupStatus = $state<BackupStatus | null>(null);
   let backupBusy = $state(false);
   let backupMessage = $state<{ text: string; bad: boolean } | null>(null);
@@ -605,8 +691,23 @@
       Show spots of countries I still need, in general logs
     </label>
     <div class="row">
-      <label class="host">Cluster <input bind:value={cluster.host} autocomplete="off" spellcheck="false" /></label>
-      <label class="port">Port <input type="number" bind:value={cluster.port} min="1" max="65535" /></label>
+      <label class="host">
+        Cluster
+        <select value={addingCluster ? ADD_CLUSTER : clusterNode} onchange={(e) => chooseCluster(e.currentTarget.value)}>
+          {#each KNOWN_CLUSTERS as k (k.node)}
+            <option value={k.node}>{k.name}: {k.node}</option>
+          {/each}
+          {#if ownClusters.length}
+            <optgroup label="Your clusters">
+              {#each ownClusters as n (n)}<option value={n}>{n}</option>{/each}
+            </optgroup>
+          {/if}
+          <option value={ADD_CLUSTER}>Add my own cluster…</option>
+        </select>
+      </label>
+      {#if !addingCluster && ownClusters.includes(clusterNode)}
+        <button class="remove" onclick={removeCluster} title="Take {clusterNode} off the list">Remove</button>
+      {/if}
       <label>
         Login callsign
         <input
@@ -619,6 +720,19 @@
         />
       </label>
     </div>
+    {#if addingCluster}
+      <div class="row add-cluster">
+        <label class="host">
+          Address
+          <input bind:value={newClusterHost} placeholder="dxc.example.org" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="port">Port <input type="number" bind:value={newClusterPort} min="1" max="65535" /></label>
+        <button class="primary" onclick={addCluster}>Add</button>
+        <button onclick={() => (addingCluster = false)}>Cancel</button>
+      </div>
+      {#if newClusterProblem}<p class="status bad">{newClusterProblem}</p>{/if}
+      <p class="hint">Any DX Spider, AR-Cluster or CC Cluster node that takes telnet logins. Its address and port are on its web page or in cluster lists such as ng3k.com.</p>
+    {/if}
     <label class="check">
       <input type="checkbox" bind:checked={cluster.alert_spotted} />
       Mark my own callsign in the list, flashing, when it's spotted
@@ -676,7 +790,7 @@
     </label>
     <label>
       Server
-      <input class="mono" bind:value={chat.server} placeholder="wss://chat.example.org/ws" autocomplete="off" spellcheck="false" />
+      <input class="mono" bind:value={chat.server} placeholder="Blank for the QSOXchange chat server" autocomplete="off" spellcheck="false" />
     </label>
     <p class="hint">
       You chat as {stationCall || "the callsign in your log setup"}. The chat shows in the side panels and can be popped
@@ -750,6 +864,33 @@
       QSOXchange and copy it over your database). A folder on another drive or a synced folder (OneDrive, Dropbox) keeps
       them safe if this computer's disk fails. Back up now uses the folder and number saved, so save first after changing them.
     </p>
+    {/if}
+    {#if section === "connections"}
+    <h3>Connections</h3>
+    <p class="hint">
+      When the DX cluster, the Reverse Beacon Network, PSK Reporter and the chat connected, dropped or were refused, and
+      why, since QSOXchange started (newest first, times in UTC). Worth a look when something won't connect, and worth
+      copying into an email when asking for help.
+    </p>
+    <div class="row">
+      <button onclick={copyConnections} disabled={!connections.length}>{connectionsCopied ? "Copied" : "Copy"}</button>
+    </div>
+    {#if connections.length}
+      <table class="netlog">
+        <tbody>
+          {#each connections as e, i (i)}
+            <tr class:fail={!e.ok}>
+              <td class="mono when">{whenText(e.time)}</td>
+              <td class="svc">{SERVICE_NAMES[e.service] ?? e.service}</td>
+              <td class="mark" aria-label={e.ok ? "ok" : "failed"}>{e.ok ? "✓" : "✗"}</td>
+              <td>{e.text}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {:else}
+      <p class="status">Nothing yet: connections show here as they're made.</p>
+    {/if}
     {/if}
   </div>
 
@@ -825,6 +966,39 @@
     color: var(--ok);
   }
   .bad {
+    color: var(--bad);
+  }
+  .row .remove {
+    align-self: flex-end;
+  }
+  .add-cluster button {
+    align-self: flex-end;
+  }
+  .netlog {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .netlog td {
+    padding: 3px 6px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .netlog .when {
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  .netlog .svc {
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .netlog .mark {
+    color: var(--ok);
+    font-weight: 700;
+  }
+  .netlog tr.fail .mark {
     color: var(--bad);
   }
 </style>

@@ -3,6 +3,7 @@
   import Brand from "./Brand.svelte";
   import Modal from "./Modal.svelte";
   import LookupSettings, { INTEGRATIONS, type Integration } from "./LookupSettings.svelte";
+  import { DEFAULT_CHAT_SERVER } from "$lib/api";
   import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, LotwConfig, QrzConfig, Settings, Station, WsjtxConfig } from "$lib/api";
 
   let {
@@ -93,7 +94,7 @@
       tqsl_path: lotw.tqsl_path.trim(),
     };
     s.cluster = copy(cluster);
-    s.chat = { ...copy(chat), server: chat.server.trim() };
+    s.chat = { ...copy(chat), server: chat.server.trim() || DEFAULT_CHAT_SERVER };
     s.wsjtx = copy(wsjtx);
     s.backup = { ...copy(backup), folder: backup.folder.trim(), keep: Math.max(1, Math.round(Number(backup.keep)) || 20) };
     s.check_updates = checkUpdates;
