@@ -751,6 +751,8 @@ export interface Settings {
   lotw: LotwConfig;
   /** Look for a new version when QSOXchange starts. */
   check_updates: boolean;
+  /** The first-launch setup guide has been gone through or skipped. */
+  welcome_done: boolean;
   last_log: string | null;
 }
 

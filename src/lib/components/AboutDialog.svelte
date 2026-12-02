@@ -8,14 +8,30 @@
     version,
     checkUpdates = true,
     oncheckupdates,
+    onsetup,
     onclose,
   }: {
     version: string;
     /** Look for a new version at startup. */
     checkUpdates?: boolean;
     oncheckupdates?: (on: boolean) => void;
+    /** Run the setup guide again. */
+    onsetup?: () => void;
     onclose: () => void;
   } = $props();
+
+  /** A release's notes as plain text: what's new (not how to install), without the markdown. */
+  function plainNotes(body: string): string {
+    const text = body.replace(/\r\n/g, "\n");
+    const start = text.search(/^#+ What's new\s*$/m);
+    const end = text.search(/^The full list of changes/m);
+    return (start >= 0 ? text.slice(text.indexOf("\n", start) + 1, end > start ? end : undefined) : text)
+      .replace(/^#+\s*/gm, "")
+      .replace(/\*\*|`/g, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
 
   const github = "https://github.com/ezypezy22/qsoxchange";
   const openvkcl = "https://github.com/zl2brg/openvkcl";
@@ -39,12 +55,15 @@
       {/if}
       {#if updates.message}<span class:bad={updates.error}>{updates.message}</span>{/if}
     </div>
-    {#if updates.available?.body}<p class="notes small">{updates.available.body}</p>{/if}
+    {#if updates.available?.body}<p class="notes small">{plainNotes(updates.available.body)}</p>{/if}
     {#if oncheckupdates}
       <label class="check small">
         <input type="checkbox" checked={checkUpdates} onchange={(e) => oncheckupdates(e.currentTarget.checked)} />
         Look for a new version when QSOXchange starts
       </label>
+    {/if}
+    {#if onsetup}
+      <p><button onclick={onsetup}>Run the setup guide…</button></p>
     {/if}
     <dl>
       <dt>Maintainer</dt>

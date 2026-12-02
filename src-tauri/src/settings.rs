@@ -61,10 +61,19 @@ pub struct Settings {
     pub lotw: crate::lotw::LotwConfig,
     /// Look for a new version when QSOXchange starts.
     pub check_updates: CheckUpdates,
+    /// The first-launch setup guide has been gone through (or skipped). False only for a
+    /// new install: settings saved before the guide existed count as set up already.
+    #[serde(default = "already_set_up")]
+    pub welcome_done: bool,
     /// The database used last time.
     pub database: Option<String>,
     /// The log open before databases (a single file), until it's been imported.
     pub last_log: Option<String>,
+}
+
+/// Settings from before the setup guide: whoever saved them has set QSOXchange up.
+fn already_set_up() -> bool {
+    true
 }
 
 impl Settings {
@@ -120,6 +129,25 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("qsoxchange-settings-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn setup_guide_only_for_a_new_install() {
+        let dir = scratch("welcome");
+        let path = dir.join("settings.json");
+        // No settings yet: a new install, which the guide is for.
+        assert!(!Settings::load(&path).welcome_done);
+        // Settings saved before the guide existed: already set up.
+        std::fs::write(&path, r#"{"station":{"callsign":"VK2YI"}}"#).unwrap();
+        assert!(Settings::load(&path).welcome_done);
+        // Saved after the guide: as saved.
+        let mut s = Settings::default();
+        s.save(&path).unwrap();
+        assert!(!Settings::load(&path).welcome_done);
+        s.welcome_done = true;
+        s.save(&path).unwrap();
+        assert!(Settings::load(&path).welcome_done);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

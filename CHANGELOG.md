@@ -9,6 +9,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.4] - 2026-12-02
+
+### Added
+
+- **A setup guide on first launch.** A new install opens a short guide: your station (callsign, grid, name, email and address, which fill in new logs and Cabrillo headers), the online logbooks (QRZ.com, Club Log, LoTW), the DX cluster, the chat, backups and updates, then an offer to set up the radio. Any step can be skipped, or the whole guide; what's filled in is kept, and everything can be changed later in Settings. About has **Run the setup guide…** to go through it again. Existing installs don't see it; settings brought across from OpenVKCL do, filled in from them.
+
+### Changed
+
+- About shows an update's notes as plain text, just what's new.
+
 ## [26.12.3] - 2026-12-02
 
 ### Added

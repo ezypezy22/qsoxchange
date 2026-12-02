@@ -64,6 +64,7 @@
   import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
   import CabrilloDialog from "$lib/components/CabrilloDialog.svelte";
   import AboutDialog from "$lib/components/AboutDialog.svelte";
+  import WelcomeWizard from "$lib/components/WelcomeWizard.svelte";
   import { setHue, setTheme, theme } from "$lib/theme.svelte";
   import AdifDialog from "$lib/components/AdifDialog.svelte";
   import Brand from "$lib/components/Brand.svelte";
@@ -121,6 +122,8 @@
   let rigDialog = $state(false);
   let keyerDialog = $state(false);
   let aboutDialog = $state(false);
+  /** The first-launch setup guide (or run again from About). */
+  let welcomeWizard = $state(false);
   let editRow = $state<QsoRow | null>(null);
   let cabrillo = $state<string | null>(null);
   /** What the Cabrillo check found in the log being exported. */
@@ -418,6 +421,8 @@
         contests = list.contests;
         contestErrors = list.errors;
         settings = await api.getSettings();
+        // A new install: the setup guide first.
+        if (!settings.welcome_done) welcomeWizard = true;
         version = await api.appVersion();
         rig = await api.rigStatus();
         clusterStatus = await api.clusterStatus();
@@ -962,6 +967,21 @@
     }
   }
 
+  /** The setup guide is done or skipped: keep what was filled in, and use it now. */
+  async function finishWelcome(next: Settings) {
+    welcomeWizard = false;
+    try {
+      settings = next;
+      await api.saveSettings($state.snapshot(next) as Settings);
+      clusterStatus = await api.clusterConnect(next.cluster);
+      heardStatus = await api.heardStatus();
+      if (next.station.callsign) say(`Welcome, ${next.station.callsign}!`);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+    refocus();
+  }
+
   async function saveCheckUpdates(on: boolean) {
     if (!settings) return;
     try {
@@ -1385,10 +1405,24 @@
     {version}
     checkUpdates={settings?.check_updates ?? true}
     oncheckupdates={settings ? saveCheckUpdates : undefined}
+    onsetup={settings
+      ? () => {
+          aboutDialog = false;
+          welcomeWizard = true;
+        }
+      : undefined}
     onclose={() => {
       aboutDialog = false;
       refocus();
     }}
+  />
+{/if}
+
+{#if welcomeWizard && settings}
+  <WelcomeWizard
+    {settings}
+    onfinish={finishWelcome}
+    onradio={() => (rigDialog = true)}
   />
 {/if}
 
