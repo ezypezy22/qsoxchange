@@ -571,6 +571,64 @@ export interface KeyerConfig {
   /** Run and S&P messages, F1 to F12. */
   run: KeyerMessage[];
   sp: KeyerMessage[];
+  /** The CW messages, sent in CW instead of the recordings. */
+  cw: CwConfig;
+}
+
+/** A CW keyer message: its label and its text, with macros (see `expandCw`). */
+export interface CwMessage {
+  label: string;
+  text: string;
+}
+
+/** Where CW is made: the radio's own keyer, or a K1EL WinKeyer on a serial port. */
+export type CwMethod = "radio" | "winkeyer";
+
+export interface CwConfig {
+  method: CwMethod;
+  /** The WinKeyer's serial port. */
+  port: string;
+  wpm: number;
+  run: CwMessage[];
+  sp: CwMessage[];
+}
+
+export const CW_MIN_WPM = 5;
+export const CW_MAX_WPM = 60;
+
+/** What the CW macros stand for, from the entry line. */
+export interface CwMacros {
+  /** My callsign: `*`. */
+  mycall: string;
+  /** The call on the entry line: `!`. */
+  call: string;
+  /** The serial number to send: `#`. */
+  nr: string;
+  /** The exchange sent, as the entry line shows it: `{EXCH}`. */
+  exch: string;
+}
+
+/**
+ * A CW message with its macros filled in, as N1MM has them: `*` my call, `!` the call on the
+ * entry line, `#` the serial number, `{EXCH}` the exchange sent. `{MYCALL}`, `{CALL}` and
+ * `{NR}` are the same as `*`, `!` and `#`. A report of 599 is sent as 5NN, as is usual.
+ */
+export function expandCw(text: string, m: CwMacros): string {
+  const cut = (s: string) => s.replace(/\b599\b/g, "5NN");
+  return text
+    .replace(/\{EXCH\}/gi, () => cut(m.exch))
+    .replace(/\{MYCALL\}/gi, () => m.mycall)
+    .replace(/\{CALL\}/gi, () => m.call)
+    .replace(/\{NR\}/gi, () => m.nr)
+    .replace(/[*!#]/g, (c) => (c === "*" ? m.mycall : c === "!" ? m.call : m.nr))
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+}
+
+/** What a CW key is called in the keyer's status, e.g. "cw-run-F1". */
+export function cwKeyId(set: KeySet, key: number): string {
+  return `cw-${set}-F${key + 1}`;
 }
 
 export interface KeyerStatus {
@@ -680,7 +738,79 @@ export interface Settings {
   cluster: ClusterConfig;
   clublog: ClubLogConfig;
   chat: ChatConfig;
+  wsjtx: WsjtxConfig;
+  backup: BackupConfig;
+  lotw: LotwConfig;
+  /** Look for a new version when QSOXchange starts. */
+  check_updates: boolean;
   last_log: string | null;
+}
+
+/** Contacts logged in WSJT-X (or JTDX), logged here too. */
+export interface WsjtxConfig {
+  enabled: boolean;
+  /** Where WSJT-X sends (its UDP Server): 127.0.0.1, or a multicast group such as 224.0.0.1. */
+  address: string;
+  port: number;
+}
+
+export interface WsjtxStatus {
+  listening: boolean;
+  /** The program last heard from, e.g. "WSJT-X" or "JTDX". */
+  program: string | null;
+  error: string | null;
+}
+
+/** A contact WSJT-X logged. */
+export interface WsjtxQso {
+  time: string;
+  call: string;
+  band: string;
+  /** As a general log keeps it, e.g. "FT8". */
+  mode: string;
+  /** As a contest log keeps it, e.g. "DG". */
+  contest_mode: string;
+  freq_khz: number | null;
+  sent_rst: string;
+  rcvd_rst: string;
+  locator: string;
+  name: string;
+  comment: string;
+  sent_exch: string;
+  rcvd_exch: string;
+  rcvd_nr: string;
+  program: string;
+}
+
+export const WSJTX_QSO_EVENT = "wsjtx-qso";
+export const WSJTX_STATUS_EVENT = "wsjtx-status";
+
+/** ARRL Logbook of The World. */
+export interface LotwConfig {
+  /** The LoTW login; empty uses the station callsign. */
+  callsign: string;
+  /** The LoTW website password. */
+  password: string;
+  /** TQSL's Station Location to sign uploads with. */
+  station_location: string;
+  /** TQSL itself; empty looks in the usual places. */
+  tqsl_path: string;
+}
+
+export interface BackupConfig {
+  /** Back up by itself: when the database opens, hourly while it's open, and on closing, if it has changed. */
+  enabled: boolean;
+  /** Where backups go; empty is a Backups folder beside the database. */
+  folder: string;
+  /** How many to keep; the oldest beyond that are removed. */
+  keep: number;
+}
+
+export interface BackupStatus {
+  folder: string;
+  count: number;
+  latest: string | null;
+  latest_time: string | null;
 }
 
 export interface ClusterConfig {
@@ -874,8 +1004,21 @@ export const api = {
   keyerInfo: () => invoke<KeyerInfo>("keyer_info"),
   /** Key the radio and play a message file. */
   keyerPlay: (file: string) => invoke<void>("keyer_play", { file }),
+  /** Send a CW message (macros filled in) through the radio's keyer or a WinKeyer; `id` names the key. */
+  keyerSendCw: (id: string, text: string) => invoke<void>("keyer_send_cw", { id, text }),
   /** Stop playing (unkeying the radio) or recording. */
   keyerStop: () => invoke<void>("keyer_stop"),
+  wsjtxStatus: () => invoke<WsjtxStatus>("wsjtx_status"),
+  /** Where TQSL is (from `path`, or the usual places), or null if it isn't. */
+  lotwTqsl: (path: string) => invoke<string | null>("lotw_tqsl", { path }),
+  /** Mark the contacts LoTW has confirmed as confirmed. */
+  lotwSync: (config: LotwConfig) => invoke<SyncResult>("lotw_sync", { config }),
+  /** Sign the contacts not yet sent to LoTW with TQSL, upload them and mark them sent. */
+  lotwUpload: (config: LotwConfig) => invoke<{ sent: number; message: string; view: LogView }>("lotw_upload", { config }),
+  /** Back up the open database now; returns the backup's path. */
+  backupNow: () => invoke<string>("backup_now"),
+  /** The open database's backups, with `config` (being edited) where given; null with no database open. */
+  backupStatus: (config?: BackupConfig) => invoke<BackupStatus | null>("backup_status", { config: config ?? null }),
   /** Record from the microphone into a file in the voice folder until stopped. */
   keyerRecord: (file: string) => invoke<void>("keyer_record", { file }),
   rigModels: () => invoke<RigModel[]>("rig_models"),

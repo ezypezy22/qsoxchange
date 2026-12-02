@@ -23,8 +23,12 @@ impl Client {
     }
 
     async fn read_line(&mut self) -> Result<String, String> {
+        self.read_line_within(TIMEOUT).await
+    }
+
+    async fn read_line_within(&mut self, wait: Duration) -> Result<String, String> {
         let mut line = String::new();
-        let n = timeout(TIMEOUT, self.stream.read_line(&mut line))
+        let n = timeout(wait, self.stream.read_line(&mut line))
             .await
             .map_err(|_| "the radio didn't answer; check it's switched on and the baud rate".to_string())?
             .map_err(|e| e.to_string())?;
@@ -54,6 +58,36 @@ impl Client {
             Err(e) => Err(e),
             Ok(_) => Ok(()),
         }
+    }
+
+    /// A set command, answered by `RPRT 0` on success; waits up to `wait` for the answer.
+    async fn set(&mut self, cmd: &str, wait: Duration) -> Result<(), String> {
+        self.send(cmd).await?;
+        match self.read_line_within(wait).await {
+            Err(e) if e == rprt_text("0") => Ok(()),
+            Err(e) => Err(e),
+            Ok(_) => Ok(()),
+        }
+    }
+
+    /// Send CW with the radio's keyer, at `wpm` where the radio lets its speed be set.
+    pub async fn send_morse(&mut self, text: &str, wpm: u32) -> Result<(), String> {
+        // Not every radio lets Hamlib set the keyer speed: send at its own speed then.
+        let _ = self.set(&format!("L KEYSPD {wpm}\n"), TIMEOUT).await;
+        // Some radios answer only once the message has been sent.
+        let wait = crate::cw::duration(text, wpm) + TIMEOUT;
+        self.set(&format!("b {text}\n"), wait).await.map_err(|e| {
+            if e.contains("doesn't support") {
+                "This radio can't send CW through Hamlib: use a WinKeyer (Keyer…)".to_string()
+            } else {
+                e
+            }
+        })
+    }
+
+    /// Stop sending CW.
+    pub async fn stop_morse(&mut self) -> Result<(), String> {
+        self.set("\\stop_morse\n", TIMEOUT).await
     }
 
     pub async fn poll(&mut self) -> Result<(u64, String), String> {

@@ -1,6 +1,7 @@
 //! Voice keyer: play a recorded message to the radio's sound device with PTT
 //! around it, and record messages from a microphone.
 
+use crate::cw::{self, CwConfig, CwMethod, CwOp, Winkeyer};
 use crate::lock::LockExt;
 use crate::rig::Rig;
 use rodio::Source;
@@ -59,6 +60,8 @@ pub struct KeyerConfig {
     pub repeat_ms: u64,
     pub run: Vec<Message>,
     pub sp: Vec<Message>,
+    /// The CW messages, sent in CW instead of the recordings.
+    pub cw: CwConfig,
 }
 
 impl Default for KeyerConfig {
@@ -76,6 +79,7 @@ impl Default for KeyerConfig {
             sp: messages([
                 "CQ", "S&P exch", "", "My call", "His call", "My call", "Rpt exch", "Agn?", "", "", "", "",
             ]),
+            cw: CwConfig::default(),
         }
     }
 }
@@ -268,6 +272,11 @@ pub struct Keyer {
     /// Stops whatever is playing or recording.
     stop: Mutex<Option<Arc<AtomicBool>>>,
     status: Arc<Mutex<KeyerStatus>>,
+    /// The WinKeyer, when CW is sent with one.
+    pub winkeyer: Arc<Winkeyer>,
+    /// Held while a CW message is sent, so a message stopped by the next one has
+    /// cleared the keyer before the next one goes in.
+    cw_turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 fn publish(app: &AppHandle, shared: &Mutex<KeyerStatus>, status: KeyerStatus) {
@@ -357,6 +366,85 @@ async fn play_with_ptt(rig: &Rig, cfg: &KeyerConfig, path: PathBuf, stop: Arc<At
 }
 
 impl Keyer {
+    /// Send `text` as CW (macros already filled in), through the radio or a WinKeyer.
+    /// `id` names the key, e.g. "cw-run-F1": it's what the status reports as playing,
+    /// and as finished once the message has had time to go out.
+    pub fn send_cw(&self, app: AppHandle, rig: Arc<Rig>, cfg: CwConfig, id: String, text: String) {
+        let stop = self.begin();
+        let shared = self.status.clone();
+        let winkeyer = self.winkeyer.clone();
+        let turn = self.cw_turn.clone();
+        let text = cw::clean(&text);
+        if text.is_empty() {
+            let error = Some("Nothing to send: type this key's message under Keyer…".to_string());
+            publish(&app, &shared, KeyerStatus { error, ..Default::default() });
+            return;
+        }
+        publish(&app, &shared, KeyerStatus { playing: Some(id.clone()), ..Default::default() });
+        tauri::async_runtime::spawn(async move {
+            let _turn = turn.lock().await;
+            if stop.load(Ordering::Relaxed) {
+                // Replaced by another message before it started.
+                return;
+            }
+            let wpm = cfg.wpm.clamp(cw::MIN_WPM, cw::MAX_WPM);
+            let started = Instant::now();
+            let sent = match cfg.method {
+                CwMethod::Radio => match rig.cw(CwOp::Send(text.clone(), wpm)).await {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err("No radio is connected to send CW: connect one under Radio…, or choose a \
+                                      WinKeyer under Keyer…"
+                        .to_string()),
+                    Err(e) => Err(e),
+                },
+                CwMethod::Winkeyer => {
+                    let (wk, port, t) = (winkeyer.clone(), cfg.port.clone(), text.clone());
+                    tauri::async_runtime::spawn_blocking(move || wk.send(&port, &t, wpm))
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string()))
+                }
+            };
+            // Keyers don't say when they've finished, so wait as long as the message takes.
+            let until = started + cw::duration(&text, wpm);
+            if sent.is_ok() {
+                while Instant::now() < until && !stop.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+            let stopped = stop.load(Ordering::Relaxed);
+            if stopped && sent.is_ok() {
+                match cfg.method {
+                    CwMethod::Radio => {
+                        let _ = rig.cw(CwOp::Stop).await;
+                    }
+                    CwMethod::Winkeyer => {
+                        let _ = tauri::async_runtime::spawn_blocking(move || winkeyer.stop()).await;
+                    }
+                }
+            }
+            // A message stopped by the next one leaves the status to that one.
+            if stopped && shared.guard().playing.as_deref() != Some(id.as_str()) {
+                return;
+            }
+            publish(
+                &app,
+                &shared,
+                KeyerStatus {
+                    finished: (sent.is_ok() && !stopped).then_some(id),
+                    error: sent.err(),
+                    ..Default::default()
+                },
+            );
+        });
+    }
+
+    /// The CW settings changed: let go of a WinKeyer no longer used.
+    pub fn cw_settings(&self, cfg: &CwConfig) {
+        let keep = cfg.method == CwMethod::Winkeyer && self.winkeyer.open_port().as_deref() == Some(cfg.port.trim());
+        if !keep {
+            self.winkeyer.close();
+        }
+    }
 
     /// Record from the microphone into `path` until stopped.
     pub fn record(&self, app: AppHandle, cfg: KeyerConfig, path: PathBuf) {

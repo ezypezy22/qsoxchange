@@ -343,6 +343,11 @@
     callInput?.focus();
   }
 
+  /** Whether the entry line is in CW, for the keyer settings to open on the CW messages. */
+  export function inCw(): boolean {
+    return modeClass(mode) === "CW";
+  }
+
   /**
    * Work a DX cluster spot: fill in the call and, unless the radio sets them,
    * the spot's band and any mode its comment names (e.g. "FT8 -12dB").
@@ -785,6 +790,8 @@
     <KeyerBar
       config={keyer}
       phone={modeClass(mode) === "PH"}
+      cw={modeClass(mode) === "CW"}
+      macros={{ mycall: setup.station.callsign.toUpperCase(), call: callKey, nr: check?.sent_nr ?? "", exch: sentText }}
       call={callKey}
       freqHz={rig.connected ? rig.freq_hz : null}
       onchange={onkeyerchange}
@@ -794,7 +801,7 @@
 
   <div class="funcs" role="group" aria-label="Entry functions">
     {#if keyer}
-      <button tabindex="-1" onclick={stopSending} title="Stop the voice keyer and any CQ repeat">Stop</button>
+      <button tabindex="-1" onclick={stopSending} title="Stop sending (voice or CW) and any CQ repeat">Stop</button>
     {/if}
     <button tabindex="-1" onclick={clear} title="Clear the call and fields (Esc)">Wipe</button>
     <button tabindex="-1" onclick={submit} disabled={busy || !call.trim()} title="Log the contact (Enter)">Log It</button>

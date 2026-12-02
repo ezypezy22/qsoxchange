@@ -9,6 +9,22 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **A CW keyer.** In CW the F-keys send typed messages as Morse, with N1MM's macros: `*` your call, `!` the call on the entry line, `#` the serial number and `{EXCH}` the exchange sent (599 goes out as 5NN). They're sent by the radio's own keyer, through Hamlib, FLRig (1.4 or later, with its CW keyer set up), TCI or a FlexRadio (CWX), or by a K1EL WinKeyer on a serial port. Run and S&P sets, F1 as CQ with CQ repeat, Esc to stop and the right-click to the settings all work as for voice. PgUp and PgDn change the speed by 2 wpm, and the speed shows beside CQ repeat. The messages are set under Keyer…, on its CW tab, with ▶ Send to try one.
+- **WSJT-X and JTDX.** A contact logged in WSJT-X (or JTDX) is logged in the open log here too, with its time, band, mode, reports, grid square and any contest exchange; one already in the log (same station, band and mode within two minutes) is skipped, and one the log doesn't take (a contest log on another band) is reported rather than logged. Turn it on under Settings › WSJT-X, which also says whether WSJT-X is running. A multicast address (such as 224.0.0.1) lets JTAlert or GridTracker listen too.
+- **Backups.** The database is copied whole into a Backups folder beside it (or a folder you choose) when it's opened, every hour while it's open and when QSOXchange closes, each time only if it has changed; the newest 20 are kept. Settings › Backups has Back up now, how many to keep and where, and the newest backup's time.
+- **Updates.** QSOXchange looks for a new version a few seconds after starting (this can be turned off in About), and an Update button appears in the toolbar when there is one: it downloads, installs and restarts. About also has Check for updates.
+
+- **LoTW.** Settings › LoTW uploads the open log's contacts not yet sent, signed by TQSL with your certificate and Station Location (contacts LoTW already has are skipped), and marks them sent. Fetch confirmations logs in to LoTW and marks the contacts it has confirmed; nothing is added to the log.
+- The DXpeditions spotted in the last half hour take turns in the toolbar's notice, a few seconds each, with the frequency, band and time of the latest spot; ones to a country or on a band not yet in the log come first, in the accent colour, and a newly needed one is shown at once. Click one to work it. Other messages still show first, for a few seconds.
+
+### Changed
+
+- The Voice keyer… button is now Keyer…, with Voice and CW tabs.
+- The main window has no frame: the header is its title bar (drag it to move the window, double-click it to maximise), with the version beside the name and minimise, maximise and close at the right.
+- The band spectrum starts taller (120 px rather than 60). A height you've set is kept.
+
 ## [26.11.20] - 2026-12-02
 
 ### Added

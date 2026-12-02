@@ -58,7 +58,9 @@
   const HEIGHT_KEY = "qsoxchange.spectrum.height";
   const HEIGHT_MIN = 40;
   const HEIGHT_MAX = 260;
-  const HEIGHT_DEFAULT = 60;
+  const HEIGHT_DEFAULT = 120;
+  /** The default before it was made taller: a height saved at it wasn't chosen, so it takes the new one. */
+  const OLD_DEFAULT = 60;
 
   function load(key: string): string | null {
     try {
@@ -82,7 +84,10 @@
     store(THEME_KEY, id);
   }
 
-  let height = $state(Math.min(HEIGHT_MAX, Math.max(HEIGHT_MIN, Number(load(HEIGHT_KEY)) || HEIGHT_DEFAULT)));
+  const savedHeight = Number(load(HEIGHT_KEY));
+  let height = $state(
+    Math.min(HEIGHT_MAX, Math.max(HEIGHT_MIN, savedHeight && savedHeight !== OLD_DEFAULT ? savedHeight : HEIGHT_DEFAULT)),
+  );
 
   /** Drag the strip's bottom edge to make the trace taller or shorter. */
   function dragHeight(e: PointerEvent) {

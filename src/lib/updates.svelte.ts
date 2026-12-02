@@ -1,0 +1,69 @@
+// New versions of QSOXchange: looked for at startup (unless turned off in Settings) and from
+// About, downloaded and installed on request, then the app restarts into the new version.
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { errorText } from "$lib/api";
+
+export const updates = $state<{
+  /** A newer version, once found. */
+  available: Update | null;
+  checking: boolean;
+  /** Downloading and installing: how far, 0 to 1, when the size is known. */
+  installing: boolean;
+  progress: number | null;
+  /** What the last check or install said, for the About window. */
+  message: string;
+  error: boolean;
+}>({ available: null, checking: false, installing: false, progress: null, message: "", error: false });
+
+/** Look for a newer version. `quiet` (at startup) says nothing unless one is found. */
+export async function checkForUpdate(quiet: boolean): Promise<Update | null> {
+  if (updates.checking || updates.installing) return updates.available;
+  updates.checking = true;
+  if (!quiet) updates.message = "";
+  try {
+    const found = await check();
+    updates.available = found;
+    if (!quiet) {
+      updates.message = found ? `QSOXchange ${found.version} is available.` : "This is the latest version.";
+      updates.error = false;
+    }
+    return found;
+  } catch (e) {
+    if (!quiet) {
+      updates.message = `Couldn't look for updates: ${errorText(e)}`;
+      updates.error = true;
+    }
+    return null;
+  } finally {
+    updates.checking = false;
+  }
+}
+
+/** Download and install the version found, then restart into it. */
+export async function installUpdate(): Promise<void> {
+  const update = updates.available;
+  if (!update || updates.installing) return;
+  updates.installing = true;
+  updates.progress = null;
+  updates.message = `Downloading QSOXchange ${update.version}…`;
+  updates.error = false;
+  let total = 0;
+  let got = 0;
+  try {
+    await update.downloadAndInstall((event) => {
+      if (event.event === "Started") total = event.data.contentLength ?? 0;
+      else if (event.event === "Progress") {
+        got += event.data.chunkLength;
+        updates.progress = total ? Math.min(1, got / total) : null;
+      } else if (event.event === "Finished") updates.message = "Installing…";
+    });
+    // Windows closes the app itself to run the installer; elsewhere, restart into the new version.
+    await relaunch();
+  } catch (e) {
+    updates.message = `The update didn't install: ${errorText(e)}`;
+    updates.error = true;
+  } finally {
+    updates.installing = false;
+  }
+}

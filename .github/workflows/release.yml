@@ -89,9 +89,14 @@ jobs:
           New-Item -ItemType Directory -Force src-tauri/hamlib | Out-Null
           Copy-Item "$src/bin/rigctld.exe", "$src/bin/*.dll", "$src/COPYING*.txt", "$src/LICENSE.txt" src-tauri/hamlib/
 
+      # TAURI_SIGNING_PRIVATE_KEY signs the update files (and latest.json, which tauri-action
+      # attaches to the release) that installed copies download to update themselves. The key
+      # has no password; keep the private key only in this secret and somewhere safe offline.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: QSOXchange ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}

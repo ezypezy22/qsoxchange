@@ -27,6 +27,8 @@
     CLUSTER_STATUS_EVENT,
     HEARD_REPORTS_EVENT,
     HEARD_STATUS_EVENT,
+    WSJTX_QSO_EVENT,
+    type WsjtxQso,
     type HeardReport,
     type HeardStatus,
     type Changed,
@@ -64,6 +66,7 @@
   import { setHue, setTheme, theme } from "$lib/theme.svelte";
   import AdifDialog from "$lib/components/AdifDialog.svelte";
   import Brand from "$lib/components/Brand.svelte";
+  import WindowControls from "$lib/components/WindowControls.svelte";
   import Clock from "$lib/components/Clock.svelte";
   import LogChooser from "$lib/components/LogChooser.svelte";
   import Modal from "$lib/components/Modal.svelte";
@@ -74,6 +77,7 @@
   import { handlers as remoteHandlers, leave as leaveRemote, remote } from "$lib/remote.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { spotAllowed } from "$lib/spotfilter";
+  import { checkForUpdate, installUpdate, updates } from "$lib/updates.svelte";
 
   /** The operator's database and the logs in it: the start screen and the chooser show these. */
   let database = $state<DatabaseState | null>(null);
@@ -135,6 +139,7 @@
   function say(text: string, isError = false) {
     notice = text;
     noticeIsError = isError;
+    noticeAt = now = Date.now();
   }
 
   /** The station being looked up, from a right-click on a spot. */
@@ -178,22 +183,58 @@
   const dxpedAlerted = new Map<string, number>();
   const DXPED_REALERT_MS = 30 * 60_000;
 
-  /** Say when a DXpedition to a country, or on a band, not yet in the log is spotted. */
+  /** DXpeditions spotted in the last half hour, the latest spot of each: the toolbar's notice
+   * goes round them in turn when it has nothing else to say. Needed ones come first. */
+  type DxTick = { spot: Spot; need: "country" | "band" | null };
+  let dxTicker = $state<DxTick[]>([]);
+  let tickerIndex = $state(0);
+  const DXPED_SHOW_MS = 30 * 60_000;
+  /** How long a message holds the notice before the DXpeditions come back. */
+  const NOTICE_MS = 12_000;
+  const NOTICE_ERROR_MS = 30_000;
+  let noticeAt = $state(0);
+  let now = $state(Date.now());
+  let showNotice = $derived(!!notice && now - noticeAt < (noticeIsError ? NOTICE_ERROR_MS : NOTICE_MS));
+  let dxTick = $derived(dxTicker.length ? dxTicker[tickerIndex % dxTicker.length] : null);
+
+  /** Keep the DXpedition list for the notice: add (or refresh) a DXpedition when it's spotted, and
+   * bring one to a country, or on a band, not yet in the log to the front at once. */
   function alertDxpedition(s: Spot) {
-    const d = s.dxpedition;
-    if (!d || !view?.contest.general || s.dxcc == null) return;
+    if (!s.dxpedition) return;
     if (settings && !spotAllowed(s, settings.cluster, myCall())) return;
-    const country = !view.qsos.some((q) => q.dxcc === s.dxcc);
-    const band = !country && !!s.band && !view.qsos.some((q) => q.dxcc === s.dxcc && q.band === s.band);
-    if (!country && !band) return;
+    let need: DxTick["need"] = null;
+    if (view?.contest.general && s.dxcc != null) {
+      if (!view.qsos.some((q) => q.dxcc === s.dxcc)) need = "country";
+      else if (s.band && !view.qsos.some((q) => q.dxcc === s.dxcc && q.band === s.band)) need = "band";
+    }
+    const rest = dxTicker.filter((t) => t.spot.call !== s.call);
+    const item = { spot: s, need };
+    dxTicker = need ? [item, ...rest.filter((t) => t.need), ...rest.filter((t) => !t.need)] : [...rest, item];
+    if (!need) return;
     const k = `${s.call}|${s.band}`;
     if (Date.now() - (dxpedAlerted.get(k) ?? 0) < DXPED_REALERT_MS) return;
     dxpedAlerted.set(k, Date.now());
-    say(
-      `DXpedition ${s.call} (${d.entity}) on ${s.freq_khz.toFixed(1)} ${s.band ?? ""}: ` +
-        (country ? "a new country" : `new on ${s.band}`),
-    );
+    // Newly needed: shown now, over any message.
+    tickerIndex = 0;
+    noticeAt = 0;
   }
+
+  /** Every few seconds: drop DXpeditions not spotted lately, and show the next. */
+  function turnTicker() {
+    now = Date.now();
+    const cutoff = now - DXPED_SHOW_MS;
+    const kept = dxTicker.filter((t) => new Date(t.spot.time).getTime() >= cutoff);
+    if (kept.length !== dxTicker.length) dxTicker = kept;
+    if (!showNotice && dxTicker.length > 1) tickerIndex = (tickerIndex + 1) % dxTicker.length;
+  }
+
+  function tickText(t: DxTick): string {
+    const s = t.spot;
+    const need = t.need === "country" ? " · NEW COUNTRY" : t.need === "band" ? ` · NEW ON ${s.band}` : "";
+    return `${s.call} ${s.dxpedition?.entity ?? ""} · ${s.freq_khz.toFixed(1)} ${s.band ?? ""} at ${hhmmUtc(s.time)}${need}`;
+  }
+
+  const hhmmUtc = (iso: string) => new Date(iso).toISOString().slice(11, 16) + "Z";
 
   /** Show `v`. `change`, when it's all that changed (a contact logged, edited or deleted), goes to
    * popped-out windows in place of the whole log, which they'd otherwise fetch again each time. */
@@ -343,6 +384,8 @@
       if (view) setView(applyChange(view, change), change);
     });
     const unlistenOnline = listen<string[]>(SHARED_ONLINE_EVENT, (e) => (sharedOperators = e.payload));
+    const unlistenWsjtx = listen<WsjtxQso>(WSJTX_QSO_EVENT, (e) => logWsjtx(e.payload));
+    const ticker = setInterval(turnTicker, 6000);
     api.shareStatus().then((s) => (sharedOperators = s.operators)).catch(() => {});
     // Joined to another computer's log: its changes arrive here.
     remoteHandlers.changed = (raw) => {
@@ -397,6 +440,11 @@
         say(errorText(e), true);
       }
       refreshLookupFiles();
+      // DXpeditions spotted before the app opened, for the notice (no older than it shows).
+      const recent = Date.now() - DXPED_SHOW_MS;
+      for (const s of spots) if (s.dxpedition && new Date(s.time).getTime() >= recent) alertDxpedition(s);
+      // A little after starting, so it doesn't hold anything up.
+      if (settings?.check_updates) setTimeout(() => checkForUpdate(true), 8000);
     })();
     return () => {
       unlisten.then((f) => f());
@@ -412,6 +460,8 @@
       unlistenSettings.then((f) => f());
       unlistenShared.then((f) => f());
       unlistenOnline.then((f) => f());
+      unlistenWsjtx.then((f) => f());
+      clearInterval(ticker);
       remoteHandlers.changed = remoteHandlers.reload = remoteHandlers.closed = remoteHandlers.lost = undefined;
     };
   });
@@ -693,6 +743,47 @@
     }
   }
 
+  /** A contact WSJT-X (or JTDX) logged: log it here too, as if it had been typed in. */
+  async function logWsjtx(q: WsjtxQso) {
+    const from = q.program || "WSJT-X";
+    if (!view) {
+      say(`${from} logged ${q.call}, but no log is open to log it in`, true);
+      return;
+    }
+    const mode = view.contest.general ? q.mode : q.contest_mode;
+    if (!view.contest.bands.includes(q.band) || !view.contest.modes.includes(mode)) {
+      say(`${from} logged ${q.call} on ${q.band} ${q.mode}, which this log doesn't take`, true);
+      return;
+    }
+    // Already in the log (the same station, band and mode within two minutes): sent twice, or logged by hand.
+    const at = new Date(q.time).getTime();
+    const already = view.qsos.some(
+      (r) => r.call === q.call && r.band === q.band && r.mode === mode && Math.abs(new Date(r.time).getTime() - at) < 120_000,
+    );
+    if (already) return;
+    try {
+      await logQso({
+        time: q.time,
+        call: q.call,
+        band: q.band,
+        mode,
+        freq_khz: q.freq_khz,
+        sent_rst: q.sent_rst,
+        rcvd_rst: q.rcvd_rst,
+        rcvd_nr: q.rcvd_nr,
+        sent_exch: q.sent_exch,
+        rcvd_exch: q.rcvd_exch,
+        rcvd_locator: q.locator,
+        name: q.name,
+        qth: "",
+        comment: q.comment,
+      });
+      say(`Logged ${q.call} from ${from}`);
+    } catch (e) {
+      say(`${from} logged ${q.call}, but it couldn't be logged here: ${errorText(e)}`, true);
+    }
+  }
+
   async function saveQso(qso: Qso) {
     try {
       const change = await api.updateQso(qso);
@@ -839,6 +930,9 @@
         settings.cluster = lookups.cluster;
         settings.clublog = lookups.clublog;
         settings.chat = lookups.chat;
+        settings.wsjtx = lookups.wsjtx;
+        settings.backup = lookups.backup;
+        settings.lotw = lookups.lotw;
         await api.saveSettings($state.snapshot(settings) as Settings);
         clusterStatus = await api.clusterConnect(lookups.cluster);
         heardStatus = await api.heardStatus();
@@ -857,6 +951,16 @@
     if (!settings) return;
     try {
       settings.keyer = keyer;
+      await api.saveSettings($state.snapshot(settings) as Settings);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  async function saveCheckUpdates(on: boolean) {
+    if (!settings) return;
+    try {
+      settings.check_updates = on;
       await api.saveSettings($state.snapshot(settings) as Settings);
     } catch (e) {
       say(errorText(e), true);
@@ -886,9 +990,11 @@
 <svelte:window onkeydown={onWindowKeydown} />
 
 <div class="app">
-  <header>
-    <div class="title">
+  <!-- The window has no frame: the header is its title bar, dragged by any part that isn't a control. -->
+  <header data-tauri-drag-region>
+    <div class="title" data-tauri-drag-region>
       <Brand />
+      {#if version}<span class="version" data-tauri-drag-region>v{version}</span>{/if}
       {#if view}
         <span class="contest" title="The log's name in your database: {view.name}">{view.name}</span>
         <span class="mono call">{view.setup.station.callsign}</span>
@@ -936,6 +1042,7 @@
         {/if}
       </svg>
     </button>
+    <WindowControls />
   </header>
 
   <nav>
@@ -980,12 +1087,35 @@
     {/if}
     <span class="sep"></span>
     <button onclick={() => (rigDialog = true)}>Radio…</button>
-    <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice messages and CQ repeat (or right-click an F-key)"
-      >Voice keyer…</button
+    <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
+      >Keyer…</button
     >
     <button onclick={() => (aboutDialog = true)}>About</button>
-    {#if notice}
+    {#if updates.available}
+      <button
+        class="update"
+        onclick={installUpdate}
+        disabled={updates.installing}
+        title="Download QSOXchange {updates.available.version}, install it and restart"
+        >{updates.installing
+          ? `Updating${updates.progress != null ? ` ${Math.round(updates.progress * 100)}%` : "…"}`
+          : `Update to ${updates.available.version}`}</button
+      >
+    {/if}
+    {#if showNotice || (notice && !dxTick)}
       <span class="notice" class:error={noticeIsError} title={notice}>{notice}</span>
+    {:else if dxTick}
+      {#key dxTick.spot.call}
+        <button
+          class="notice ticker"
+          class:need={!!dxTick.need}
+          onclick={() => dxTick && entry?.workSpot(dxTick.spot)}
+          title="DXpedition spotted by {dxTick.spot.spotter}{dxTick.spot.comment ? `: ${dxTick.spot.comment}` : ''}. Click to work it."
+        >
+          <span class="label">DXpedition{dxTicker.length > 1 ? ` ${(tickerIndex % dxTicker.length) + 1}/${dxTicker.length}` : ""}</span>
+          {tickText(dxTick)}
+        </button>
+      {/key}
     {/if}
   </nav>
 
@@ -1248,6 +1378,8 @@
 {#if aboutDialog}
   <AboutDialog
     {version}
+    checkUpdates={settings?.check_updates ?? true}
+    oncheckupdates={settings ? saveCheckUpdates : undefined}
     onclose={() => {
       aboutDialog = false;
       refocus();
@@ -1260,6 +1392,8 @@
     initial={settings.keyer}
     radioConnected={rig.connected}
     tci={settings.rig.kind === "tci"}
+    mycall={myCall()}
+    cwFirst={entry?.inCw() ?? false}
     onsave={saveKeyer}
     onclose={() => {
       keyerDialog = false;
@@ -1348,6 +1482,12 @@
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
+  }
+  .title .version {
+    font-size: 0.75rem;
+    color: var(--muted);
+    align-self: flex-end;
+    margin: 0 0 3px -6px;
   }
   .title .contest {
     padding-left: 14px;
@@ -1447,6 +1587,12 @@
     border: 2px solid var(--fg);
     background: var(--accent);
   }
+  .update {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--bg);
+    font-weight: 700;
+  }
   .joined {
     font-size: 0.8rem;
     font-weight: 600;
@@ -1498,6 +1644,45 @@
   }
   .notice.error {
     color: var(--bad);
+  }
+  .notice.ticker {
+    all: unset;
+    margin-left: auto;
+    min-width: 0;
+    flex: 0 1 auto;
+    font-size: 0.85rem;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    padding: 2px 8px;
+    border-radius: var(--radius);
+    animation: tick-in 0.4s ease-out;
+  }
+  .notice.ticker:hover {
+    background: var(--hover);
+  }
+  .notice.ticker.need {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .ticker .label {
+    margin-right: 6px;
+    padding: 0 6px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    opacity: 0.8;
+  }
+  @keyframes tick-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
   }
   main {
     display: grid;

@@ -4,8 +4,21 @@ use crate::model::Station;
 use crate::qrz::QrzConfig;
 use crate::rig::RigConfig;
 use crate::keyer::KeyerConfig;
+use crate::backup::BackupConfig;
+use crate::wsjtx::WsjtxConfig;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+/// Whether to look for updates at startup: on unless turned off, settings from before included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CheckUpdates(pub bool);
+
+impl Default for CheckUpdates {
+    fn default() -> Self {
+        CheckUpdates(true)
+    }
+}
 
 /// The QSOXchange chat server to talk on.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -28,6 +41,14 @@ pub struct Settings {
     pub cluster: ClusterConfig,
     pub clublog: ClubLogConfig,
     pub chat: ChatConfig,
+    /// Contacts logged in WSJT-X (or JTDX), logged here too.
+    pub wsjtx: WsjtxConfig,
+    /// Backups of the database.
+    pub backup: BackupConfig,
+    /// ARRL Logbook of The World.
+    pub lotw: crate::lotw::LotwConfig,
+    /// Look for a new version when QSOXchange starts.
+    pub check_updates: CheckUpdates,
     /// The database used last time.
     pub database: Option<String>,
     /// The log open before databases (a single file), until it's been imported.

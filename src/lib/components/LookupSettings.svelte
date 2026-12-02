@@ -1,11 +1,22 @@
 <script lang="ts" module>
-  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat";
-  export const SECTIONS: [SettingsSection, string][] = [
+  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat" | "wsjtx" | "backup" | "lotw";
+  /** The online services, together under one tab. */
+  export type Integration = "qrz" | "clublog" | "lotw";
+  export const INTEGRATIONS: [Integration, string][] = [
     ["qrz", "QRZ.com"],
     ["clublog", "Club Log"],
+    ["lotw", "LoTW"],
+  ];
+  export const isIntegration = (s: string): s is Integration => INTEGRATIONS.some(([id]) => id === s);
+  /** The Settings window's tabs, after Log setup: the integrations share one. */
+  export type SettingsTab = Exclude<SettingsSection, Integration> | "integrations";
+  export const SECTIONS: [SettingsTab, string][] = [
+    ["integrations", "Integrations"],
     ["confirm", "Confirmations"],
     ["cluster", "DX cluster"],
     ["chat", "Chat"],
+    ["wsjtx", "WSJT-X"],
+    ["backup", "Backups"],
     ["country", "Country file"],
     ["scp", "Check partial"],
     ["lists", "Code lists"],
@@ -17,7 +28,8 @@
   import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, dateTimeText, errorText, zoneLabel, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type LogView, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus } from "$lib/api";
+  import { api, dateTimeText, errorText, zoneLabel, type BackupConfig, type BackupStatus, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type LogView, type LotwConfig, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus, type WsjtxConfig, type WsjtxStatus } from "$lib/api";
+  import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
   let {
     section,
@@ -25,6 +37,9 @@
     cluster = $bindable(),
     clublog = $bindable(),
     chat = $bindable(),
+    wsjtx = $bindable(),
+    backup = $bindable(),
+    lotw = $bindable(),
     stationCall,
     logOpen,
     onlogchange,
@@ -37,6 +52,9 @@
     cluster: ClusterConfig;
     clublog: ClubLogConfig;
     chat: ChatConfig;
+    wsjtx: WsjtxConfig;
+    backup: BackupConfig;
+    lotw: LotwConfig;
     /** Logs in to the cluster when no cluster callsign is set. */
     stationCall: string;
     /** Confirmations can only be fetched into an open log. */
@@ -67,7 +85,54 @@
   let testMessage = $state("");
   let testError = $state(false);
 
+  let wsjtxStatus = $state<WsjtxStatus | null>(null);
+  let backupStatus = $state<BackupStatus | null>(null);
+  let backupBusy = $state(false);
+  let backupMessage = $state<{ text: string; bad: boolean } | null>(null);
+
+  // The backup folder and count as the settings being edited would have them.
+  $effect(() => {
+    const cfg = $state.snapshot(backup) as BackupConfig;
+    if (section !== "backup") return;
+    const timer = setTimeout(() => api.backupStatus(cfg).then((s) => (backupStatus = s)).catch(() => {}), 200);
+    return () => clearTimeout(timer);
+  });
+
+  async function backUpNow() {
+    backupBusy = true;
+    backupMessage = null;
+    try {
+      const path = await api.backupNow();
+      backupMessage = { text: `Backed up to ${path}`, bad: false };
+      backupStatus = await api.backupStatus($state.snapshot(backup) as BackupConfig);
+    } catch (e) {
+      backupMessage = { text: errorText(e), bad: true };
+    } finally {
+      backupBusy = false;
+    }
+  }
+
+  /** Where TQSL is, as the settings being edited would find it. */
+  let tqslFound = $state<string | null | undefined>(undefined);
+  $effect(() => {
+    const path = lotw.tqsl_path;
+    if (section !== "lotw") return;
+    const timer = setTimeout(() => api.lotwTqsl(path).then((p) => (tqslFound = p)).catch(() => (tqslFound = null)), 200);
+    return () => clearTimeout(timer);
+  });
+
+  async function chooseTqsl() {
+    const path = await open({ multiple: false, directory: false, title: "Where is TQSL?" });
+    if (typeof path === "string") lotw.tqsl_path = path;
+  }
+
+  async function chooseBackupFolder() {
+    const dir = await open({ directory: true, multiple: false, title: "Folder for backups" });
+    if (typeof dir === "string") backup.folder = dir;
+  }
+
   onMount(async () => {
+    api.wsjtxStatus().then((s) => (wsjtxStatus = s)).catch(() => {});
     try {
       scp = await api.scpStatus();
       cty = await api.ctyStatus();
@@ -436,6 +501,76 @@
       files.
     </p>
     {/if}
+    {#if section === "lotw"}
+    <h3>Logbook of The World</h3>
+    <h4>Upload (push)</h4>
+    <div class="row">
+      <label class="grow">
+        TQSL Station Location
+        <input bind:value={lotw.station_location} placeholder="As named in TQSL, e.g. Home" autocomplete="off" spellcheck="false" />
+      </label>
+    </div>
+    <div class="row">
+      <label class="grow">
+        TQSL program
+        <input bind:value={lotw.tqsl_path} placeholder={tqslFound ?? "Found by itself where it's installed"} autocomplete="off" spellcheck="false" />
+      </label>
+      <button onclick={chooseTqsl}>Choose…</button>
+    </div>
+    <p class="status" class:ok={!!tqslFound} class:bad={tqslFound === null}>
+      {tqslFound ? `TQSL: ${tqslFound}` : tqslFound === null ? "TQSL isn't installed here (or isn't where it says above)" : ""}
+    </p>
+    <div class="row">
+      <button
+        onclick={() =>
+          sync("lotw-up", async () => {
+            const r = await api.lotwUpload($state.snapshot(lotw) as LotwConfig);
+            onlogchange(r.view);
+            return r.message;
+          })}
+        disabled={!!syncBusy || !logOpen || !tqslFound || !lotw.station_location.trim()}
+        title={logOpen ? "Sign the contacts not yet sent with TQSL and upload them" : "Open a log first"}
+      >
+        {syncBusy === "lotw-up" ? "Signing and uploading…" : "Upload new contacts"}
+      </button>
+    </div>
+    {#if syncMessage["lotw-up"]?.text}<p class="status" class:bad={syncMessage["lotw-up"].bad} class:ok={!syncMessage["lotw-up"].bad}>{syncMessage["lotw-up"].text}</p>{/if}
+
+    <h4>Confirmations (pull)</h4>
+    <div class="row">
+      <label>
+        LoTW callsign
+        <input
+          class="mono"
+          bind:value={lotw.callsign}
+          oninput={() => (lotw.callsign = lotw.callsign.toUpperCase())}
+          placeholder={stationCall}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </label>
+      <label>
+        LoTW password
+        <input type="password" bind:value={lotw.password} autocomplete="off" />
+      </label>
+      <button
+        onclick={() => fetchConfirmations("lotw", () => api.lotwSync($state.snapshot(lotw) as LotwConfig))}
+        disabled={!!syncBusy || !logOpen || !lotw.password}
+        title={logOpen ? "Mark the contacts LoTW has confirmed as confirmed" : "Open a log first"}
+      >
+        {syncBusy === "lotw" ? "Fetching…" : "Fetch confirmations"}
+      </button>
+    </div>
+    {#if syncMessage.lotw?.text}<p class="status" class:bad={syncMessage.lotw.bad} class:ok={!syncMessage.lotw.bad}>{syncMessage.lotw.text}</p>{/if}
+    <p class="hint">
+      Uploads go through ARRL's TQSL, which signs them with your certificate: install it from
+      <a href="https://lotw.arrl.org" onclick={(e) => link(e, "https://lotw.arrl.org")}>lotw.arrl.org</a>, load your
+      certificate, and make a Station Location for this callsign; type its name above. Upload new contacts sends the
+      open log's contacts not yet sent, skipping any LoTW already has, and marks them sent. Fetch confirmations logs in
+      to the LoTW website with the callsign and password above and marks the contacts LoTW has matched as confirmed;
+      nothing is added to the log. The password is kept in QSOXchange's settings on this computer, not in your logs.
+    </p>
+    {/if}
     {#if section === "confirm"}
     <h3>Confirmations from a file</h3>
     <div class="row">
@@ -548,6 +683,69 @@
       out into its own window; click a callsign in it to put it on the entry line.
     </p>
     {/if}
+    {#if section === "wsjtx"}
+    <h3>WSJT-X</h3>
+    <label class="check">
+      <input type="checkbox" bind:checked={wsjtx.enabled} />
+      Log contacts here as WSJT-X (or JTDX) logs them
+    </label>
+    <div class="row">
+      <label class="host">
+        UDP Server address
+        <input class="mono" bind:value={wsjtx.address} placeholder="127.0.0.1" autocomplete="off" spellcheck="false" />
+      </label>
+      <label class="port">Port <input type="number" bind:value={wsjtx.port} min="1" max="65535" /></label>
+    </div>
+    {#if wsjtxStatus?.error}
+      <p class="status bad">{wsjtxStatus.error}</p>
+    {:else if wsjtxStatus?.listening}
+      <p class="status ok">Listening{wsjtxStatus.program ? `: ${wsjtxStatus.program} is running` : ", but nothing has been heard from WSJT-X yet"}</p>
+    {/if}
+    <p class="hint">
+      In WSJT-X, open File › Settings › Reporting: set the UDP Server and port to the same as here, tick "Accept UDP
+      requests", and tick "Prompt me to log QSO" or "Log automatically". When you log a contact there, it's logged in the
+      open log here, with its time, band, mode, report and grid square. One already in the log is skipped.
+    </p>
+    <p class="hint">
+      If JTAlert, GridTracker or another program is listening to WSJT-X too, set WSJT-X's UDP Server to a multicast address
+      such as 224.0.0.1 and use the same here, so all of them hear it. Changes take effect when you save.
+    </p>
+    {/if}
+    {#if section === "backup"}
+    <h3>Backups</h3>
+    <label class="check">
+      <input type="checkbox" bind:checked={backup.enabled} />
+      Back up my database when it's opened, every hour while it's open, and when QSOXchange closes (only when it has changed)
+    </label>
+    <div class="row">
+      <label class="grow">
+        Folder
+        <input bind:value={backup.folder} placeholder="A Backups folder beside the database" autocomplete="off" spellcheck="false" />
+      </label>
+      <button onclick={chooseBackupFolder}>Choose…</button>
+      <label class="port">Keep <input type="number" bind:value={backup.keep} min="1" max="1000" /></label>
+    </div>
+    {#if backupStatus}
+      <p class="status">
+        {backupStatus.count
+          ? `${backupStatus.count} backup${backupStatus.count === 1 ? "" : "s"} in ${backupStatus.folder}; the newest from ${backupStatus.latest_time ? dateTimeText(backupStatus.latest_time) : "?"} (${zoneLabel()})`
+          : `No backups yet in ${backupStatus.folder}`}
+      </p>
+    {:else}
+      <p class="status">Open your database to back it up.</p>
+    {/if}
+    <div class="row">
+      <button onclick={backUpNow} disabled={backupBusy || !backupStatus}>{backupBusy ? "Backing up…" : "Back up now"}</button>
+      <button onclick={() => backupStatus?.latest && revealItemInDir(backupStatus.latest)} disabled={!backupStatus?.latest}>Show backups</button>
+    </div>
+    {#if backupMessage}<p class="status" class:bad={backupMessage.bad} class:ok={!backupMessage.bad}>{backupMessage.text}</p>{/if}
+    <p class="hint">
+      Each backup is a whole copy of the database, named with the date and time it was made, and the oldest are removed
+      past the number to keep. To go back to one, choose Open log, then open the backup as your database (or close
+      QSOXchange and copy it over your database). A folder on another drive or a synced folder (OneDrive, Dropbox) keeps
+      them safe if this computer's disk fails. Back up now uses the folder and number saved, so save first after changing them.
+    </p>
+    {/if}
   </div>
 
 
@@ -605,6 +803,9 @@
   }
   .row label.port {
     flex: 0 0 6em;
+  }
+  .row label.grow {
+    flex: 1;
   }
   .hint {
     font-size: 0.8rem;

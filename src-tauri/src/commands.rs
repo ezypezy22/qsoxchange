@@ -145,6 +145,8 @@ pub struct AppState {
     pub heard: crate::heard::Heard,
     /// Sharing the open log with other computers on the network.
     pub hub: shared::Hub,
+    /// Listening for contacts logged in WSJT-X.
+    pub wsjtx: crate::wsjtx::Wsjtx,
 }
 
 impl AppState {
@@ -184,7 +186,22 @@ impl AppState {
             cluster: Cluster::default(),
             heard: Default::default(),
             hub: shared::Hub::default(),
+            wsjtx: Default::default(),
         }
+    }
+
+    /// Back up the open database, if there is one: in the background, and (unless
+    /// `force`) only when backups are on and it has changed since the last.
+    pub fn back_up_soon(&self, force: bool) {
+        let Some(path) = self.database.guard().as_ref().map(|d| d.path().to_path_buf()) else {
+            return;
+        };
+        let cfg = self.settings.guard().backup.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = crate::backup::back_up(&cfg, &path, force) {
+                eprintln!("{e}");
+            }
+        });
     }
 
     fn load_contests(&self) -> (Vec<ContestDef>, Vec<String>) {
@@ -604,11 +621,17 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 }
 
 #[tauri::command(async)]
-pub fn save_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
+pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> CmdResult<()> {
     // New settings, perhaps a new token: Club Log may be tried again.
     clublog::reset_refused();
     settings.save(&state.settings_path)?;
-    *state.settings.guard() = settings;
+    let old = std::mem::replace(&mut *state.settings.guard(), settings.clone());
+    if old.keyer.cw != settings.keyer.cw {
+        state.keyer.cw_settings(&settings.keyer.cw);
+    }
+    if old.wsjtx != settings.wsjtx {
+        state.wsjtx.start(app, settings.wsjtx);
+    }
     Ok(())
 }
 
@@ -675,7 +698,35 @@ pub fn database_open(state: State<AppState>, path: Option<String>, create: bool)
     *state.log.guard() = None;
     *state.database.guard() = Some(db);
     state.remember_database(&path);
+    state.back_up_soon(false);
     database_state_of(&state)
+}
+
+/// Back up the open database now, whether or not it has changed. Returns the backup's path.
+#[tauri::command(async)]
+pub fn backup_now(state: State<AppState>) -> CmdResult<String> {
+    let path = state.database.guard().as_ref().map(|d| d.path().to_path_buf()).ok_or("Open your database first")?;
+    let cfg = state.settings.guard().backup.clone();
+    let made = crate::backup::back_up(&cfg, &path, true)?.ok_or("No backup was made")?;
+    Ok(made.display().to_string())
+}
+
+/// Where the open database's backups go, how many there are and the newest. Uses
+/// `config` (the settings being edited) where given.
+#[tauri::command]
+pub fn backup_status(
+    state: State<AppState>,
+    config: Option<crate::backup::BackupConfig>,
+) -> Option<crate::backup::BackupStatus> {
+    let path = state.database.guard().as_ref().map(|d| d.path().to_path_buf())?;
+    let cfg = config.unwrap_or_else(|| state.settings.guard().backup.clone());
+    Some(crate::backup::status(&cfg, &path))
+}
+
+/// Whether QSOXchange is listening for WSJT-X, and what it last heard.
+#[tauri::command]
+pub fn wsjtx_status(state: State<AppState>) -> crate::wsjtx::WsjtxStatus {
+    state.wsjtx.status()
 }
 
 /// A new log in the open database, opened.
@@ -1679,6 +1730,14 @@ pub fn keyer_play(app: AppHandle, state: State<AppState>, file: String) -> CmdRe
     Ok(())
 }
 
+/// Send a CW message (its macros filled in) through the radio's keyer or a WinKeyer.
+/// `id` names the key, e.g. "cw-run-F1", for the status.
+#[tauri::command]
+pub fn keyer_send_cw(app: AppHandle, state: State<AppState>, id: String, text: String) {
+    let cfg = state.settings.guard().keyer.cw.clone();
+    state.keyer.send_cw(app, state.rig.clone(), cfg, id, text);
+}
+
 /// Stop playing (unkeying the radio) or recording.
 #[tauri::command]
 pub fn keyer_stop(state: State<AppState>) {
@@ -1983,6 +2042,81 @@ pub async fn qrz_test(state: State<'_, AppState>, config: QrzConfig) -> CmdResul
 pub async fn qrz_sync(state: State<'_, AppState>, key: String) -> CmdResult<SyncResult> {
     let records = crate::qrz::fetch_confirmed(&key, &qrz_agent()).await?;
     merge_confirmations(&state, &records)
+}
+
+/// Where TQSL is, from `path` (settings being edited) or the usual places.
+#[tauri::command]
+pub fn lotw_tqsl(path: String) -> Option<String> {
+    crate::lotw::find_tqsl(&path).map(|p| p.display().to_string())
+}
+
+/// Mark the contacts LoTW has confirmed as confirmed, logging in with `config` (which may not be saved yet).
+#[tauri::command]
+pub async fn lotw_sync(state: State<'_, AppState>, config: crate::lotw::LotwConfig) -> CmdResult<SyncResult> {
+    let login = match config.callsign.trim() {
+        "" => state.settings.guard().station.callsign.clone(),
+        c => c.to_string(),
+    };
+    let records = crate::lotw::fetch_confirmations(&login, &config.password, &qrz_agent()).await?;
+    merge_confirmations(&state, &records)
+}
+
+#[derive(Serialize)]
+pub struct LotwUpload {
+    /// Contacts sent to TQSL.
+    pub sent: usize,
+    pub message: String,
+    pub view: LogView,
+}
+
+/// Sign the open log's contacts not yet sent to LoTW with TQSL, upload them, and mark them sent.
+#[tauri::command]
+pub async fn lotw_upload(state: State<'_, AppState>, config: crate::lotw::LotwConfig) -> CmdResult<LotwUpload> {
+    let tqsl = crate::lotw::find_tqsl(&config.tqsl_path)
+        .ok_or("TQSL isn't installed (or isn't where Settings › LoTW says): install it from lotw.arrl.org")?;
+    // What to send, written where TQSL can read it.
+    let file = state.config_dir.join("lotw-upload.adi");
+    let (log_id, ids) = with_log(&state, |log| {
+        let qsos: Vec<Qso> = log
+            .qsos
+            .iter()
+            .filter(|q| q.details.lotw_sent != "Y" && !q.details.adif.contains_key("APP_QSOX_QTC_SERIES"))
+            .cloned()
+            .collect();
+        if qsos.is_empty() {
+            return Ok((log.log_id, Vec::new()));
+        }
+        let text = adif::render(&log.def, &log.setup, &qsos, &state.cty.guard(), VERSION);
+        std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok((log.log_id, qsos.iter().map(|q| q.id).collect::<Vec<_>>()))
+    })?;
+    if ids.is_empty() {
+        let view = with_log(&state, |log| Ok(view(log, &state.cty.guard())))?;
+        return Ok(LotwUpload { sent: 0, message: "Every contact in this log has been sent to LoTW already.".into(), view });
+    }
+    let said = crate::lotw::upload(&tqsl, &config.station_location, &file).await;
+    let _ = std::fs::remove_file(&file);
+    let said = said?;
+    // Marked sent in the log they came from, if it's still the open one.
+    with_log(&state, |log| {
+        if log.log_id == log_id {
+            let wanted: std::collections::HashSet<i64> = ids.iter().copied().collect();
+            let mut changed = Vec::new();
+            for q in log.qsos.iter_mut().filter(|q| wanted.contains(&q.id)) {
+                q.details.lotw_sent = "Y".into();
+                q.details.adif.insert("LOTW_QSLSDATE".into(), Utc::now().format("%Y%m%d").to_string());
+                changed.push(q.clone());
+            }
+            log.store.update_all(&changed)?;
+            log.changed();
+        }
+        let n = ids.len();
+        Ok(LotwUpload {
+            sent: n,
+            message: format!("{n} contact{} {said}.", if n == 1 { "" } else { "s" }),
+            view: view(log, &state.cty.guard()),
+        })
+    })
 }
 
 /// Mark the contacts an ADIF file confirms (e.g. lotwreport.adi, or a log

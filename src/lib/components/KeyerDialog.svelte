@@ -6,19 +6,26 @@
   import LevelMeter from "./LevelMeter.svelte";
   import {
     api,
+    cwKeyId,
     errorText,
+    expandCw,
     recordingName,
+    CW_MAX_WPM,
+    CW_MIN_WPM,
     KEYER_STATUS_EVENT,
     type KeyerConfig,
     type KeyerInfo,
     type KeyerStatus,
     type KeySet,
+    type SerialPort,
   } from "$lib/api";
 
   let {
     initial,
     radioConnected,
     tci = false,
+    mycall = "",
+    cwFirst = false,
     onsave,
     onclose,
   }: {
@@ -26,6 +33,10 @@
     radioConnected: boolean;
     /** The radio is connected by TCI, which carries the message audio itself. */
     tci?: boolean;
+    /** My callsign, for trying CW messages out. */
+    mycall?: string;
+    /** Open on the CW messages (the entry line is in CW). */
+    cwFirst?: boolean;
     onsave: (config: KeyerConfig) => void;
     onclose: () => void;
   } = $props();
@@ -34,9 +45,26 @@
   let info = $state<KeyerInfo | null>(null);
   let status = $state<KeyerStatus>({ playing: null, recording: null, finished: null, error: null });
   let tab = $state<KeySet>("run");
+  /** Voice messages or CW. */
+  let kind = $state<"voice" | "cw">(untrack(() => (cwFirst ? "cw" : "voice")));
+  let ports = $state<SerialPort[]>([]);
   let message = $state("");
 
+  let cwList = $derived(tab === "run" ? config.cw.run : config.cw.sp);
+
+  /** A CW message as it would go out: `!` and `{EXCH}` filled with examples. */
+  function sample(text: string): string {
+    return expandCw(text, { mycall: mycall || "MYCALL", call: "DX1CALL", nr: "001", exch: "599 001" });
+  }
+
+  function testCw(i: number) {
+    const id = cwKeyId(tab, i);
+    if (status.playing === id) return withSaved(() => api.keyerStop());
+    return withSaved(() => api.keyerSendCw(id, sample(cwList[i].text)));
+  }
+
   onMount(() => {
+    api.serialPorts().then((p) => (ports = p)).catch(() => {});
     const unlisten = listen<KeyerStatus>(KEYER_STATUS_EVENT, (e) => {
       status = e.payload;
       if (e.payload.error) message = e.payload.error;
@@ -99,8 +127,90 @@
   }
 </script>
 
-<Modal title="Voice keyer" {onclose} wide>
+<Modal title="Keyer" {onclose} wide>
   <div class="form">
+    <div class="tabs kinds" role="tablist">
+      <button role="tab" aria-selected={kind === "voice"} class:on={kind === "voice"} onclick={() => (kind = "voice")}>Voice (phone)</button>
+      <button role="tab" aria-selected={kind === "cw"} class:on={kind === "cw"} onclick={() => (kind = "cw")}>CW</button>
+    </div>
+    {#if kind === "cw"}
+      <div class="row">
+        <label>
+          Send CW with
+          <select bind:value={config.cw.method}>
+            <option value="radio">The radio's own keyer (through Radio…)</option>
+            <option value="winkeyer">A WinKeyer on a serial port</option>
+          </select>
+        </label>
+        {#if config.cw.method === "winkeyer"}
+          <label>
+            WinKeyer port
+            <select bind:value={config.cw.port}>
+              <option value="">Choose…</option>
+              {#each ports as p (p.path)}<option value={p.path}>{p.label}</option>{/each}
+              {#if config.cw.port && !ports.some((p) => p.path === config.cw.port)}
+                <option value={config.cw.port}>{config.cw.port} (not connected)</option>
+              {/if}
+            </select>
+          </label>
+        {/if}
+        <label class="small">
+          Speed
+          <span><input type="number" min={CW_MIN_WPM} max={CW_MAX_WPM} step="1" bind:value={config.cw.wpm} /> wpm</span>
+        </label>
+        <label class="small">
+          CQ repeat pause
+          <span
+            ><input
+              type="number"
+              min="0.5"
+              max="60"
+              step="0.5"
+              value={config.repeat_ms / 1000}
+              onchange={(e) => (config.repeat_ms = Math.round(Number(e.currentTarget.value) * 1000) || config.repeat_ms)}
+            /> s</span
+          >
+        </label>
+      </div>
+      <p class="hint">
+        {#if config.cw.method === "winkeyer"}
+          A K1EL WinKeyer (or a keyer that works like one) keys the radio itself. QSOXchange opens its port when the
+          first message is sent and keeps it while QSOXchange is open.
+        {:else if !radioConnected}
+          No radio is connected yet: connect one under Radio…. The radio's own keyer sends the message: through Hamlib
+          (most Icom, Kenwood, Yaesu and Elecraft radios), FLRig 1.4 or later with its CW keyer set up, TCI (the SDR's
+          CW macros) or a FlexRadio (CWX). Turn on break-in (QSK or semi) on the radio.
+        {:else}
+          The radio's own keyer sends the message, so turn on break-in (QSK or semi) on the radio. If the radio can't
+          send CW this way, the message line says so: use a WinKeyer instead.
+        {/if}
+      </p>
+      <div class="tabs">
+        <button class:on={tab === "run"} onclick={() => (tab = "run")}>Run</button>
+        <button class:on={tab === "sp"} onclick={() => (tab = "sp")}>Search & Pounce</button>
+      </div>
+      <div class="keys">
+        {#each cwList as m, i (i)}
+          <div class="key cwkey">
+            <span class="f">F{i + 1}</span>
+            <input class="label" bind:value={m.label} placeholder="Label" maxlength="20" />
+            <input class="mono" bind:value={m.text} placeholder="Message, e.g. TU *" spellcheck="false" autocomplete="off" title={m.text ? `Sent as: ${sample(m.text)}` : ""} />
+            <button
+              disabled={!m.text.trim() || (busy && status.playing !== cwKeyId(tab, i))}
+              class:on={status.playing === cwKeyId(tab, i)}
+              onclick={() => testCw(i)}
+              title="Send it: this transmits">{status.playing === cwKeyId(tab, i) ? "■ Stop" : "▶ Send"}</button
+            >
+          </div>
+        {/each}
+      </div>
+      <p class="hint">
+        In messages, <code>*</code> is my call, <code>!</code> the call on the entry line, <code>#</code> the serial
+        number and <code>{"{EXCH}"}</code> the exchange sent, as the entry line's Sent box shows it (599 goes out as 5NN).
+        F1 is CQ, as with voice; PgUp and PgDn change the speed in the log window. ▶ Send fills in DX1CALL and 001 for
+        trying a message out.
+      </p>
+    {:else}
     <div class="row">
       <label>
         Sound output to the radio
@@ -195,6 +305,7 @@
       CQ repeat sends it again after the pause. Shift+F-key plays the other set's key.
     </p>
     {#if status.recording}<p class="recording">● Recording <LevelMeter /></p>{/if}
+    {/if}
     {#if message}<p class="error">{message}</p>{/if}
   </div>
 
@@ -268,6 +379,16 @@
     grid-template-columns: 2.6em 10em 1fr auto auto auto;
     gap: 6px;
     align-items: center;
+  }
+  .key.cwkey {
+    grid-template-columns: 2.6em 10em 1fr auto;
+  }
+  .kinds {
+    margin-bottom: 2px;
+  }
+  code {
+    font-family: var(--mono, monospace);
+    color: var(--fg);
   }
   .key .f {
     font-weight: 700;

@@ -106,6 +106,33 @@ impl Client {
         }
     }
 
+    /// A call that answers with nothing (sent by FLRig as an empty value) on success.
+    async fn set(&self, method: &str, param: &str) -> Result<(), String> {
+        match self.call_with(method, param).await {
+            Err(e) if e.starts_with("Unexpected reply") => Ok(()),
+            Err(e) if e.starts_with("FLRig error") => Err(format!(
+                "FLRig wouldn't send CW ({method}): it needs FLRig 1.4 or later with its CW keyer (CW I/O) set up, \
+                 or use a WinKeyer (Keyer…)"
+            )),
+            other => other.map(|_| ()),
+        }
+    }
+
+    /// Send CW with FLRig's own keyer (its CW I/O), at `wpm`.
+    pub async fn send_cw(&mut self, text: &str, wpm: u32) -> Result<(), String> {
+        let int = |n: u32| format!("<param><value><i4>{n}</i4></value></param>");
+        // The text has only letters, figures and a few signs (cw::clean), nothing XML would mind.
+        let string = format!("<param><value><string>{text}</string></value></param>");
+        self.set("rig.cwio_set_wpm", &int(wpm)).await?;
+        self.set("rig.cwio_text", &string).await?;
+        self.set("rig.cwio_send", &int(1)).await
+    }
+
+    /// Stop FLRig's keyer.
+    pub async fn stop_cw(&mut self) -> Result<(), String> {
+        self.set("rig.cwio_send", "<param><value><i4>0</i4></value></param>").await
+    }
+
     pub async fn poll(&mut self) -> Result<(u64, String), String> {
         let freq = self.call("rig.get_vfo").await?;
         let hz = freq
