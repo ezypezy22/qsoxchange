@@ -5,8 +5,11 @@
 <span class="brand" style="--size: {size}px">
   <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden="true">
     <rect x="1" y="1" width="30" height="30" rx="6" class="plate" />
-    <path d="M8 13 20 25M20 13 8 25" class="x" />
-    <path d="M20 5.5a7 7 0 0 1 6.5 6.5M20 1.8a10.5 10.5 0 0 1 10.2 10.2" class="waves" />
+    <path d="M11 6.5 21 16.5M21 6.5 11 16.5" class="x" />
+    <!-- X in Morse code: dash dot dot dash -->
+    <path d="M7.5 24H11M21 24H24.5" class="dash" />
+    <circle cx="14.2" cy="24" r="1.4" class="dot" />
+    <circle cx="17.8" cy="24" r="1.4" class="dot" />
   </svg>
   {#if wordmark}
     <span class="word">QSO<span class="x-letter">X</span>change</span>
@@ -34,12 +37,14 @@
     stroke-linecap: round;
     fill: none;
   }
-  .waves {
+  .dash {
     stroke: var(--readout-fg);
-    stroke-width: 1.8;
+    stroke-width: 2.6;
     stroke-linecap: round;
     fill: none;
-    opacity: 0.75;
+  }
+  .dot {
+    fill: var(--readout-fg);
   }
   .word {
     font-size: calc(var(--size) * 0.8);
