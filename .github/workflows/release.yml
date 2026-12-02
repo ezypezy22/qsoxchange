@@ -89,6 +89,19 @@ jobs:
           New-Item -ItemType Directory -Force src-tauri/hamlib | Out-Null
           Copy-Item "$src/bin/rigctld.exe", "$src/bin/*.dll", "$src/COPYING*.txt", "$src/LICENSE.txt" src-tauri/hamlib/
 
+      # The release notes: how to install, then this version's section of CHANGELOG.md. They're
+      # also the notes in latest.json, which the app's Update shows.
+      - name: Release notes from the changelog
+        id: notes
+        shell: bash
+        run: |
+          node .github/scripts/release-notes.mjs > /dev/null
+          {
+            echo "body<<QSOX_NOTES_END"
+            cat release-notes.md
+            echo "QSOX_NOTES_END"
+          } >> "$GITHUB_OUTPUT"
+
       # TAURI_SIGNING_PRIVATE_KEY signs the update files (and latest.json, which tauri-action
       # attaches to the release) that installed copies download to update themselves. The key
       # has no password; keep the private key only in this secret and somewhere safe offline.
@@ -100,7 +113,7 @@ jobs:
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: QSOXchange ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          releaseBody: Installers for Windows, Linux and macOS.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

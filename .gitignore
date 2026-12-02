@@ -25,3 +25,5 @@ src-tauri/hamlib/
 /*.log
 # The chat server zipped up to copy to a server
 /chat.zip
+# Release notes the release workflow writes
+/release-notes.md
