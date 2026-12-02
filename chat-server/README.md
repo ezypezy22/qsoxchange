@@ -72,23 +72,32 @@ approval; QSOXchange shows "waiting for approval" and asks again every 30 second
 says so once, with the command to approve it:
 
 ```
-pending 203.0.113.7 VK2ABC: approve with: docker exec qsoxchange-chat qsoxchange-chat approve VK2ABC
+pending 203.0.113.7 VK2ABC: approve with: qsoxchat approve VK2ABC
 ```
 
-The admin commands run inside the container:
+The admin commands run inside the container, as `docker exec qsoxchange-chat
+qsoxchange-chat COMMAND`. The `qsoxchat` script in this folder shortens that; install it
+once on the server:
 
 ```sh
-docker exec qsoxchange-chat qsoxchange-chat list            # every callsign, its status, when, and from where
-docker exec qsoxchange-chat qsoxchange-chat approve VK2ABC  # let it chat
-docker exec qsoxchange-chat qsoxchange-chat reset VK2ABC    # forget it: the next station to sign in claims it
-docker exec qsoxchange-chat qsoxchange-chat block VK2ABC    # keep it out
+sudo install -m 755 qsoxchat /usr/local/bin/qsoxchat
 ```
 
-- **A station on a new computer**, or one whose callsign someone else claimed first: `reset`
+```sh
+qsoxchat list            # every callsign, its status, when, and from where
+qsoxchat approve VK2ABC  # let it chat
+qsoxchat remove VK2ABC   # remove it: the next station to sign in claims it
+qsoxchat block VK2ABC    # keep it out
+qsoxchat help            # these commands
+```
+
+It runs `docker`, so use it as root (or as a user in the `docker` group).
+
+- **A station on a new computer**, or one whose callsign someone else claimed first: `remove`
   the callsign, then they join from the right computer (and you approve it again).
 - **A key that never arrived**: if the answer carrying the key was lost, the server gives
   the station a new one when it asks again from the same address within 10 minutes and
-  hasn't used the first; after that, `reset` it.
+  hasn't used the first; after that, `remove` it.
 - **Before approving**, it's worth checking the callsign is real (QRZ.com) and, if you
   don't know the station, asking them by email or on the air.
 

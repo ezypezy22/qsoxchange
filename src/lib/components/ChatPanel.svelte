@@ -104,7 +104,7 @@
         if (closed) return;
         status = "error";
         refused = true;
-        error = `Couldn't save the key the chat server gave ${station} (${e}). Restart QSOXchange to try again; if it still fails, ask the chat's operator to reset ${station}.`;
+        error = `Couldn't save the key the chat server gave ${station} (${e}). Restart QSOXchange to try again; if it still fails, ask the chat's operator to remove ${station}.`;
         clearTimeout(timer);
         socket?.close();
       });

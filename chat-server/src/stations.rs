@@ -2,7 +2,7 @@
 //! given a secret key, which that station's QSOXchange keeps; from then on the callsign
 //! only signs in with that key, so no one else can take it. New callsigns wait for the
 //! server's operator to approve them (unless approval is turned off), and the operator can
-//! reset a callsign (a new computer, or someone who claimed it first) or block it.
+//! remove a callsign (a new computer, or someone who claimed it first) or block it.
 //!
 //! The registrations are a small JSON file, `stations.json`, in the data folder. Only a
 //! SHA-256 of each key is kept, so the file doesn't hold anything that signs in. The server
@@ -203,7 +203,7 @@ impl Registry {
     }
 
     /// Forget a callsign, so the next station to sign in with it registers it afresh.
-    pub fn reset(&self, call: &str) -> io::Result<bool> {
+    pub fn remove(&self, call: &str) -> io::Result<bool> {
         self.with_book(|book| {
             let had = book.stations.remove(call).is_some();
             Ok((had, had))
@@ -264,13 +264,13 @@ mod tests {
     }
 
     #[test]
-    fn reset_and_block() {
-        let dir = scratch("reset");
+    fn remove_and_block() {
+        let dir = scratch("remove");
         let r = Registry::new(&dir, false);
         // Without approval, the first sign-in is in at once.
         let Outcome::Welcome(Some(old)) = r.sign_in("VK2YI", None, "x").unwrap() else { panic!() };
-        // Reset: the next station to sign in claims it afresh, and the old key no longer works.
-        assert!(r.reset("VK2YI").unwrap());
+        // Removed: the next station to sign in claims it afresh, and the old key no longer works.
+        assert!(r.remove("VK2YI").unwrap());
         let Outcome::Welcome(Some(new)) = r.sign_in("VK2YI", None, "x").unwrap() else { panic!() };
         assert_ne!(old, new);
         assert_eq!(r.sign_in("VK2YI", Some(&old), "198.51.100.9").unwrap(), Outcome::Taken);

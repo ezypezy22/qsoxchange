@@ -20,8 +20,9 @@
 //! - `QSOX_CHAT_APPROVAL`: `manual` (default), new callsigns wait for the operator's
 //!   approval; `auto`, they're in at once, still kept for the first station that claims them.
 //!
-//! Admin commands, the same program with arguments: `list`, `approve CALL`, `reset CALL`,
-//! `block CALL` (in Docker: `docker exec qsoxchange-chat qsoxchange-chat list`).
+//! Admin commands, the same program with arguments: `list`, `approve CALL`, `remove CALL`,
+//! `block CALL` (in Docker: `docker exec qsoxchange-chat qsoxchange-chat list`, or `qsoxchat
+//! list` with the `qsoxchat` script installed on the server).
 
 mod notify;
 mod stations;
@@ -456,7 +457,7 @@ async fn session(socket: WebSocket, hub: Arc<Hub>, ip: IpAddr) {
                 Outcome::Pending(Some(key)) => {
                     // Logged and emailed once, when the callsign is first registered, not each
                     // time the station asks again.
-                    log!("pending {ip} {call}: approve with: docker exec qsoxchange-chat qsoxchange-chat approve {call}");
+                    log!("pending {ip} {call}: approve with: qsoxchat approve {call}");
                     if let Some(n) = hub.notifier.clone() {
                         let (c, from) = (call.clone(), ip.to_string());
                         tokio::spawn(async move { n.pending(&c, &from).await });
@@ -475,7 +476,7 @@ async fn session(socket: WebSocket, hub: Arc<Hub>, ip: IpAddr) {
         Ok(Outcome::Taken) => {
             log!("refused {ip} {call}: registered to another station");
             let text = format!(
-                "{call} is registered to another computer. If it's yours, ask the chat's operator to reset it."
+                "{call} is registered to another computer. If it's yours, ask the chat's operator to remove it."
             );
             let _ = tx.send(error("taken", &text)).await;
             return;
@@ -581,7 +582,21 @@ fn registry() -> Registry {
     Registry::new(dir, approval)
 }
 
-/// The admin commands: `list`, `approve CALL`, `reset CALL`, `block CALL`.
+/// What the admin commands are, for `help` and anything it doesn't know.
+const USAGE: &str = "Usage: qsoxchange-chat COMMAND
+  list           every callsign, its status, when, and from where
+  approve CALL   let a waiting callsign chat
+  remove CALL    remove a callsign: the next station to sign in with it registers it
+  block CALL     keep a callsign out
+With no command, it runs the chat server (as the container already does).";
+
+/// Stop with `message` and no backtrace: for a server that can't start.
+fn fail(message: String) -> ! {
+    eprintln!("{message}");
+    std::process::exit(1)
+}
+
+/// The admin commands: `list`, `approve CALL`, `remove CALL` (or `reset`), `block CALL`.
 fn admin(args: &[String]) -> i32 {
     let reg = registry();
     let call = args.get(1).and_then(|c| callsign(c));
@@ -623,10 +638,22 @@ fn admin(args: &[String]) -> i32 {
             }
         },
         ("approve", Some(c)) => done(reg.approve(&c), "approved: it can chat now", &c),
-        ("reset", Some(c)) => done(reg.reset(&c), "reset: the next station to sign in with it registers it", &c),
+        ("remove" | "reset", Some(c)) => done(reg.remove(&c), "removed: the next station to sign in with it registers it", &c),
         ("block", Some(c)) => done(reg.block(&c), "blocked", &c),
+        ("help" | "-h" | "--help", _) => {
+            println!("{USAGE}");
+            0
+        }
+        ("approve" | "remove" | "reset" | "block", None) => {
+            eprintln!("{} needs a callsign, e.g. qsoxchange-chat {} VK2ABC
+
+{USAGE}", args[0], args[0]);
+            2
+        }
         _ => {
-            eprintln!("Usage: qsoxchange-chat [list | approve CALL | reset CALL | block CALL]");
+            eprintln!("Unknown command: {}
+
+{USAGE}", args.join(" "));
             2
         }
     }
@@ -648,8 +675,19 @@ async fn serve() {
     let approval = registry.approval;
     // Fail now, not at the first sign-in, if the registrations can't be read or written.
     if let Err(e) = registry.list() {
-        panic!("Can't use the registrations (QSOX_CHAT_DATA): {e}");
+        fail(format!("Can't use the registrations (QSOX_CHAT_DATA): {e}"));
     }
+    // Listen first, so a second copy started by mistake (`docker exec` without a command)
+    // stops here, saying what to type instead, before it says anything else.
+    let listener = match tokio::net::TcpListener::bind(&addr).await {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => fail(format!(
+            "The chat server is already running on {addr}, so this one isn't started.
+
+{USAGE}"
+        )),
+        Err(e) => fail(format!("Can't listen on {addr}: {e}")),
+    };
     let mut hub = Hub::with_registry(
         env_number("QSOX_CHAT_HISTORY", 200),
         env_number("QSOX_CHAT_MAX_CONNECTIONS", DEFAULT_MAX_CONNECTIONS),
@@ -668,7 +706,6 @@ async fn serve() {
         .route("/ws", get(ws))
         .route("/health", get(|| async { "ok" }))
         .with_state(hub);
-    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| panic!("{addr}: {e}"));
     log!(
         "QSOXchange chat listening on {addr} (addresses from the proxy: {}; new callsigns: {})",
         if trust { "yes" } else { "no" },

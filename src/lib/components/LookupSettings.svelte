@@ -685,7 +685,7 @@
     <p class="hint">
       The first time you join a server, it registers your callsign to this computer, so no one else can chat as you,
       and the server's operator may need to approve it first: the chat says when it's waiting. To chat from another
-      computer, ask the operator to reset your callsign, then join from the new one.
+      computer, ask the operator to remove your callsign, then join from the new one.
     </p>
     {/if}
     {#if section === "wsjtx"}

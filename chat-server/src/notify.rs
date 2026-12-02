@@ -95,11 +95,12 @@ impl Notifier {
         let body = format!(
             "{call} has asked to join the QSOXchange chat, from {ip}.\n\n\
              To let them in, on the server:\n\n    \
-             docker exec qsoxchange-chat qsoxchange-chat approve {call}\n\n\
+             qsoxchat approve {call}\n\n\
              To keep them out:\n\n    \
-             docker exec qsoxchange-chat qsoxchange-chat block {call}\n\n\
+             qsoxchat block {call}\n\n\
              Worth checking the callsign on https://www.qrz.com/db/{call} first. \
-             Everyone waiting: docker exec qsoxchange-chat qsoxchange-chat list\n"
+             Everyone registered: qsoxchat list\n\n\
+             (qsoxchat is short for: docker exec qsoxchange-chat qsoxchange-chat)\n"
         );
         let email = Message::builder()
             .from(self.from.clone())
