@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.1] - 2026-12-02
+
 ### Added
 
 - **A CW keyer.** In CW the F-keys send typed messages as Morse, with N1MM's macros: `*` your call, `!` the call on the entry line, `#` the serial number and `{EXCH}` the exchange sent (599 goes out as 5NN). They're sent by the radio's own keyer, through Hamlib, FLRig (1.4 or later, with its CW keyer set up), TCI or a FlexRadio (CWX), or by a K1EL WinKeyer on a serial port. Run and S&P sets, F1 as CQ with CQ repeat, Esc to stop and the right-click to the settings all work as for voice. PgUp and PgDn change the speed by 2 wpm, and the speed shows beside CQ repeat. The messages are set under Keyer…, on its CW tab, with ▶ Send to try one.
