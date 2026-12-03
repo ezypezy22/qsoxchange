@@ -4,6 +4,7 @@ import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
+// @ts-expect-error type error without @types/node package
 import { readFileSync } from "node:fs";
 const host = process.env.TAURI_DEV_HOST;
 
