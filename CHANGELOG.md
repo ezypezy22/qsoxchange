@@ -9,6 +9,22 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Changed
+
+- **More room for the log.** The menu row is gone: its buttons are in the title bar, with **Log ▾** (new, open, import and export, and a contest's Cabrillo, score sheet and QTCs) and **Share ▾** (join or share a log, or leave one) as drop-downs, and the DXpedition ticker and messages after them. The band buttons go across the top of the entry panel instead of down its side, and each shows what's worked on that band underneath, for Phone, CW and Data: the call being entered worked (amber) or confirmed (green), or faintly its country; the mode you're on is the taller mark. That replaces the separate worked grid, and the row with the Band and Mode lists and Enter time is gone: the band row chooses the band; without radio control, a Mode list and a clock button (to log at a time you type, for a contact made earlier) sit at its end, and with the radio connected and followed neither shows, as the radio gives the mode and the time is now. Point at a band for the details.
+
+## [26.12.7] - 2026-12-03
+
+### Added
+
+- **When bands open**: on the By band tile, a chart of your contacts by band and UTC hour, shaded by how many, so it shows when each band has opened from your station. Filter by continent, mode and month of the year (for the seasons), shade each band by its own busiest hour or by the busiest overall, and point at an hour for its count and top countries; **Show numbers** puts the counts in the cells.
+- **Upload from the log**: right-click a contact, or a selection of them, for **Upload to QRZ Logbook**, **Upload to Club Log** and **Upload to LoTW**. The contacts chosen are sent whether or not they're marked as sent already (each service skips ones it has), with the key, token or Station Location in Settings, and marked Q, C or L when they're done. Beside the log's search box, a note shows the upload under way (how many of how many for the QRZ Logbook, which takes them one at a time), then how it went. Not offered in a log joined from another computer, as it uses this computer's settings.
+- **A live band spectrum**: the spectrum above the entry line now moves like a receiver's. The noise floor breathes, a faint peak-hold line sinks slowly behind the trace, and a new spot's peak grows out of the floor with a ripple while its callsign types in. Under the trace, a **waterfall** shows each spot's streak from when it was first spotted (in the last 30 minutes) to now, coloured as needed or worked. The radio's frequency glides to a new one and shades its passband (CW round it, data and phone on their sideband). The trace follows the app's colour (the colour bar at the top of the window) unless a fixed colour is picked from its dots. **Sweep** sends a band of light across every seven seconds that makes peaks flare, like a radar scan, for the look only (off to start with); **Waterfall** turns the waterfall off, and **Reset** puts both back. It's still when Windows is set to reduce animations, and isn't drawn while the window is hidden. Zooming no longer needs a mouse wheel: drag across a stretch of the spectrum to zoom into it, or use its **−** and **+** buttons (or the - and + keys, with 0 for the whole band), which suits a trackpad.
+- **DXCC on the world map**: the map's **DXCC** layer colours the land by DXCC entity: confirmed (by LoTW or card), worked, or not worked yet, with a count of each, and a dot for entities too small to show (islands, and the UN and ITU). Pick a band under the map to see it for that band; point at a country for its name and how it stands. The entities' land is worked out from Natural Earth's country outlines (public domain) and the country file (`scripts/make_dxccland.py`).
+- **Where you're heard**: **Heard chart** on the world map shows the stations hearing you, from the Reverse Beacon Network and PSK Reporter, by beam heading and distance from your station, shaded by signal strength, with the busiest directions. Choose how far back (15 minutes to everything kept), the band and the source; it updates as reports come in.
+- **Contest rate graph**: **Rate graph** in Contest info charts your contacts per 10 minutes or per hour through the whole contest, with your best 60 minutes (anywhere, not just on the hour) marked.
+- **DXCC over time**: the DXCC award window has an **Over time** view, a line of countries worked and one of countries confirmed, month by month, for the mode chosen, with DXCC's 100 marked. Point at a month for its counts.
+
 ## [26.12.6] - 2026-12-03
 
 ### Added
@@ -21,6 +37,9 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ### Changed
 
 - Club Log's **Test token** no longer fails when Club Log can't say how many requests have been used today (its usage count has been failing on Club Log's side); it checks the token by reading the log instead. **Fetch from Club Log** tries a page again once when Club Log's server has a fault, instead of stopping.
+- Right-clicking where QSOXchange has no menu of its own no longer opens the web view's (Back, Refresh, Print), where Refresh would reload the app. Text boxes and selected text keep theirs, for cut, copy and paste.
+- Fixed: in the log, the LoTW·CL·QRZ badges of rows scrolled under the column headings showed through them.
+- Fixed: the spectrum's summary ("hover the dots, or zoom") ran under its Reset button; it now shortens to fit.
 - Fixed: a build could show a blank window, when the page and its code were given different version stamps.
 - QSOXchange opens straight to the database and log used last time, instead of the start screen (not on macOS, which asks before an app opens Documents).
 - Club Log's **Upload whole log** is now **Upload new contacts**: it sends only the contacts without a C, so a log isn't sent twice. Club Log skips a contact it has only when the time matches to the second, so sending a log again (from another program, say, with times rounded to the minute) made copies there. **Re-send all** still sends everything, after a second click.

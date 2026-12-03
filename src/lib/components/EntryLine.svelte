@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import BandGrid from "./BandGrid.svelte";
   import { namedMode, spotMode } from "$lib/bandplan";
   import KeyerBar from "./KeyerBar.svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
@@ -12,6 +11,7 @@
     errorText,
     dateTimeText,
     generalMode,
+    isConfirmed,
     isFutureQsoTime,
     isRover,
     modeClass,
@@ -159,6 +159,10 @@
   );
   // Band and mode follow the radio only while it reports a frequency.
   let rigDriven = $derived(followRig && rig.connected && rig.freq_hz != null);
+  // The radio has taken over: the time box is hidden, so a typed time mustn't stay in use unseen.
+  $effect(() => {
+    if (rigDriven) untrack(() => manualTime) && (manualTime = false);
+  });
 
   $effect(() => {
     // General logs list every band from 2190m up; start on 20m rather than the first.
@@ -294,6 +298,47 @@
       ? contest.bands.filter((b) => STRIP.includes(b) || b === band)
       : contest.bands,
   );
+
+  // ── What's been worked on each band, for the marks under the band buttons ──────────────
+
+  const CLASSES = [
+    ["PH", "Phone"],
+    ["CW", "CW"],
+    ["DG", "Data"],
+  ] as const;
+  type Mark = "c" | "w" | "cc" | "cw" | "";
+  /** This call's earlier contacts by band and mode class, and its country's (from the check). */
+  let stationNeed = $derived.by(() => {
+    const m = new Map<string, Need>();
+    if (!callKey) return m;
+    for (const q of check?.previous ?? []) {
+      const k = `${q.band}|${modeClass(q.mode)}`;
+      if (m.get(k) !== "confirmed") m.set(k, isConfirmed(q) ? "confirmed" : "worked");
+    }
+    return m;
+  });
+  let countryNeed = $derived(new Map(callKey ? (check?.dx?.slots ?? []).map((s) => [`${s.band}|${s.class}`, s.need]) : []));
+  /** A band and mode class's mark: the station worked or confirmed (bold), else its country (faint). */
+  function markOf(b: string, c: string): Mark {
+    const st = stationNeed.get(`${b}|${c}`);
+    if (st === "confirmed") return "c";
+    if (st === "worked") return "w";
+    const ct = countryNeed.get(`${b}|${c}`);
+    return ct === "confirmed" ? "cc" : ct === "worked" ? "cw" : "";
+  }
+  /** What a band button says when pointed at: going there, and how the call and its country stand on it. */
+  function bandTitle(b: string): string {
+    const go = rigDriven ? `Tune the radio to ${b}` : `Go to ${b}`;
+    if (!callKey || !general) return go;
+    const parts = CLASSES.map(([c, name]) => {
+      const st = stationNeed.get(`${b}|${c}`);
+      const ct = countryNeed.get(`${b}|${c}`);
+      const who = st ? `${callKey} ${st}` : `${callKey} not worked`;
+      const where = check?.dx ? (ct ? `, ${check.dx.country.country} ${ct}` : `, ${check.dx.country.country} not worked`) : "";
+      return `${name}: ${who}${where}`;
+    });
+    return `${go}\n${parts.join("\n")}`;
+  }
 
   function openQrzPage() {
     if (callKey) openUrl(`https://www.qrz.com/db/${encodeURIComponent(callKey)}`);
@@ -506,83 +551,57 @@
 <div class="entry" class:steady={!!keyer} role="group" aria-label="QSO entry" {onkeydown}>
   <div class="workarea">
   <div class="bandstrip" role="group" aria-label="Band">
-    <span class="modeclass" title="The mode: {mode}">{modeClass(mode)}</span>
     {#each stripBands as b (b)}
       <button
         class:here={b === band}
         aria-pressed={b === band}
-        title={rigDriven ? `Tune the radio to ${b}` : `Go to ${b}`}
+        title={bandTitle(b)}
         tabindex="-1"
         onclick={() => (ongoband ? ongoband(b) : chooseBand(b))}
       >
-        {b.replace(/m$/, "")}
+        <span class="bname">{b.replace(/m$/, "")}</span>
+        {#if general}
+          <!-- Phone, CW and Data: the call (bold) or its country (faint), worked or confirmed. -->
+          <span class="marks" aria-hidden="true">
+            {#each CLASSES as [c] (c)}<i class="m-{markOf(b, c) || 'none'}" class:cur={c === modeClass(mode)}></i>{/each}
+          </span>
+        {/if}
       </button>
     {/each}
+    <span class="rowend">
+      {#if !rigDriven}
+        <select class="modepick" value={mode} onchange={(e) => (mode = e.currentTarget.value)} aria-label="Mode" title="The mode logged (the radio sets it when it's connected and followed)">
+          {#each contest.modes as m (m)}<option value={m}>{m}</option>{/each}
+        </select>
+        <button
+          class="clockbtn"
+          class:on={manualTime}
+          aria-pressed={manualTime}
+          onclick={() => {
+            manualTime = !manualTime;
+            if (manualTime) timeText = dateTimeText(new Date().toISOString());
+          }}
+          title={manualTime ? "Logging at the time typed: click to go back to now" : "Log at a time you type (for a contact made earlier); otherwise each contact is logged at the time you press Enter"}
+          aria-label="Enter the time"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+        </button>
+        {#if manualTime}
+          <input class="mono time" bind:value={timeText} title="QSO time, {zoneLabel()} (YYYY-MM-DD HH:MM)" aria-label="QSO time" />
+          {#if futureTime}<span class="warn">In the future</span>{/if}
+        {/if}
+      {/if}
+      {#if rig.connected && !followRig}
+        <label class="check" title="Take the band, mode and frequency from the radio"><input type="checkbox" bind:checked={followRig} /> Follow radio</label>
+      {/if}
+    </span>
+    {#if general}
+      <span class="bandkey" title="Under each band, Phone · CW · Data. Bold: this call worked (amber) or confirmed (green) there. Faint: its country worked or confirmed there. The mode you're on is taller.">
+        <i class="m-w"></i>call <i class="m-c"></i>cfm <i class="m-cw"></i>country
+      </span>
+    {/if}
   </div>
   <div class="workmain">
-  <div class="controls">
-    <label>
-      Band
-      <select
-        value={band}
-        class:locked={rigDriven}
-        tabindex={rigDriven ? -1 : 0}
-        title={rigDriven ? "Following the radio" : ""}
-        onchange={(e) => {
-          if (rigDriven) e.currentTarget.value = band;
-          else band = e.currentTarget.value;
-        }}
-      >
-        {#each contest.bands as b (b)}<option value={b}>{b}</option>{/each}
-      </select>
-    </label>
-    <label>
-      Mode
-      <select
-        value={mode}
-        class:locked={rigDriven}
-        tabindex={rigDriven ? -1 : 0}
-        title={rigDriven ? "Following the radio" : ""}
-        onchange={(e) => {
-          if (rigDriven) e.currentTarget.value = mode;
-          else mode = e.currentTarget.value;
-        }}
-      >
-        {#each contest.modes as m (m)}<option value={m}>{m}</option>{/each}
-      </select>
-    </label>
-    {#if rig.connected}
-      <label class="check"><input type="checkbox" bind:checked={followRig} /> Follow radio</label>
-    {/if}
-    <label class="check">
-      <input
-        type="checkbox"
-        bind:checked={manualTime}
-        onchange={() => manualTime && (timeText = dateTimeText(new Date().toISOString()))}
-      />
-      Enter time
-    </label>
-    {#if manualTime}
-      <input class="mono time" bind:value={timeText} title="QSO time, {zoneLabel()} (YYYY-MM-DD HH:MM)" />
-      {#if futureTime}
-        <span class="warn">QSO time is in the future</span>
-      {/if}
-    {/if}
-    {#if general}
-      <div class="bandgrid">
-        <BandGrid
-          compact
-          bands={contest.bands}
-          {band}
-          {mode}
-          call={callKey}
-          previous={callKey ? (check?.previous ?? []) : []}
-          dx={callKey ? (check?.dx ?? null) : null}
-        />
-      </div>
-    {/if}
-  </div>
-
   <div class="fields">
     <label class="call">
       Call
@@ -869,8 +888,8 @@
   /* The band strip down the left, with the entry rows beside it. */
   .workarea {
     display: flex;
-    gap: 10px;
-    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
   }
   .workmain {
     flex: 1;
@@ -879,33 +898,73 @@
     flex-direction: column;
     gap: 8px;
   }
+  /* The bands across the top: each a button with what's worked on it underneath. */
   .bandstrip {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-wrap: wrap;
+    gap: 4px;
     align-items: center;
-    padding-top: 2px;
-  }
-  .modeclass {
-    font-size: 0.7rem;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    color: var(--accent);
-    margin-bottom: 2px;
   }
   .bandstrip button {
     all: unset;
     box-sizing: border-box;
-    width: 30px;
-    height: 22px;
-    display: grid;
-    place-items: center;
-    border-radius: 11px;
-    border: 1px solid transparent;
+    min-width: 44px;
+    padding: 2px 6px 3px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
     font-size: 0.8rem;
     font-weight: 700;
     color: var(--muted);
     cursor: pointer;
+  }
+  .bname {
+    line-height: 1.1;
+  }
+  .marks {
+    display: flex;
+    gap: 2px;
+    align-items: flex-end;
+    height: 6px;
+  }
+  .marks i,
+  .bandkey i {
+    display: inline-block;
+    width: 8px;
+    height: 4px;
+    border-radius: 1px;
+    background: color-mix(in srgb, var(--muted) 22%, transparent);
+  }
+  .marks i.cur {
+    height: 6px;
+  }
+  .marks i.m-w,
+  .bandkey i.m-w {
+    background: var(--accent);
+  }
+  .marks i.m-c,
+  .bandkey i.m-c {
+    background: var(--ok);
+  }
+  .marks i.m-cw,
+  .bandkey i.m-cw {
+    background: color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  .marks i.m-cc {
+    background: color-mix(in srgb, var(--ok) 40%, transparent);
+  }
+  .bandkey {
+    margin-left: 10px;
+    font-size: 0.7rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .bandkey i {
+    margin: 0 2px 0 8px;
+    vertical-align: middle;
   }
   .bandstrip button:hover,
   .bandstrip button:focus-visible {
@@ -937,14 +996,27 @@
     border-color: var(--bad);
     color: #fff;
   }
-  .controls {
+  /* Mode and the time, at the end of the band row: only without radio control. */
+  .rowend {
+    margin-left: auto;
     display: flex;
-    gap: 14px;
-    align-items: end;
-    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
   }
-  .controls select.locked {
-    pointer-events: none;
+  .modepick {
+    font-size: 0.82rem;
+    padding: 3px 6px;
+  }
+  .clockbtn {
+    display: grid;
+    place-items: center;
+    padding: 4px 6px;
+    color: var(--muted);
+  }
+  .clockbtn.on {
+    color: var(--accent);
+    border-color: var(--accent);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent);
   }
   .fields {
     display: flex;
@@ -1029,10 +1101,6 @@
     font-weight: 700;
   }
   /* At the end of the band and mode row, clear of the entry fields. */
-  .bandgrid {
-    margin-left: auto;
-    align-self: end;
-  }
   .time {
     width: 19ch;
   }

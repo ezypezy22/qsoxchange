@@ -56,6 +56,8 @@
     { id: "white", name: "White", lightName: "Ink", line: "#eeeeee", rgb: "225 225 225", lightLine: "#3a3631", lightRgb: "58 54 49" },
   ];
   const THEME_KEY = "qsoxchange.spectrum.theme";
+  const FALL_KEY = "qsoxchange.spectrum.waterfall";
+  const SWEEP_KEY = "qsoxchange.spectrum.sweep";
   const HEIGHT_KEY = "qsoxchange.spectrum.height";
   const HEIGHT_MIN = 40;
   const HEIGHT_MAX = 260;
@@ -78,8 +80,36 @@
     }
   }
 
-  let themeId = $state(load(THEME_KEY) ?? "amber");
+  /** "accent" follows the app's colour (the hue bar); the others are fixed. Amber was the default before
+   * there was one to follow, so a saved amber isn't a choice: it follows too. */
+  const savedTheme = load(THEME_KEY);
+  let themeId = $state(!savedTheme || savedTheme === "amber" ? "accent" : savedTheme);
   let theme = $derived(THEMES.find((t) => t.id === themeId) ?? THEMES[0]);
+
+  /** The app's accent colour as "r g b", read from the page: it changes when the hue bar moves. */
+  let accentRgb = $state("255 166 48");
+  $effect(() => {
+    const el = strip;
+    if (!el) return;
+    const probe = document.createElement("canvas").getContext("2d")!;
+    const read = () => {
+      const css = getComputedStyle(el).getPropertyValue("--accent").trim();
+      if (!css) return;
+      // The canvas turns any CSS colour (hsl, named, hex) into #rrggbb.
+      probe.fillStyle = "#000";
+      probe.fillStyle = css;
+      const hex = String(probe.fillStyle);
+      const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+      const rgb = m ? `${parseInt(m[1], 16)} ${parseInt(m[2], 16)} ${parseInt(m[3], 16)}` : accentRgb;
+      if (rgb !== accentRgb) accentRgb = rgb;
+    };
+    read();
+    const t = setInterval(read, 300);
+    return () => clearInterval(t);
+  });
+  /** The trace colour as "r g b" and as a CSS colour, for the theme chosen and the app's light or dark. */
+  let traceRgb = $derived(themeId === "accent" ? accentRgb : appTheme.mode === "light" ? theme.lightRgb : theme.rgb);
+  let traceLine = $derived(themeId === "accent" ? `rgb(${accentRgb})` : appTheme.mode === "light" ? theme.lightLine : theme.line);
   function pickTheme(id: string) {
     themeId = id;
     store(THEME_KEY, id);
@@ -118,11 +148,25 @@
     store(HEIGHT_KEY, String(height));
   }
 
-  /** Back to how it comes out of the box: amber trace, the usual height, the whole band. */
+  /** The waterfall under the trace (on unless turned off), and the sweep across it (off unless turned on). */
+  let waterfall = $state(load(FALL_KEY) !== "0");
+  let sweep = $state(load(SWEEP_KEY) === "1");
+  function toggleWaterfall() {
+    waterfall = !waterfall;
+    store(FALL_KEY, waterfall ? "1" : "0");
+  }
+  function toggleSweep() {
+    sweep = !sweep;
+    store(SWEEP_KEY, sweep ? "1" : "0");
+  }
+
+  /** Back to how it comes out of the box: amber trace, the usual height, the whole band, the waterfall on, no sweep. */
   function resetView() {
-    pickTheme("amber");
+    pickTheme("accent");
     resetHeight();
     range = null;
+    if (!waterfall) toggleWaterfall();
+    if (sweep) toggleSweep();
   }
   let refreshNote = $state("");
   /** Ask the cluster for its recent spots again, so the strip catches up. */
@@ -166,11 +210,27 @@
   let strip = $state<HTMLElement>();
   let dragging = $state(false);
 
-  /** Drag the trace sideways to move along the band while zoomed in. */
+  /** A stretch being dragged across to zoom into it, from and to (0 to 1 across the view). */
+  let picking = $state<{ a: number; b: number } | null>(null);
+
+  /** Zoom in (factor below 1) or out round `at` (0 to 1 across the view): the buttons and keys. */
+  function zoomBy(factor: number, at = 0.5) {
+    if (!plan) return;
+    const span = view.hi - view.lo;
+    const next = Math.min(plan.hi - plan.lo, Math.max(MIN_SPAN, span * factor));
+    const anchor = view.lo + at * span;
+    showRange(anchor - at * next, anchor + (1 - at) * next);
+  }
+
+  /** Drag across the whole band to zoom into a stretch of it; zoomed in, a drag moves along the band. */
   function startPan(e: PointerEvent) {
-    if (!range || e.button !== 0) return;
+    if (e.button !== 0) return;
     // Spots, the plan bar, the colour dots and the height bar keep their own clicks.
-    if ((e.target as HTMLElement).closest("button, .resize")) return;
+    if ((e.target as HTMLElement).closest("button, .resize, .scale")) return;
+    if (!range) {
+      startPick(e);
+      return;
+    }
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
     const startX = e.clientX;
@@ -189,6 +249,43 @@
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
+  }
+
+  /** Drag across the band to pick a stretch; let go to zoom into it (a click on its own does nothing). */
+  function startPick(e: PointerEvent) {
+    const el = e.currentTarget as HTMLElement;
+    const rect = el.getBoundingClientRect();
+    const at = (x: number) => Math.min(1, Math.max(0, (x - rect.left) / rect.width));
+    const a = at(e.clientX);
+    el.setPointerCapture(e.pointerId);
+    let moved = false;
+    const move = (m: PointerEvent) => {
+      if (!moved && Math.abs(m.clientX - e.clientX) < 6) return;
+      moved = true;
+      picking = { a, b: at(m.clientX) };
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      const p = picking;
+      picking = null;
+      if (!p || Math.abs(p.b - p.a) < 0.005) return;
+      const span = view.hi - view.lo;
+      showRange(view.lo + Math.min(p.a, p.b) * span, view.lo + Math.max(p.a, p.b) * span);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
+
+  /** + and - zoom when the spectrum has the focus. */
+  function zoomKeys(e: KeyboardEvent) {
+    if (e.key === "+" || e.key === "=") zoomBy(0.6);
+    else if (e.key === "-" || e.key === "_") zoomBy(1 / 0.6);
+    else if (e.key === "0") range = null;
+    else return;
+    e.preventDefault();
   }
 
   // The wheel zooms around the pointer; sideways scrolling (or Shift) pans. Added
@@ -251,27 +348,52 @@
 
   const frac = (khz: number) => (khz - view.lo) / (view.hi - view.lo);
 
-  /** A gentle noise floor with a peak at each spot, wider for phone than CW. */
-  let trace = $derived.by(() => {
-    if (!plan) return { line: "", fill: "", ys: [] as number[] };
+  /** How wide a signal is, in kHz: a CW note, an FT8 slot, an SSB voice. */
+  const signalKhz = (khz: number) => (khz < plan.cw ? 0.4 : khz < plan.dig ? 0.6 : 2.4);
+
+  /** The noise floor where nothing is spotted, the same each time for a band (it moves only when animated). */
+  let floor = $derived.by(() => {
+    if (!plan) return new Float32Array(0);
     let seed = Math.round(plan.lo) + 17;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const ys: number[] = [];
-    for (let i = 0; i <= N; i++) {
-      const f = i / N;
-      let level = 8 + rnd() * 7 + Math.sin(i / 7) * 1.5;
-      for (const { s, kind } of onBand) {
-        // Peaks about as wide as the signal: a CW note, an FT8 slot, an SSB voice.
-        const bw = s.freq_khz < plan.cw ? 0.4 : s.freq_khz < plan.dig ? 0.6 : 2.4;
-        const w = Math.max(bw / (view.hi - view.lo), 0.0018);
-        const h = kind === "worked" ? 26 : 44;
-        level += h * Math.exp(-((f - frac(s.freq_khz)) ** 2) / (2 * w * w));
-      }
-      // Peaks stop short of the top, leaving room above them for their labels.
-      ys.push(60 - Math.min(level * 0.75, 42));
+    const out = new Float32Array(N + 1);
+    for (let i = 0; i <= N; i++) out[i] = 8 + rnd() * 7 + Math.sin(i / 7) * 1.5;
+    return out;
+  });
+
+  /** Each spot's peak, as where it is (0 to 1 across the view), how wide and how tall. */
+  let peaks = $derived(
+    plan
+      ? onBand.map(({ s, kind }) => ({
+          call: s.call,
+          at: frac(s.freq_khz),
+          w: Math.max(signalKhz(s.freq_khz) / (view.hi - view.lo), 0.0018),
+          h: kind === "worked" ? 26 : 44,
+        }))
+      : [],
+  );
+
+  /** The trace's level at each point: the floor, `jitter` on it, and the peaks (each grown by `grow`). */
+  function levels(jitter: (i: number) => number, grow: (call: string) => number): Float32Array {
+    const out = new Float32Array(N + 1);
+    for (let i = 0; i <= N; i++) out[i] = floor[i] + jitter(i);
+    for (const p of peaks) {
+      const g = grow(p.call);
+      if (g <= 0) continue;
+      // Only the points the peak reaches.
+      const i0 = Math.max(0, Math.floor((p.at - p.w * 4) * N));
+      const i1 = Math.min(N, Math.ceil((p.at + p.w * 4) * N));
+      for (let i = i0; i <= i1; i++) out[i] += g * p.h * Math.exp(-((i / N - p.at) ** 2) / (2 * p.w * p.w));
     }
-    const pts = ys.map((y, i) => `${((i / N) * 1000).toFixed(1)},${y.toFixed(1)}`);
-    return { line: `M${pts.join("L")}`, fill: `M0,60L${pts.join("L")}L1000,60Z`, ys };
+    return out;
+  }
+  /** A level as a height on the 60-high scale: peaks stop short of the top, leaving room for their labels. */
+  const yOf = (level: number) => 60 - Math.min(level * 0.75, 42);
+
+  /** The trace as it settles (no movement, every peak grown): where the dots and labels go. */
+  let trace = $derived.by(() => {
+    const lv = levels(() => 0, () => 1);
+    return { ys: Array.from(lv, yOf) };
   });
 
   /** Height of a label, and the gap kept between labels and above a dot. */
@@ -311,6 +433,308 @@
   });
 
   let hiddenLabels = $derived(marks.filter((m) => m.ly < 0).length);
+
+  // ── Animation: arrivals, the moving trace, the waterfall and the sweep ────────────
+
+  /** Stay still for people who've asked for less motion. */
+  const still = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** When each call arrived on the strip while it was on show; ones already there when it opened aren't animated. */
+  let arrived = new Map<string, number>();
+  let known = new Set<string>();
+  let knownBand = "";
+  /** Calls arriving now (for a second and a half), for their ripple and typed-in label. */
+  let fresh = $state<Set<string>>(new Set());
+  const ARRIVE_MS = 1500;
+  $effect(() => {
+    const calls = onBand.map(({ s }) => s.call);
+    if (knownBand !== band) {
+      // A different band (or the first look): what's there now is simply there.
+      knownBand = band;
+      known = new Set(calls);
+      arrived = new Map();
+      return;
+    }
+    const t = performance.now();
+    const added = calls.filter((c) => !known.has(c));
+    for (const c of calls) known.add(c);
+    if (!added.length || still) return;
+    for (const c of added) arrived.set(c, t);
+    fresh = new Set([...fresh, ...added]);
+    setTimeout(() => {
+      fresh = new Set([...fresh].filter((c) => !added.includes(c)));
+    }, ARRIVE_MS);
+  });
+  /** How far a peak has grown: from the floor to full in 0.7 s, easing out. */
+  function growOf(call: string, t: number): number {
+    const a = arrived.get(call);
+    if (a === undefined) return 1;
+    const k = Math.min(1, (t - a) / 700);
+    if (k >= 1) arrived.delete(call);
+    return 1 - (1 - k) ** 3;
+  }
+
+  /** Smooth noise in two dimensions (across the band, and time), about -1 to 1. */
+  function smooth(x: number, y: number): number {
+    const h = (i: number, j: number) => {
+      const n = Math.sin(i * 127.1 + j * 311.7) * 43758.5453;
+      return (n - Math.floor(n)) * 2 - 1;
+    };
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const fx = x - xi;
+    const fy = y - yi;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const a = h(xi, yi) + (h(xi + 1, yi) - h(xi, yi)) * sx;
+    const b = h(xi, yi + 1) + (h(xi + 1, yi + 1) - h(xi, yi + 1)) * sx;
+    return a + (b - a) * sy;
+  }
+
+  let traceCanvas = $state<HTMLCanvasElement>();
+  let fallCanvas = $state<HTMLCanvasElement>();
+  let fallH = $state(60);
+  /** The peak hold: the highest level lately at each point, sinking slowly. */
+  let hold = new Float32Array(N + 1);
+  let holdFor = "";
+
+  /** The trace colour (as a CSS colour, and as "r, g, b") for the theme and the app's light or dark. */
+  let ink = $derived({ line: traceLine, rgb: traceRgb.split(" ").join(", ") });
+  let need = $derived(
+    appTheme.mode === "light" ? { new: "230, 130, 0", band: "200, 160, 0", vfo: "211, 58, 44" } : { new: "255, 166, 48", band: "240, 216, 90", vfo: "255, 92, 77" },
+  );
+
+  /** The radio's passband: CW round its frequency, data and phone on their sideband (lower below 10 MHz for phone). */
+  let passband = $derived.by(() => {
+    if (freqKhz == null || !plan) return null;
+    const [lo, hi] =
+      freqKhz < plan.cw ? [freqKhz - 0.25, freqKhz + 0.25] : freqKhz < plan.dig ? [freqKhz, freqKhz + 3] : freqKhz < 10_000 ? [freqKhz - 2.7, freqKhz] : [freqKhz, freqKhz + 2.7];
+    return { lo, hi };
+  });
+
+  /** Each call's streak on the waterfall: from its first spot in the last half hour to now, at its latest frequency. */
+  let streaks = $derived.by(() => {
+    if (!plan) return [];
+    const first = new Map<string, { t: number; s: Spot }>();
+    for (const s of spots) {
+      if (s.band !== band) continue;
+      const t = new Date(s.time).getTime();
+      if (now - t > SHOW_MS) continue;
+      const was = first.get(s.call);
+      first.set(s.call, { t: was ? Math.min(was.t, t) : t, s });
+    }
+    return [...first.values()]
+      .filter(({ s }) => s.freq_khz >= view.lo && s.freq_khz <= view.hi)
+      .map(({ t, s }) => ({ t, at: frac(s.freq_khz), w: signalKhz(s.freq_khz) / (view.hi - view.lo), kind: kindOf(s) }));
+  });
+
+  /** The speckle drifting down the waterfall: made once, then tiled and moved. */
+  let speckle: HTMLCanvasElement | null = null;
+  function speckleFor(rgb: string): HTMLCanvasElement {
+    if (speckle && speckle.dataset.rgb === rgb) return speckle;
+    const c = document.createElement("canvas");
+    c.width = 256;
+    c.height = 128;
+    const g = c.getContext("2d")!;
+    let seed = 99;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let k = 0; k < 900; k++) {
+      g.fillStyle = `rgba(${rgb}, ${(0.04 + rnd() * 0.14).toFixed(3)})`;
+      g.fillRect(Math.floor(rnd() * 256), Math.floor(rnd() * 128), 1 + Math.floor(rnd() * 2), 1);
+    }
+    c.dataset.rgb = rgb;
+    speckle = c;
+    return c;
+  }
+
+  /** Size a canvas to its box at the screen's pixel density; the context, drawing in CSS pixels. */
+  function prepare(c: HTMLCanvasElement, w: number, h: number) {
+    const dpr = window.devicePixelRatio || 1;
+    const pw = Math.max(1, Math.round(w * dpr));
+    const ph = Math.max(1, Math.round(h * dpr));
+    if (c.width !== pw || c.height !== ph) {
+      c.width = pw;
+      c.height = ph;
+    }
+    const g = c.getContext("2d")!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    return g;
+  }
+
+  function drawTrace(t: number) {
+    const c = traceCanvas;
+    if (!c || !plan) return;
+    const W = width;
+    const H = scopeH;
+    const g = prepare(c, W, H);
+    const px = (i: number) => (i / N) * W;
+    const py = (y: number) => (y / 60) * H;
+
+    // Grid.
+    g.strokeStyle = `rgba(${ink.rgb}, 0.1)`;
+    g.lineWidth = 1;
+    g.beginPath();
+    for (const tk of ticks) {
+      const x = Math.round(frac(tk.f) * W) + 0.5;
+      g.moveTo(x, 0);
+      g.lineTo(x, H);
+    }
+    g.stroke();
+
+    // The radio's passband, shaded, under everything else.
+    if (passband && passband.hi > view.lo && passband.lo < view.hi) {
+      const x0 = Math.max(0, frac(passband.lo) * W);
+      const x1 = Math.min(W, Math.max(x0 + 2, frac(passband.hi) * W));
+      const grd = g.createLinearGradient(0, 0, 0, H);
+      grd.addColorStop(0, `rgba(${need.vfo}, 0.05)`);
+      grd.addColorStop(1, `rgba(${need.vfo}, 0.2)`);
+      g.fillStyle = grd;
+      g.fillRect(x0, 0, x1 - x0, H);
+    }
+
+    // The trace: the floor moves a little, as a live receiver's does; new peaks grow out of it.
+    const tt = t / 1000;
+    const lv = levels(still ? () => 0 : (i) => 2.6 * smooth(i * 0.18, tt * 1.7) + 1.2 * smooth(i * 0.9 + 50, tt * 4), (call) => growOf(call, t));
+    const ys = Array.from(lv, yOf);
+
+    // The peak hold: the highest lately, sinking about 10 a second; dropped when the view changes.
+    const sig = `${band}|${view.lo}|${view.hi}`;
+    if (holdFor !== sig) {
+      hold = new Float32Array(lv);
+      holdFor = sig;
+    }
+    for (let i = 0; i <= N; i++) hold[i] = Math.max(lv[i], hold[i] - (still ? 99 : 0.35));
+
+    const path = new Path2D();
+    ys.forEach((y, i) => (i ? path.lineTo(px(i), py(y)) : path.moveTo(px(i), py(y))));
+    const fill = new Path2D(path);
+    fill.lineTo(W, H);
+    fill.lineTo(0, H);
+    fill.closePath();
+    const grd = g.createLinearGradient(0, 0, 0, H);
+    grd.addColorStop(0, `rgba(${ink.rgb}, 0.35)`);
+    grd.addColorStop(1, `rgba(${ink.rgb}, 0)`);
+    g.fillStyle = grd;
+    g.fill(fill);
+
+    if (!still) {
+      g.beginPath();
+      for (let i = 0; i <= N; i++) {
+        const y = py(yOf(hold[i]));
+        i ? g.lineTo(px(i), y) : g.moveTo(px(i), y);
+      }
+      g.strokeStyle = `rgba(${ink.rgb}, 0.32)`;
+      g.lineWidth = 1;
+      g.stroke();
+    }
+
+    g.shadowColor = `rgba(${ink.rgb}, ${appTheme.mode === "light" ? 0.45 : 0.8})`;
+    g.shadowBlur = 4;
+    g.strokeStyle = ink.line;
+    g.lineWidth = 1.3;
+    g.stroke(path);
+    g.shadowBlur = 0;
+
+    // The sweep: a band of light crossing every seven seconds, the trace brighter in it and peaks flaring.
+    if (sweep && !still) {
+      const x = ((t % 7000) / 7000) * (W + 160) - 80;
+      const beam = g.createLinearGradient(x - 60, 0, x + 60, 0);
+      beam.addColorStop(0, `rgba(${ink.rgb}, 0)`);
+      beam.addColorStop(0.5, `rgba(${ink.rgb}, 0.13)`);
+      beam.addColorStop(1, `rgba(${ink.rgb}, 0)`);
+      g.fillStyle = beam;
+      g.fillRect(x - 60, 0, 120, H);
+      g.save();
+      g.beginPath();
+      g.rect(x - 40, 0, 80, H);
+      g.clip();
+      g.shadowColor = ink.line;
+      g.shadowBlur = 10;
+      g.lineWidth = 2;
+      g.stroke(path);
+      g.restore();
+      for (const m of marks) {
+        const d = Math.abs(m.dotX - x);
+        if (d > 30) continue;
+        const k = 1 - d / 30;
+        const rg = g.createRadialGradient(m.dotX, m.dotY, 0, m.dotX, m.dotY, 26);
+        const rgb = m.kind === "new" ? need.new : m.kind === "band" ? need.band : ink.rgb;
+        rg.addColorStop(0, `rgba(${rgb}, ${0.55 * k})`);
+        rg.addColorStop(1, `rgba(${rgb}, 0)`);
+        g.fillStyle = rg;
+        g.fillRect(m.dotX - 26, m.dotY - 26, 52, 52);
+      }
+    }
+  }
+
+  function drawFall(t: number) {
+    const c = fallCanvas;
+    if (!c || !waterfall || !plan) return;
+    const W = width;
+    const H = fallH;
+    const g = prepare(c, W, H);
+
+    // The speckle, drifting down: the waterfall's sense of time passing.
+    const sp = speckleFor(ink.rgb);
+    const off = still ? 0 : ((t / 1000) * 14) % sp.height;
+    for (let y = -sp.height + off; y < H; y += sp.height) for (let x = 0; x < W; x += sp.width) g.drawImage(sp, x, y);
+
+    // Each spot's streak, from now at the top back to when it was first spotted.
+    const at = Date.now();
+    for (const st of streaks) {
+      const y1 = Math.min(H, ((at - st.t) / SHOW_MS) * H);
+      const w = Math.max(2, st.w * W);
+      const x = st.at * W - w / 2;
+      const rgb = st.kind === "new" ? need.new : st.kind === "band" ? need.band : ink.rgb;
+      const grd = g.createLinearGradient(0, 0, 0, Math.max(1, y1));
+      grd.addColorStop(0, `rgba(${rgb}, ${st.kind === "worked" ? 0.75 : 0.95})`);
+      grd.addColorStop(1, `rgba(${rgb}, 0.18)`);
+      g.fillStyle = grd;
+      g.shadowColor = `rgba(${rgb}, 0.7)`;
+      g.shadowBlur = 6;
+      g.fillRect(x, 0, w, Math.max(2, y1));
+    }
+    g.shadowBlur = 0;
+
+    // Ten-minute marks down the side.
+    g.font = "9px ui-monospace, Menlo, monospace";
+    for (const m of [10, 20]) {
+      const y = Math.round((m / 30) * H) + 0.5;
+      g.strokeStyle = `rgba(${ink.rgb}, 0.12)`;
+      g.setLineDash([2, 4]);
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(W, y);
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = `rgba(${ink.rgb}, 0.5)`;
+      g.fillText(`${m} min`, 4, y - 2);
+    }
+  }
+
+  // About 30 frames a second while it's on screen; none while the window is hidden. Still: drawn when things change.
+  $effect(() => {
+    if (!plan) return;
+    if (still) {
+      // Read what the picture depends on, so it's redrawn when any of it changes.
+      void [peaks, ticks, ink, passband, streaks, width, scopeH, fallH, waterfall, marks];
+      const t = performance.now();
+      drawTrace(t);
+      drawFall(t);
+      return;
+    }
+    let raf = 0;
+    let last = 0;
+    const frame = (t: number) => {
+      raf = requestAnimationFrame(frame);
+      if (document.hidden || t - last < 33) return;
+      last = t;
+      drawTrace(t);
+      drawFall(t);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  });
 
   let ticks = $derived.by(() => {
     if (!plan) return [];
@@ -373,9 +797,11 @@
     class:pannable={!!range}
     class:dragging
     onpointerdown={startPan}
+    onkeydown={zoomKeys}
+    tabindex="-1"
     aria-label="{band} spectrum: cluster spots"
-    style:--sp-line={appTheme.mode === "light" ? theme.lightLine : theme.line}
-    style:--sp-rgb={appTheme.mode === "light" ? theme.lightRgb : theme.rgb}
+    style:--sp-line={traceLine}
+    style:--sp-rgb={traceRgb}
   >
     <div class="plan">
       {#each segments as g (g.cls)}
@@ -395,22 +821,13 @@
       class="scope"
       bind:clientHeight={scopeH}
       style:height="min({height}px, max({HEIGHT_MIN}px, 30vh))"
-      title="Illustrative: peaks are drawn where cluster spots are, not from the radio. Scroll to zoom in or out; drag, or scroll sideways, to move along the band; double-click for the whole band"
+      title="Illustrative: peaks are drawn where cluster spots are, not from the radio. Drag across a stretch to zoom into it, or scroll, or use + and −; zoomed in, drag (or scroll sideways) to move along the band; double-click for the whole band"
       ondblclick={() => (range = null)}
     >
-      <svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <linearGradient id="spectrum-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" style="stop-color: var(--sp-line); stop-opacity: 0.35" />
-            <stop offset="1" style="stop-color: var(--sp-line); stop-opacity: 0" />
-          </linearGradient>
-        </defs>
-        {#each ticks as t (t.f)}
-          <line x1={frac(t.f) * 1000} x2={frac(t.f) * 1000} y1="0" y2="60" class="grid" vector-effect="non-scaling-stroke" />
-        {/each}
-        <path d={trace.fill} fill="url(#spectrum-fill)" />
-        <path d={trace.line} class="line" vector-effect="non-scaling-stroke" />
-      </svg>
+      <canvas class="trace" bind:this={traceCanvas} aria-hidden="true"></canvas>
+      {#if picking}
+        <span class="pick" style:left="{Math.min(picking.a, picking.b) * 100}%" style:width="{Math.abs(picking.b - picking.a) * 100}%"></span>
+      {/if}
       {#each marks as m (m.s.call)}
         {#if m.ly >= 0}
           {#if m.dotY - (m.ly + LABEL_H) > 3}
@@ -420,6 +837,8 @@
             class="chip {m.kind}"
             class:picked={m.s.call === picked}
             class:dxp={!!m.s.dxpedition}
+            class:typing={fresh.has(m.s.call)}
+            style:--letters={m.s.call.length}
             style:left="{m.x}px"
             style:top="{m.ly}px"
             title="{describe(m.s, m.kind)}. Click to tune and fill the call, right-click for more."
@@ -428,6 +847,10 @@
           >
             {m.s.call}{#if m.s.dxpedition}<i>DXP</i>{/if}
           </button>
+        {/if}
+        {#if fresh.has(m.s.call)}
+          <!-- Just arrived: a ripple spreads from it (bigger for a needed one). -->
+          <span class="ripple {m.kind}" style:left="{m.dotX}px" style:top="{m.dotY}px"></span>
         {/if}
         {#if m.kind !== "worked"}
           <!-- A beam of light down to the baseline and a halo, so needed spots stand out. -->
@@ -448,9 +871,19 @@
         </button>
       {/each}
       {#if freqKhz != null && freqKhz >= view.lo && freqKhz <= view.hi}
-        <span class="vfo" style:left="{frac(freqKhz) * 100}%" title="The radio: {freqKhz.toFixed(2)} kHz"></span>
+        <span class="vfo" class:glide={!still} style:left="{frac(freqKhz) * 100}%" title="The radio: {freqKhz.toFixed(2)} kHz"></span>
       {/if}
     </div>
+    {#if waterfall}
+      <div
+        class="fall"
+        bind:clientHeight={fallH}
+        style:height="min({Math.round(height * 0.55)}px, 18vh)"
+        title="The waterfall: each spot's streak runs from when it was first spotted (in the last 30 minutes, at the bottom) to now, at the top"
+      >
+        <canvas bind:this={fallCanvas} aria-hidden="true"></canvas>
+      </div>
+    {/if}
     <div class="scale">
       {#each ticks as t (t.f)}
         <span class="tick" aria-hidden="true" style:left="{frac(t.f) * 100}%">{t.label}</span>
@@ -460,29 +893,50 @@
           ✕ clear {picked}
         </button>
       {/if}
-      <span class="summary">
+      <div class="right">
+      <span
+        class="summary"
+        title={(onBand.length
+          ? `${onBand.length} spots · ${needed} needed${hiddenLabels ? ` · ${hiddenLabels} unlabelled (hover the dots, or zoom)` : ""}`
+          : `No spots ${range ? "here" : `on ${band}`} in the last 30 minutes`) +
+          (range ? ` · ${(view.hi - view.lo).toFixed(view.hi - view.lo < 20 ? 1 : 0)} kHz in view · double-click to reset` : "")}
+      >
         {onBand.length
           ? `${onBand.length} spots · ${needed} needed${hiddenLabels ? ` · ${hiddenLabels} unlabelled (hover the dots, or zoom)` : ""}`
           : `No spots ${range ? "here" : `on ${band}`} in the last 30 minutes`}
         {range ? ` · ${(view.hi - view.lo).toFixed(view.hi - view.lo < 20 ? 1 : 0)} kHz in view · double-click to reset` : ""}
       </span>
       <span class="themes">
+      <button class="act zoom" onclick={() => zoomBy(1 / 0.6)} disabled={!range} title="Zoom out (or the - key)" aria-label="Zoom out">−</button>
+      <button class="act zoom" onclick={() => zoomBy(0.6)} title="Zoom in (or the + key). You can also drag across the spectrum to zoom into a stretch of it" aria-label="Zoom in">+</button>
+      <button class="act" class:lit={waterfall} onclick={toggleWaterfall} aria-pressed={waterfall} title="The waterfall under the trace: each spot's streak over the last 30 minutes">Waterfall</button>
+      <button class="act" class:lit={sweep} onclick={toggleSweep} aria-pressed={sweep} title="Sweep: a band of light that crosses the spectrum every seven seconds, like a radar scan, lighting up the peaks as it passes. For the look only: it shows nothing more{still ? '. Off while Windows is set to reduce animations' : ''}">Sweep</button>
       <button class="act" onclick={refreshSpots} title={refreshNote || "Ask the DX cluster for its recent spots again (sh/dx)"} aria-label="Refresh spots from the cluster">↻</button>
-      <button class="act" onclick={resetView} title="Reset the spectrum to its factory view: amber trace, default height, whole band" aria-label="Reset the spectrum view">Reset</button>
+      <button class="act" onclick={resetView} title="Reset the spectrum to its factory view: the app's colour, default height, whole band, waterfall on, no sweep" aria-label="Reset the spectrum view">Reset</button>
       <span class="colours" role="radiogroup" aria-label="Spectrum colour">
+        <button
+          role="radio"
+          class="follow"
+          aria-checked={themeId === "accent"}
+          aria-label="The app's colour"
+          title="The app's colour: follows the colour bar at the top of the window"
+          class:on={themeId === "accent"}
+          onclick={() => pickTheme("accent")}
+        ></button>
         {#each THEMES as t (t.id)}
           <button
             role="radio"
-            aria-checked={t.id === theme.id}
+            aria-checked={t.id === themeId}
             aria-label={appTheme.mode === "light" ? (t.lightName ?? t.name) : t.name}
             title="{appTheme.mode === 'light' ? (t.lightName ?? t.name) : t.name} trace"
-            class:on={t.id === theme.id}
+            class:on={t.id === themeId}
             style:background={appTheme.mode === "light" ? t.lightLine : t.line}
             onclick={() => pickTheme(t.id)}
           ></button>
         {/each}
       </span>
       </span>
+      </div>
     </div>
     <!-- A focusable separator is the ARIA pattern for a resize handle. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -569,6 +1023,12 @@
     --summary-fg: #7a6a50;
     --core: #fff8ea;
     --glow-strength: 0.6;
+  }
+  .strip {
+    cursor: crosshair;
+  }
+  .strip:focus {
+    outline: none;
   }
   .strip.pannable {
     cursor: grab;
@@ -659,21 +1119,57 @@
   .scope {
     position: relative;
   }
-  svg {
+  canvas.trace,
+  .fall canvas {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
+    display: block;
   }
-  .grid {
-    stroke: rgb(var(--sp-rgb) / 0.1);
-    stroke-width: 1;
+  .fall {
+    position: relative;
+    border-top: 1px solid rgb(var(--sp-rgb) / 0.18);
+    background: linear-gradient(to bottom, rgb(var(--sp-rgb) / 0.05), transparent);
   }
-  .line {
-    fill: none;
-    stroke: var(--sp-line);
-    stroke-width: 1.2;
-    filter: drop-shadow(0 0 3px rgb(var(--sp-rgb) / calc(0.8 * var(--glow-strength))));
+  /* A new call's label types in, a letter at a time. */
+  .chip.typing {
+    animation: type 0.55s steps(var(--letters), end) both;
+  }
+  @keyframes type {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+  .ripple {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1.5px solid rgb(var(--sp-rgb) / 0.9);
+    pointer-events: none;
+    animation: ripple 1.3s ease-out both;
+  }
+  .ripple.new {
+    border-color: var(--new);
+    animation-duration: 1.5s;
+  }
+  .ripple.band {
+    border-color: var(--band);
+    animation-duration: 1.5s;
+  }
+  @keyframes ripple {
+    from {
+      transform: translate(-50%, -50%) scale(0.6);
+      opacity: 1;
+    }
+    to {
+      transform: translate(-50%, -50%) scale(5);
+      opacity: 0;
+    }
   }
   .lead {
     position: absolute;
@@ -773,7 +1269,9 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .ring,
-    .halo {
+    .halo,
+    .ripple,
+    .chip.typing {
       animation: none;
     }
   }
@@ -782,14 +1280,61 @@
     top: 0;
     bottom: 0;
     border-left: 1.5px solid var(--vfo);
-    box-shadow: 0 0 6px rgb(var(--vfo-rgb) / calc(0.8 * var(--glow-strength)));
+    box-shadow: 0 0 6px rgb(var(--vfo-rgb) / calc(0.8 * var(--glow-strength))), 0 0 14px rgb(var(--vfo-rgb) / calc(0.45 * var(--glow-strength)));
   }
-  .themes {
+  /* The tuning cursor glides to a new frequency instead of jumping. */
+  .vfo.glide {
+    transition: left 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  /* The summary and the buttons share the right of the scale; the summary gives way. */
+  .scale .right {
     position: absolute;
     right: 6px;
-    top: 2px;
+    top: 0;
+    left: 30%;
     display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    height: 14px;
+    pointer-events: none;
+  }
+  .scale .right > * {
+    pointer-events: auto;
+  }
+  /* The summary and the buttons cover the scale's numbers under them, gap included. */
+  .scale .right .themes {
+    background: var(--sp-bg);
+    padding-left: 8px;
+    margin-left: -8px;
+  }
+  .themes {
+    display: flex;
+    flex: none;
     gap: 3px;
+  }
+  .themes .act.zoom {
+    font-size: 0.8rem;
+    font-weight: 700;
+    padding: 0 5px;
+  }
+  .themes .act:disabled {
+    opacity: 0.25;
+    cursor: default;
+  }
+  /* The stretch being dragged across, to zoom into. */
+  .pick {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: rgb(var(--sp-rgb) / 0.16);
+    border-left: 1px solid rgb(var(--sp-rgb) / 0.7);
+    border-right: 1px solid rgb(var(--sp-rgb) / 0.7);
+    pointer-events: none;
+  }
+  .themes .act.lit {
+    opacity: 1;
+    color: var(--chip-hover);
   }
   .colours {
     display: flex;
@@ -826,6 +1371,11 @@
   .colours button:hover,
   .colours button:focus-visible {
     opacity: 1;
+  }
+  /* The app's colour: a ring of the hue bar's colours round the accent itself. */
+  .colours button.follow {
+    background: radial-gradient(circle, var(--accent) 0 38%, transparent 40%),
+      conic-gradient(#ff5a5a, #ffd84a, #5aff8a, #4ad8ff, #7a6bff, #ff5ad8, #ff5a5a);
   }
   .colours button.on {
     opacity: 1;
@@ -884,9 +1434,10 @@
     color: var(--sp-bg);
   }
   .scale .summary {
-    position: absolute;
-    top: 1px;
-    right: 78px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-family: system-ui, sans-serif;
     color: var(--summary-fg);
     background: var(--sp-bg);

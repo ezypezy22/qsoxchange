@@ -30,6 +30,8 @@ use crate::dxped::{self, Dxpedition};
 pub const CLUBLOG_ERROR_EVENT: &str = "clublog-error";
 /// Contacts (ids) just sent to Club Log, for the log table to mark.
 pub const CLUBLOG_SENT_EVENT: &str = "clublog-sent";
+/// How far a QRZ Logbook upload has got, as (sent so far, all to send): it sends one contact at a time.
+pub const UPLOAD_PROGRESS_EVENT: &str = "upload-progress";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -1730,10 +1732,25 @@ pub struct ClubLogUpload {
 /// and mark them sent. Sending ones it has again can make copies there: Club Log only skips a
 /// contact whose time matches to the second, and some programs round times to the minute.
 #[tauri::command]
-pub async fn clublog_upload(state: State<'_, AppState>, config: ClubLogConfig, all: Option<bool>) -> CmdResult<ClubLogUpload> {
+pub async fn clublog_upload(
+    state: State<'_, AppState>,
+    config: ClubLogConfig,
+    all: Option<bool>,
+    ids: Option<Vec<i64>>,
+) -> CmdResult<ClubLogUpload> {
     let all = all.unwrap_or(false);
+    // Contacts chosen in the log go whether or not they're marked: Club Log skips ones it has to the second.
+    let chosen: Option<std::collections::HashSet<i64>> = ids.map(|v| v.into_iter().collect());
     let (text, log_id, ids) = with_log(&state, |log| {
-        let qsos: Vec<Qso> = log.qsos.iter().filter(|q| all || !clublog::was_sent(q)).cloned().collect();
+        let qsos: Vec<Qso> = log
+            .qsos
+            .iter()
+            .filter(|q| match &chosen {
+                Some(c) => c.contains(&q.id),
+                None => all || !clublog::was_sent(q),
+            })
+            .cloned()
+            .collect();
         let ids: Vec<i64> = qsos.iter().map(|q| q.id).collect();
         Ok((adif::render(&log.def, &log.setup, &qsos, &state.cty.guard(), VERSION), log.log_id, ids))
     })?;
@@ -1742,8 +1759,8 @@ pub async fn clublog_upload(state: State<'_, AppState>, config: ClubLogConfig, a
     }
     let sent = clublog::send_log(&config, text).await?;
     let n = ids.len();
-    let message = if all {
-        format!("Sent all {n} contacts. {sent}")
+    let message = if all || chosen.is_some() {
+        format!("Sent {} {n} {}. {sent}", if all { "all" } else { "the" }, if n == 1 { "contact" } else { "contacts" })
     } else {
         format!("Sent {n} {} not yet on Club Log. {sent}", if n == 1 { "contact" } else { "contacts" })
     };
@@ -2213,16 +2230,22 @@ pub struct QrzUpload {
 /// Send the open log's contacts not yet in the QRZ Logbook (up to `QRZ_BATCH` of them, oldest
 /// first), and mark the ones it took or already had.
 #[tauri::command]
-pub async fn qrz_upload(state: State<'_, AppState>, key: String) -> CmdResult<QrzUpload> {
+pub async fn qrz_upload(app: AppHandle, state: State<'_, AppState>, key: String, ids: Option<Vec<i64>>) -> CmdResult<QrzUpload> {
     if key.trim().is_empty() {
         return Err("Enter your QRZ Logbook API key".into());
     }
+    // Contacts chosen in the log go whether or not they're marked: ones the logbook has come back as duplicates.
+    let chosen: Option<std::collections::HashSet<i64>> = ids.map(|v| v.into_iter().collect());
     let (log_id, records, waiting) = with_log(&state, |log| {
         let cty = state.cty.guard();
         let unsent: Vec<&Qso> = log
             .qsos
             .iter()
-            .filter(|q| !crate::qrz::was_sent(q) && !q.details.adif.contains_key("APP_QSOX_QTC_SERIES"))
+            .filter(|q| !q.details.adif.contains_key("APP_QSOX_QTC_SERIES"))
+            .filter(|q| match &chosen {
+                Some(c) => c.contains(&q.id),
+                None => !crate::qrz::was_sent(q),
+            })
             .collect();
         let records: Vec<(i64, String)> = unsent
             .iter()
@@ -2243,7 +2266,8 @@ pub async fn qrz_upload(state: State<'_, AppState>, key: String) -> CmdResult<Qr
     let mut first_refusal = String::new();
     let mut done = Vec::new();
     let mut stopped = None;
-    for (id, record) in &records {
+    for (k, (id, record)) in records.iter().enumerate() {
+        let _ = app.emit(UPLOAD_PROGRESS_EVENT, (k, records.len()));
         match crate::qrz::insert(&client, &key, &agent, record).await {
             Ok(crate::qrz::Inserted::Added) => {
                 added += 1;
@@ -2286,7 +2310,11 @@ pub async fn qrz_upload(state: State<'_, AppState>, key: String) -> CmdResult<Qr
     }
     let left = waiting - done.len();
     if left > 0 {
-        message.push_str(&format!(" {left} still to send: click Upload new contacts again."));
+        message.push_str(&if chosen.is_some() {
+            format!(" {left} still to send: upload them again.")
+        } else {
+            format!(" {left} still to send: click Upload new contacts again.")
+        });
     }
     let view = with_log(&state, |log| Ok(view(log, &state.cty.guard())))?;
     Ok(QrzUpload { message, view })
@@ -2333,7 +2361,9 @@ pub struct LotwUpload {
 
 /// Sign the open log's contacts not yet sent to LoTW with TQSL, upload them, and mark them sent.
 #[tauri::command]
-pub async fn lotw_upload(state: State<'_, AppState>, config: crate::lotw::LotwConfig) -> CmdResult<LotwUpload> {
+pub async fn lotw_upload(state: State<'_, AppState>, config: crate::lotw::LotwConfig, ids: Option<Vec<i64>>) -> CmdResult<LotwUpload> {
+    // Contacts chosen in the log go whether or not they're marked: TQSL skips ones LoTW already has.
+    let chosen: Option<std::collections::HashSet<i64>> = ids.map(|v| v.into_iter().collect());
     let tqsl = crate::lotw::find_tqsl(&config.tqsl_path)
         .ok_or("TQSL isn't installed (or isn't where Settings › LoTW says): install it from lotw.arrl.org")?;
     // What to send, written where TQSL can read it.
@@ -2342,7 +2372,11 @@ pub async fn lotw_upload(state: State<'_, AppState>, config: crate::lotw::LotwCo
         let qsos: Vec<Qso> = log
             .qsos
             .iter()
-            .filter(|q| q.details.lotw_sent != "Y" && !q.details.adif.contains_key("APP_QSOX_QTC_SERIES"))
+            .filter(|q| !q.details.adif.contains_key("APP_QSOX_QTC_SERIES"))
+            .filter(|q| match &chosen {
+                Some(c) => c.contains(&q.id),
+                None => q.details.lotw_sent != "Y",
+            })
             .cloned()
             .collect();
         if qsos.is_empty() {
@@ -2354,7 +2388,8 @@ pub async fn lotw_upload(state: State<'_, AppState>, config: crate::lotw::LotwCo
     })?;
     if ids.is_empty() {
         let view = with_log(&state, |log| Ok(view(log, &state.cty.guard())))?;
-        return Ok(LotwUpload { sent: 0, message: "Every contact in this log has been sent to LoTW already.".into(), view });
+        let message = if chosen.is_some() { "None of those can go to LoTW (a QTC isn't a contact)." } else { "Every contact in this log has been sent to LoTW already." };
+        return Ok(LotwUpload { sent: 0, message: message.into(), view });
     }
     let said = crate::lotw::upload(&tqsl, &config.station_location, &file).await;
     let _ = std::fs::remove_file(&file);

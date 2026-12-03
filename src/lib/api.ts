@@ -735,6 +735,8 @@ export interface SyncResult {
 export const CLUBLOG_ERROR_EVENT = "clublog-error";
 /** Contacts (their ids) just sent to Club Log. */
 export const CLUBLOG_SENT_EVENT = "clublog-sent";
+/** How far a QRZ Logbook upload has got: [sent so far, all to send]. */
+export const UPLOAD_PROGRESS_EVENT = "upload-progress";
 
 export interface ChatConfig {
   enabled: boolean;
@@ -1069,7 +1071,9 @@ export const api = {
   /** LoTW's confirmations since the last fetch for this log, or with `all` every one. */
   lotwSync: (config: LotwConfig, all = false) => invoke<SyncResult>("lotw_sync", { config, all }),
   /** Sign the contacts not yet sent to LoTW with TQSL, upload them and mark them sent. */
-  lotwUpload: (config: LotwConfig) => invoke<{ sent: number; message: string; view: LogView }>("lotw_upload", { config }),
+  /** Sign and send the contacts not yet sent to LoTW, or with `ids` those contacts. */
+  lotwUpload: (config: LotwConfig, ids?: number[]) =>
+    invoke<{ sent: number; message: string; view: LogView }>("lotw_upload", { config, ids: ids ?? null }).then((r) => ({ ...r, view: fillView(r.view) })),
   /** Back up the open database now; returns the backup's path. */
   backupNow: () => invoke<string>("backup_now"),
   /** The open database's backups, with `config` (being edited) where given; null with no database open. */
@@ -1097,8 +1101,8 @@ export const api = {
   callPlace: (call: string) => invoke<Place | null>("call_place", { call }),
   qrzLookup: (call: string) => invoke<QrzInfo | null>("qrz_lookup", { call }),
   /** Send the contacts not yet in the QRZ Logbook (500 at a time). */
-  qrzUpload: (key: string) =>
-    invoke<{ message: string; view: LogView }>("qrz_upload", { key }).then((r) => ({ ...r, view: fillView(r.view) })),
+  qrzUpload: (key: string, ids?: number[]) =>
+    invoke<{ message: string; view: LogView }>("qrz_upload", { key, ids: ids ?? null }).then((r) => ({ ...r, view: fillView(r.view) })),
   qrzSync: (key: string) =>
     invoke<SyncResult>("qrz_sync", { key }).then((r) => ({ ...r, view: fillView(r.view) })),
   importConfirmations: (path: string) =>
@@ -1106,8 +1110,8 @@ export const api = {
   /** Check the token, and that the callsign is on its account. */
   clublogTest: (config: ClubLogConfig) => invoke<string>("clublog_test", { config }),
   /** Send the contacts not yet on Club Log, or with `all` every one. */
-  clublogUpload: (config: ClubLogConfig, all = false) =>
-    invoke<{ message: string; view: LogView }>("clublog_upload", { config, all }),
+  clublogUpload: (config: ClubLogConfig, all = false, ids?: number[]) =>
+    invoke<{ message: string; view: LogView }>("clublog_upload", { config, all, ids: ids ?? null }).then((r) => ({ ...r, view: fillView(r.view) })),
   clublogSync: (config: ClubLogConfig) =>
     invoke<SyncResult>("clublog_sync", { config }).then((r) => ({ ...r, view: fillView(r.view) })),
   /** Save the cluster settings and reconnect. */

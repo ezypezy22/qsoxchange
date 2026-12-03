@@ -20,6 +20,9 @@
     onedit,
     ondelete,
     ondeleteMany,
+    onupload,
+    uploadStatus = null,
+    onuploadclose,
     ondone,
     hostCall = "",
   }: {
@@ -37,6 +40,11 @@
     ondelete: (row: QsoRow) => void;
     /** Several selected contacts deleted at once. */
     ondeleteMany?: (rows: QsoRow[]) => void;
+    /** Send these contacts to an online log; none when it can't be done from here (a joined log). */
+    onupload?: (rows: QsoRow[], to: "qrz" | "clublog" | "lotw") => void;
+    /** An upload under way (with how far, when it's known) or how it went. */
+    uploadStatus?: { text: string; state: "busy" | "ok" | "bad"; done?: number; total?: number } | null;
+    onuploadclose?: () => void;
     /** Escape in an empty search box, to hand focus back. */
     ondone?: () => void;
   } = $props();
@@ -108,7 +116,7 @@
     menu = {
       row,
       x: Math.min(e.clientX, innerWidth - 200),
-      y: Math.min(e.clientY, innerHeight - 90),
+      y: Math.min(e.clientY, innerHeight - (onupload ? 200 : 90)),
       confirming: false,
       many: pickedSet.has(row.id) && picked.length > 1 && !!ondeleteMany,
     };
@@ -122,6 +130,11 @@
     const row = menu!.row;
     closeMenu();
     editRow(row);
+  }
+
+  function menuUpload(sending: QsoRow[], to: "qrz" | "clublog" | "lotw") {
+    closeMenu();
+    onupload?.(sending, to);
   }
 
   /** The first click asks, the second deletes. */
@@ -630,6 +643,21 @@
     {#if query || dated || typed}
       <span class="count">{matching.length.toLocaleString()} of {rows.length.toLocaleString()}</span>
     {/if}
+    {#if uploadStatus}
+      {@const known = uploadStatus.total != null && uploadStatus.total > 0}
+      <span class="upload {uploadStatus.state}" role="status" aria-live="polite" title={uploadStatus.text}>
+        {#if uploadStatus.state === "busy"}<span class="spin" aria-hidden="true"></span>{:else}<b aria-hidden="true">{uploadStatus.state === "ok" ? "✓" : "!"}</b>{/if}
+        <span class="utext">{uploadStatus.text}</span>
+        {#if uploadStatus.state === "busy"}
+          <span class="ubar" class:sliding={!known} aria-hidden="true">
+            <i style:width={known ? `${(uploadStatus.done! / uploadStatus.total!) * 100}%` : undefined}></i>
+          </span>
+          {#if known}<span class="ucount">{uploadStatus.done} of {uploadStatus.total}</span>{/if}
+        {:else if onuploadclose}
+          <button class="uclose" onclick={onuploadclose} aria-label="Dismiss">✕</button>
+        {/if}
+      </span>
+    {/if}
   </div>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
@@ -763,6 +791,15 @@
 {#if menu}
   <div class="menu" role="menu" bind:this={menuEl} style:left="{menu.x}px" style:top="{menu.y}px">
     {#if !menu.many}<button role="menuitem" onclick={menuEdit}>Edit {menu.row.call}…</button>{/if}
+    {#if onupload}
+      {@const sending = menu.many ? pickedRows : [menu.row]}
+      {@const what = menu.many ? `${sending.length} selected` : menu.row.call}
+      <hr />
+      <button role="menuitem" onclick={() => menuUpload(sending, "qrz")} title="Send to your QRZ Logbook, with the API key in Settings › QRZ.com">Upload {what} to QRZ Logbook</button>
+      <button role="menuitem" onclick={() => menuUpload(sending, "clublog")} title="Send to Club Log, with the token in Settings › Club Log">Upload {what} to Club Log</button>
+      <button role="menuitem" onclick={() => menuUpload(sending, "lotw")} title="Sign with TQSL and send to LoTW, with the Station Location in Settings › LoTW">Upload {what} to LoTW</button>
+      <hr />
+    {/if}
     <button role="menuitem" class="danger" class:confirming={menu.confirming} onclick={menuDelete}>
       {#if menu.many}
         {menu.confirming ? `Delete ${picked.length} contacts? Click to confirm` : `Delete ${picked.length} selected`}
@@ -779,6 +816,91 @@
     flex-direction: column;
     gap: 6px;
     height: 100%;
+  }
+  /* An upload from the log, in the search row: under way, then how it went. */
+  .upload {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.82rem;
+    color: var(--fg);
+  }
+  .upload.ok b {
+    color: var(--ok);
+  }
+  .upload.bad {
+    color: var(--bad);
+  }
+  .utext {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .spin {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .ubar {
+    flex: 0 0 120px;
+    height: 6px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    overflow: hidden;
+    position: relative;
+  }
+  .ubar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.25s ease-out;
+  }
+  /* How long isn't known (Club Log, LoTW): a stretch of the bar slides along it. */
+  .ubar.sliding i {
+    width: 35%;
+    animation: slide 1.2s ease-in-out infinite;
+  }
+  @keyframes slide {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(290%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin,
+    .ubar.sliding i {
+      animation: none;
+    }
+  }
+  .ucount {
+    flex: none;
+    font-size: 0.78rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .uclose {
+    all: unset;
+    cursor: pointer;
+    padding: 0 4px;
+    color: var(--muted);
+  }
+  .uclose:hover,
+  .uclose:focus-visible {
+    color: var(--fg);
   }
   .search {
     display: flex;
@@ -868,6 +990,8 @@
   th {
     position: sticky;
     top: 0;
+    /* Above the rows scrolling under it: the faded LoTW·CL·QRZ badges make layers of their own. */
+    z-index: 2;
     background: var(--panel-2);
     text-align: left;
     font-size: 0.75rem;
@@ -1001,6 +1125,12 @@
   }
   .menu .danger {
     color: var(--bad);
+  }
+  .menu hr {
+    width: 100%;
+    margin: 3px 0;
+    border: none;
+    border-top: 1px solid var(--border);
   }
   .menu .danger.confirming {
     background: var(--bad);

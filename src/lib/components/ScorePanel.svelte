@@ -58,6 +58,7 @@
     stationCall = "",
     oncall,
     onaward,
+    onopenings,
     band = "",
     onband,
     place = null,
@@ -89,6 +90,8 @@
     oncall?: (call: string) => void;
     /** Open the DXCC award's progress, from the DXCC tile. */
     onaward?: () => void;
+    /** Open the chart of when the bands open, from the By band tile. */
+    onopenings?: () => void;
     /** The band on the entry line, outlined in the conditions. */
     band?: string;
     /** A band clicked in the conditions: go there. */
@@ -347,6 +350,9 @@
           {/each}
         </tbody>
       </table>
+      {#if onopenings}
+        <p><button class="award" onclick={onopenings} title="Your contacts by band and hour: when each band has been open for you">When bands open</button></p>
+      {/if}
     </section>
   {:else if id === "info"}
     <InfoPanel {view} {place} {ownSpots} onpopout={pop("info")} />

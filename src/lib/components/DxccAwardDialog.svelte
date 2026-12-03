@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Modal from "./Modal.svelte";
+  import DxccTimeline from "./DxccTimeline.svelte";
   import { api, errorText, modeClass, type DxccEntity, type QsoRow } from "$lib/api";
 
   let { qsos, onclose }: { qsos: QsoRow[]; onclose: () => void } = $props();
@@ -27,6 +28,8 @@
   let search = $state("");
   /** ARRL takes LoTW and cards; QRZ.com's own confirmations only when asked. */
   let countQrz = $state(false);
+  /** The grid of countries, or how they've added up over time. */
+  let show2 = $state<"grid" | "time">("grid");
 
   onMount(() => {
     api
@@ -153,6 +156,23 @@
       </div>
     </div>
 
+    <div class="views" role="tablist">
+      <button role="tab" aria-selected={show2 === "grid"} class:on={show2 === "grid"} onclick={() => (show2 = "grid")}>Countries</button>
+      <button role="tab" aria-selected={show2 === "time"} class:on={show2 === "time"} onclick={() => (show2 = "time")}>Over time</button>
+      <label class="check" title="ARRL only accepts LoTW and QSL cards for DXCC">
+        <input type="checkbox" bind:checked={countQrz} /> Count QRZ.com confirmations
+      </label>
+    </div>
+
+    {#if show2 === "time"}
+      <DxccTimeline
+        {qsos}
+        {current}
+        counts={(r) => mode === "all" || modeClass(r.mode) === mode}
+        confirmedOf={confirmedForDxcc}
+        label={MODES.find((m) => m.key === mode)!.name}
+      />
+    {:else}
     <div class="filters">
       <input type="search" placeholder="Prefix or country" bind:value={search} spellcheck="false" />
       <select bind:value={show} aria-label="Which countries">
@@ -164,9 +184,6 @@
         <option value="">Any band</option>
         {#each BANDS as b (b)}<option value={b}>On {b}</option>{/each}
       </select>
-      <label class="check" title="ARRL only accepts LoTW and QSL cards for DXCC">
-        <input type="checkbox" bind:checked={countQrz} /> Count QRZ.com confirmations
-      </label>
       <span class="muted small">{rows.length} shown</span>
     </div>
 
@@ -204,6 +221,7 @@
         </tbody>
       </table>
     </div>
+    {/if}
 
     <p class="muted small note">
       From the contacts in this log. Confirmed means by LoTW or QSL card, which is what ARRL accepts for DXCC{countQrz
@@ -294,6 +312,23 @@
   .five span.done {
     color: var(--ok);
     font-weight: 700;
+  }
+  .views {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .views button {
+    font-size: 0.8rem;
+    padding: 3px 12px;
+  }
+  .views button.on {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .views .check {
+    margin-left: auto;
   }
   .filters {
     display: flex;

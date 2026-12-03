@@ -3,9 +3,11 @@
   import { logIndex } from "$lib/logindex";
   import { save } from "@tauri-apps/plugin-dialog";
   import PopOutButton from "./PopOutButton.svelte";
+  import HeardDialog from "./HeardDialog.svelte";
   import { api, type HeardReport, type HeardStatus, type Place, type QsoRow, type Spot } from "$lib/api";
   import { locatorToLatLon } from "$lib/contestinfo";
   import { LAND_BOTTOM, LAND_COLS, LAND_RES, LAND_RUNS, LAND_TOP } from "$lib/landdata";
+  import { DXCC_COLS, DXCC_RES, DXCC_RUNS, DXCC_TOP } from "$lib/dxccland";
 
   let {
     spots,
@@ -73,8 +75,8 @@
   ];
 
   const KEY = "qsoxchange.map";
-  type Layers = { spots: boolean; qsos: boolean; heard: boolean; log: boolean; night: boolean; ambient: boolean; toMe: boolean };
-  const DEFAULT_LAYERS: Layers = { spots: true, qsos: true, heard: true, log: false, night: true, ambient: true, toMe: true };
+  type Layers = { spots: boolean; qsos: boolean; heard: boolean; log: boolean; night: boolean; ambient: boolean; toMe: boolean; dxcc: boolean };
+  const DEFAULT_LAYERS: Layers = { spots: true, qsos: true, heard: true, log: false, night: true, ambient: true, toMe: true, dxcc: false };
   function loadSaved(): { layers: Layers; proj: Proj } {
     try {
       const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
@@ -245,6 +247,44 @@
     return (((bits[k >> 3] ?? 0) >> (k & 7)) & 1) === 1;
   };
 
+  // ── Which DXCC entity the land is, for the DXCC layer ─────────────────────
+
+  /** The entity of each 0.5° cell (0 for none), from its run lengths. */
+  const dxccCells = (() => {
+    const out: number[] = [];
+    try {
+      const bytes = Uint8Array.from(atob(DXCC_RUNS), (ch) => ch.charCodeAt(0));
+      let i = 0;
+      const next = () => {
+        let n = 0;
+        let shift = 0;
+        while (i < bytes.length) {
+          const b = bytes[i++];
+          n |= (b & 127) << shift;
+          shift += 7;
+          if (!(b & 128)) break;
+        }
+        return n;
+      };
+      while (i < bytes.length) {
+        const n = next();
+        const d = next();
+        for (let k = 0; k < n; k++) out.push(d);
+      }
+    } catch {
+      // No entities: the layer shows only the dots.
+    }
+    return Uint16Array.from(out);
+  })();
+  /** Entities with land in the table; the others (small islands, the UN and the like) are drawn as dots. */
+  const landed = new Set(dxccCells);
+  const dxccAt = (lon: number, lat: number) => {
+    const col = Math.floor((lon + 180) * DXCC_RES);
+    const row = Math.floor((DXCC_TOP - lat) * DXCC_RES);
+    if (col < 0 || col >= DXCC_COLS || row < 0) return 0;
+    return dxccCells[row * DXCC_COLS + col] ?? 0;
+  };
+
   /** Where the sun is overhead now. */
   function sun(now: Date) {
     const day = (now.getTime() - Date.UTC(now.getUTCFullYear(), 0, 0)) / 864e5;
@@ -276,7 +316,7 @@
   // ── Drawing ───────────────────────────────────────────────────────────────
 
   let canvas: HTMLCanvasElement | undefined = $state();
-  let colors = { line: "#ffa630", need: "#f0d85a", fg: "#ece6dc" };
+  let colors = { line: "#ffa630", need: "#f0d85a", fg: "#ece6dc", worked: "#2a78d6", confirmed: "#9ec5f4" };
   let colorsAt = 0;
   function readColors() {
     if (!canvas) return;
@@ -285,6 +325,8 @@
       line: cs.getPropertyValue("--accent").trim() || colors.line,
       need: cs.getPropertyValue("--warn").trim() || colors.need,
       fg: cs.getPropertyValue("--fg").trim() || colors.fg,
+      worked: cs.getPropertyValue("--dxcc-worked").trim() || colors.worked,
+      confirmed: cs.getPropertyValue("--dxcc-confirmed").trim() || colors.confirmed,
     };
     colorsAt = performance.now();
   }
@@ -377,10 +419,19 @@
     const oy = proj === "flat" ? pitch / 2 + ((((cLat * s) % pitch) + pitch) % pitch) : pitch / 2;
     const LEVELS = 5;
     const paths = Array.from({ length: LEVELS }, () => new Path2D());
+    // With the DXCC layer, the land is coloured by its entity: not worked, worked, confirmed.
+    const byStatus = layers.dxcc && general ? [new Path2D(), new Path2D(), new Path2D()] : null;
     for (let y = oy; y < H; y += pitch) {
       for (let x = ox; x < W; x += pitch) {
         const p = unproject(x, y);
         if (!p || !isLand(p[0], p[1])) continue;
+        if (byStatus) {
+          const d = dxccAt(p[0], p[1]);
+          const path = byStatus[d ? (dxccStatus.get(d) ?? 0) : 0];
+          path.moveTo(x + r, y);
+          path.arc(x, y, r, 0, 6.2832);
+          continue;
+        }
         // Day is full strength, night fades, with a soft band at the terminator.
         const k = layers.night ? Math.min(1, Math.max(0, (elevation(p[1], p[0], sn) + 0.12) / 0.24)) : 1;
         const path = paths[Math.min(LEVELS - 1, Math.floor(k * LEVELS))];
@@ -393,6 +444,36 @@
       g.globalAlpha = 0.16 + (0.44 * (i + 0.5)) / LEVELS;
       g.fill(path);
     });
+    if (byStatus) {
+      g.globalAlpha = 0.22;
+      g.fillStyle = colors.line;
+      g.fill(byStatus[0]);
+      g.globalAlpha = 1;
+      g.fillStyle = colors.worked;
+      g.fill(byStatus[1]);
+      g.fillStyle = colors.confirmed;
+      g.fill(byStatus[2]);
+      // Entities too small for the land table: a dot at their middle, a ring if not worked.
+      const dot = Math.max(2.5, r * 1.5);
+      for (const [d, [la, lo]] of coords) {
+        if (landed.has(d)) continue;
+        const p = project(lo, la);
+        if (!p) continue;
+        const st = dxccStatus.get(d) ?? 0;
+        g.beginPath();
+        g.arc(p[0], p[1], dot, 0, 6.2832);
+        if (st) {
+          g.fillStyle = st === 2 ? colors.confirmed : colors.worked;
+          g.fill();
+        } else {
+          g.globalAlpha = 0.5;
+          g.strokeStyle = colors.line;
+          g.lineWidth = 1;
+          g.stroke();
+          g.globalAlpha = 1;
+        }
+      }
+    }
 
     // Every contact in the log, a dot in its band's colour.
     if (layers.log && logPts.length) {
@@ -583,6 +664,28 @@
   /** Why nothing can be placed, when that's so. */
   let problem = $state("");
   let worked = $derived(general ? logIndex(qsos).dxcc : new Set<number>());
+
+  /** For the DXCC layer: each entity's best, 1 worked or 2 confirmed (by LoTW or card, as DXCC counts), on the band chosen. */
+  let dxccStatus = $derived.by(() => {
+    const m = new Map<number, 1 | 2>();
+    if (!general) return m;
+    for (const q of qsos) {
+      if (q.dxcc == null || q.qtc || (bandOnly && q.band !== bandOnly)) continue;
+      const st = q.lotw_rcvd.toUpperCase() === "Y" || q.qsl_rcvd.toUpperCase() === "Y" ? 2 : 1;
+      if ((m.get(q.dxcc) ?? 0) < st) m.set(q.dxcc, st);
+    }
+    return m;
+  });
+  let dxccCounts = $derived.by(() => {
+    let w = 0;
+    let cf = 0;
+    for (const v of dxccStatus.values()) v === 2 ? cf++ : w++;
+    return { worked: w, confirmed: cf };
+  });
+  /** Where you're heard, as a chart of its own. */
+  let heardOpen = $state(false);
+  /** Entity names, for the tooltip over the DXCC layer. */
+  let entityNames = new Map<number, string>();
 
   function spotArc(s: Spot, at: number) {
     if (s.dxcc == null) return;
@@ -931,7 +1034,7 @@
       readColors();
       if (colors.line !== was) baseSig = "";
     }
-    const sig = `${proj}|${zoom.toFixed(3)}|${cLon.toFixed(2)}|${cLat.toFixed(2)}|${W}x${H}|${layers.night}|${layers.log}|${logVersion}|${bandOnly}|${Math.floor((scrubAt ?? 0) / 60_000)}`;
+    const sig = `${proj}|${zoom.toFixed(3)}|${cLon.toFixed(2)}|${cLat.toFixed(2)}|${W}x${H}|${layers.night}|${layers.log}|${layers.dxcc}|${logVersion}|${bandOnly}|${Math.floor((scrubAt ?? 0) / 60_000)}`;
     if (scrubAt !== null && playing) {
       const prev = scrubAt;
       scrubAt = prev + (now - last0) * speed;
@@ -1191,6 +1294,25 @@
     drag = { x: e.clientX, y: e.clientY, lon: cLon, lat: cLat, moved: false };
   }
 
+  /** Over the DXCC layer: the entity under the pointer, and how it stands. */
+  function countryTip(e: PointerEvent): typeof tip {
+    const box = canvas!.getBoundingClientRect();
+    const x = e.clientX - box.left;
+    const y = e.clientY - box.top;
+    const p = unproject(x, y);
+    if (!p || !isLand(p[0], p[1])) return null;
+    const d = dxccAt(p[0], p[1]);
+    if (!d) return null;
+    const st = dxccStatus.get(d) ?? 0;
+    const on = bandOnly ? ` on ${bandOnly}` : "";
+    return {
+      x: Math.max(2, Math.min(x + 12, canvas!.clientWidth - 150)),
+      y: Math.max(2, y - 50),
+      call: entityNames.get(d) ?? `DXCC ${d}`,
+      text: st === 2 ? `Confirmed${on}` : st === 1 ? `Worked${on}, not confirmed` : `Not worked${on}`,
+    };
+  }
+
   function move(e: PointerEvent) {
     if (drag) {
       const dx = e.clientX - drag.x;
@@ -1214,7 +1336,7 @@
     }
     const h = near(e);
     if (!h?.hit || !canvas) {
-      tip = null;
+      tip = canvas && layers.dxcc && general ? countryTip(e) : null;
       return;
     }
     const a = h.hit.arc;
@@ -1267,6 +1389,11 @@
         coordsReady = true;
       })
       .catch((e) => (problem = `Can't place countries: ${e}`));
+    if (general)
+      api
+        .dxccEntities()
+        .then((list) => (entityNames = new Map(list.map((e) => [e.dxcc, e.name]))))
+        .catch(() => {});
     raf = requestAnimationFrame(frame);
     return () => {
       ro.disconnect();
@@ -1296,9 +1423,11 @@
     <button class:on={layers.qsos} aria-pressed={layers.qsos} onclick={() => toggle("qsos")} title="An arc from your station for each contact you log">QSOs</button>
     <button class:on={layers.heard} aria-pressed={layers.heard} onclick={() => toggle("heard")} title={heardTitle}>Heard</button>
     <button class:on={layers.log} aria-pressed={layers.log} onclick={() => toggle("log")} title="Every contact in this log, as a dot in its band's colour: at its grid square if it has one, else the middle of its country">Log</button>
+    {#if general}<button class:on={layers.dxcc} aria-pressed={layers.dxcc} onclick={() => toggle("dxcc")} title="Colour the land by DXCC entity: confirmed (LoTW or card), worked, or not worked yet. Pick a band below to see it for one band">DXCC</button>{/if}
     <button class:on={layers.night} aria-pressed={layers.night} onclick={() => toggle("night")} title="Dim the dark half of the world, with the gray line">Night</button>
     <button class:on={layers.ambient} aria-pressed={layers.ambient} onclick={() => toggle("ambient")} title="Between new spots, fly recent ones again so the map keeps moving">Ambient</button>
     <button class:on={layers.toMe && !!home} aria-pressed={layers.toMe} onclick={() => toggle("toMe")} title={layers.toMe ? "Spot arcs run from the DX to your station. Click to draw them from the spotter to the DX instead" : "Spot arcs run from the spotter to the DX. Click to draw them from the DX to your station"}>{layers.toMe ? "To me" : "Spotter"}</button>
+    <button class="heardchart" onclick={() => (heardOpen = true)} title="Where you're heard: the stations hearing you by beam heading and distance, from the Reverse Beacon Network and PSK Reporter">◔ Heard chart</button>
     <button class="replay" onclick={replay} title="Fly the last half hour of spots again">▶ Replay</button>
   </div>
   <div class="box">
@@ -1313,6 +1442,14 @@
       ondblclick={resetView}
       aria-label="World map: arcs from spotted stations to yours, and from your station to each contact. Drag to move, Ctrl or Cmd and the wheel to zoom, double-click to reset."
     ></canvas>
+    {#if layers.dxcc && general}
+      <div class="dxkey" aria-label="DXCC layer key">
+        <span><i class="cf"></i>Confirmed {dxccCounts.confirmed}</span>
+        <span><i class="wk"></i>Worked {dxccCounts.worked}</span>
+        <span><i class="no"></i>Not worked</span>
+        {#if bandOnly}<span class="muted">on {bandOnly}</span>{/if}
+      </div>
+    {/if}
     {#if tip}
       <div class="tip" style:left="{tip.x}px" style:top="{tip.y}px"><b>{tip.call}</b><br />{#each tip.text.split("\n") as line}{line}<br />{/each}</div>
     {/if}
@@ -1352,9 +1489,15 @@
     </div>
   {/if}
 </section>
+{#if heardOpen}
+  <HeardDialog {heard} {home} {call} onclose={() => (heardOpen = false)} />
+{/if}
 
 <style>
   section {
+    /* The DXCC layer's ordinal steps (one hue, blue): more is brighter, on the map's dark background in either theme. */
+    --dxcc-worked: #2a78d6;
+    --dxcc-confirmed: #9ec5f4;
     background: var(--panel);
     border: 1px solid var(--border);
     border-top: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
@@ -1412,8 +1555,10 @@
     border: 1px solid var(--border);
     margin-right: 4px;
   }
-  .layers .replay {
+  .layers .heardchart {
     margin-left: auto;
+  }
+  .layers .replay {
     color: var(--accent);
   }
   .scrub {
@@ -1553,5 +1698,36 @@
   }
   .tip b {
     color: #fff;
+  }
+  .dxkey {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 3px 8px;
+    font-size: 0.7rem;
+    color: var(--fg);
+    background: color-mix(in srgb, var(--panel) 82%, transparent);
+    border-radius: var(--radius);
+    pointer-events: none;
+  }
+  .dxkey i {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 4px;
+    vertical-align: -1px;
+  }
+  .dxkey .cf {
+    background: var(--dxcc-confirmed);
+  }
+  .dxkey .wk {
+    background: var(--dxcc-worked);
+  }
+  .dxkey .no {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
   }
 </style>

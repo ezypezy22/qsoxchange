@@ -24,6 +24,7 @@
     USE_SPOT_EVENT,
     CLUBLOG_ERROR_EVENT,
     CLUBLOG_SENT_EVENT,
+    UPLOAD_PROGRESS_EVENT,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
     HEARD_REPORTS_EVENT,
@@ -63,6 +64,7 @@
   import type { SettingsSection } from "$lib/components/LookupSettings.svelte";
   import MoveDialog from "$lib/components/MoveDialog.svelte";
   import DxccAwardDialog from "$lib/components/DxccAwardDialog.svelte";
+  import BandOpeningsDialog from "$lib/components/BandOpeningsDialog.svelte";
   import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
@@ -138,8 +140,28 @@
   let range = $state<DateRange>({ from: "", to: "" });
 
   let entry: EntryLine | undefined = $state();
+  /** The title bar's drop-downs: which is open, and where it hangs (under its button). */
+  let menuOpen = $state<"log" | "share" | null>(null);
+  let menuAt = $state({ x: 0, y: 0 });
+  function toggleMenu(which: "log" | "share", e: MouseEvent) {
+    if (menuOpen === which) {
+      menuOpen = null;
+      return;
+    }
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menuAt = { x: Math.min(r.left, innerWidth - 240), y: r.bottom + 4 };
+    menuOpen = which;
+  }
+  /** A menu item: close the menu, then do it. */
+  function menuDo(f: () => unknown) {
+    menuOpen = null;
+    f();
+  }
+
   /** The DXCC award's progress, opened from the DXCC tile. */
   let awardOpen = $state(false);
+  /** The chart of when the bands open, from the By band tile. */
+  let openingsOpen = $state(false);
 
   let worked = $derived(view ? logIndex(view.qsos).calls : new Set<string>());
   let general = $derived(!!view?.contest.general);
@@ -883,6 +905,52 @@
     }
   }
 
+  /** An upload from the log under way, or how it went: shown along the top of the log. */
+  let upload = $state<{ text: string; state: "busy" | "ok" | "bad"; done?: number; total?: number } | null>(null);
+  let uploadTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Send contacts chosen in the log to an online log, with this computer's settings for it. */
+  async function uploadRows(rows: QsoRow[], to: "qrz" | "clublog" | "lotw") {
+    if (!settings || !rows.length) return;
+    if (upload?.state === "busy") {
+      say("An upload is already under way: wait for it to finish", true);
+      return;
+    }
+    const ids = rows.map((r) => r.id);
+    const what = rows.length === 1 ? rows[0].call : `${rows.length} contacts`;
+    const name = { qrz: "the QRZ Logbook", clublog: "Club Log", lotw: "LoTW" }[to];
+    clearTimeout(uploadTimer);
+    upload = {
+      text: to === "lotw" ? `Signing ${what} with TQSL and sending them to LoTW…` : `Sending ${what} to ${name}…`,
+      state: "busy",
+      ...(to === "qrz" ? { done: 0, total: Math.min(ids.length, 500) } : {}),
+    };
+    const unlisten = to === "qrz" ? await listen<[number, number]>(UPLOAD_PROGRESS_EVENT, (e) => {
+      if (upload?.state === "busy") upload = { ...upload, done: e.payload[0], total: e.payload[1] };
+    }) : null;
+    try {
+      let r: { message: string; view: LogView };
+      if (to === "qrz") {
+        if (!settings.qrz.logbook_key.trim()) throw new Error("Add your QRZ Logbook API key in Settings › QRZ.com first");
+        r = await api.qrzUpload(settings.qrz.logbook_key, ids);
+      } else if (to === "clublog") {
+        const config = { ...settings.clublog, callsign: settings.clublog.callsign.trim() || myCall() };
+        if (!config.token.trim()) throw new Error("Add your Club Log API token in Settings › Club Log first");
+        r = await api.clublogUpload(config, false, ids);
+      } else {
+        if (!settings.lotw.station_location.trim()) throw new Error("Choose your TQSL Station Location in Settings › LoTW first");
+        r = await api.lotwUpload(settings.lotw, ids);
+      }
+      setView(r.view);
+      upload = { text: r.message, state: "ok" };
+      uploadTimer = setTimeout(() => (upload = null), 12_000);
+    } catch (e) {
+      upload = { text: `${name}: ${errorText(e)}`, state: "bad" };
+    } finally {
+      unlisten?.();
+    }
+  }
+
   async function showCabrillo() {
     try {
       const [text, findings] = await Promise.all([api.cabrilloText(), api.cabrilloCheck()]);
@@ -1035,6 +1103,13 @@
   }
   /** Ctrl+Z opens the QTC window in a contest with QTCs (WAE), as it does in N1MM+. */
   function onWindowKeydown(e: KeyboardEvent) {
+    // Esc closes a title-bar menu first.
+    if (menuOpen && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      menuOpen = null;
+      return;
+    }
     const hasQtc = (view?.contest.scoring.qtc_points ?? 0) > 0;
     if (hasQtc && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyZ" && !qtcDialog && !document.querySelector("[role=dialog]")) {
       e.preventDefault();
@@ -1142,6 +1217,47 @@
         <span class="mono call">{view.setup.station.callsign}</span>
       {/if}
     </div>
+    <nav data-tauri-drag-region aria-label="Menu">
+      <button class="menubtn" class:open={menuOpen === "log"} onclick={(e) => toggleMenu("log", e)} aria-haspopup="menu" aria-expanded={menuOpen === "log"} title="New, open, import and export logs">Log ▾</button>
+      <button class="menubtn" class:open={menuOpen === "share"} onclick={(e) => toggleMenu("share", e)} aria-haspopup="menu" aria-expanded={menuOpen === "share"} title="Share this log with other computers, or join one">{joined ? `Shared with ${remote.hostCall}` : sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share"} ▾</button>
+      <button
+        onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null })}
+        disabled={!settings}
+        title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial"
+        >Settings</button
+      >
+      <button onclick={() => (rigDialog = true)}>Radio…</button>
+      <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
+        >Keyer…</button
+      >
+      <button onclick={() => (aboutDialog = true)}>About</button>
+      {#if updates.available}
+        <button
+          class="update"
+          onclick={installUpdate}
+          disabled={updates.installing}
+          title="Download QSOXchange {updates.available.version}, install it and restart"
+          >{updates.installing
+            ? `Updating${updates.progress != null ? ` ${Math.round(updates.progress * 100)}%` : "…"}`
+            : `Update to ${updates.available.version}`}</button
+        >
+      {/if}
+      {#if showNotice || (notice && !dxTick)}
+        <span class="notice" class:error={noticeIsError} title={notice}>{notice}</span>
+      {:else if dxTick}
+        {#key dxTick.spot.call}
+          <button
+            class="notice ticker"
+            class:need={!!dxTick.need}
+            onclick={() => dxTick && entry?.workSpot(dxTick.spot)}
+            title="DXpedition spotted by {dxTick.spot.spotter}{dxTick.spot.comment ? `: ${dxTick.spot.comment}` : ''}. Click to work it."
+          >
+            <span class="label">DXpedition{dxTicker.length > 1 ? ` ${(tickerIndex % dxTicker.length) + 1}/${dxTicker.length}` : ""}</span>
+            {tickText(dxTick)}
+          </button>
+        {/key}
+      {/if}
+    </nav>
     <div class="readout rig" class:on={rig.connected}>
       <span class="led" title={rig.connected ? "Radio connected" : "No radio"}></span>
       {#if rig.connected && rig.freq_hz == null}
@@ -1187,79 +1303,6 @@
     <WindowControls />
   </header>
 
-  <nav>
-    <button onclick={newLog} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log</button>
-    <button onclick={openLog} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log</button>
-    {#if joined}
-      <span class="joined" title="You're logging into {remote.hostCall}'s log. Joined: {remote.operators.join(', ')}">
-        {#if remote.status === "reconnecting"}
-          Lost {remote.hostCall} · rejoining (try {remote.attempt})…
-        {:else}
-          Shared with {remote.hostCall} · you are {remote.you} · {remote.operators.length} on
-        {/if}
-      </span>
-      <button onclick={leaveShared}>Leave</button>
-    {:else}
-      <button onclick={() => (joinDialog = true)} title="Log into a log another computer is sharing, as in a multi-operator station">Join shared log…</button>
-      {#if view}
-        <button onclick={() => (shareDialog = true)} title="Let other computers log into this log">
-          {sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share log…"}
-        </button>
-      {/if}
-    {/if}
-    <button
-      onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null })}
-      disabled={!settings}
-      title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial"
-      >Settings</button
-    >
-    <span class="sep"></span>
-    {#if !general}
-      <button onclick={showCabrillo} disabled={!view || joined} title={joined ? "The host makes the Cabrillo file" : ""}>Cabrillo…</button>
-    {/if}
-    <button onclick={chooseAdifImport} disabled={!view || joined} title={joined ? "The host imports contacts" : "Add contacts from an ADIF file to this log"}>Import ADIF…</button>
-    <button onclick={() => (adifDialog = { kind: "export" })} disabled={!view || joined} title={joined ? "The host exports the log" : ""}>Export ADIF…</button>
-    {#if view && (view.contest.scoring.qtc_points ?? 0) > 0}
-      <button onclick={() => (qtcDialog = true)} title="Send QTCs: report earlier contacts to a European station for extra points (Ctrl+Z)">QTC…</button>
-    {/if}
-    {#if !general}
-      <button onclick={exportScoreSheet} disabled={!view || joined} title={joined ? "The host makes the score sheet" : "Per-band sheet with distance and points for each contact"}>
-        Score sheet
-      </button>
-    {/if}
-    <span class="sep"></span>
-    <button onclick={() => (rigDialog = true)}>Radio…</button>
-    <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
-      >Keyer…</button
-    >
-    <button onclick={() => (aboutDialog = true)}>About</button>
-    {#if updates.available}
-      <button
-        class="update"
-        onclick={installUpdate}
-        disabled={updates.installing}
-        title="Download QSOXchange {updates.available.version}, install it and restart"
-        >{updates.installing
-          ? `Updating${updates.progress != null ? ` ${Math.round(updates.progress * 100)}%` : "…"}`
-          : `Update to ${updates.available.version}`}</button
-      >
-    {/if}
-    {#if showNotice || (notice && !dxTick)}
-      <span class="notice" class:error={noticeIsError} title={notice}>{notice}</span>
-    {:else if dxTick}
-      {#key dxTick.spot.call}
-        <button
-          class="notice ticker"
-          class:need={!!dxTick.need}
-          onclick={() => dxTick && entry?.workSpot(dxTick.spot)}
-          title="DXpedition spotted by {dxTick.spot.spotter}{dxTick.spot.comment ? `: ${dxTick.spot.comment}` : ''}. Click to work it."
-        >
-          <span class="label">DXpedition{dxTicker.length > 1 ? ` ${(tickerIndex % dxTicker.length) + 1}/${dxTicker.length}` : ""}</span>
-          {tickText(dxTick)}
-        </button>
-      {/key}
-    {/if}
-  </nav>
 
   {#if view}
     <main style:grid-template-columns="minmax(0, 1fr) 8px {sideWidth}px">
@@ -1324,6 +1367,9 @@
                     onedit={(r) => (editRow = r)}
                     ondelete={(r) => deleteQso(r.id)}
                     ondeleteMany={(rs) => deleteQsos(rs.map((r) => r.id))}
+                    onupload={joined ? undefined : uploadRows}
+                    uploadStatus={upload}
+                    onuploadclose={() => (upload = null)}
                     ondone={refocus}
                   />
                 </div>
@@ -1372,6 +1418,7 @@
           oncall={(c) => entry?.useSpot(c, null)}
           onspot={(s) => entry?.workSpot(s)}
           onaward={() => (awardOpen = true)}
+          onopenings={() => (openingsOpen = true)}
         />
       {/key}
     </main>
@@ -1621,6 +1668,46 @@
   />
 {/if}
 
+{#if menuOpen}
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+  <div class="menuveil" onclick={() => (menuOpen = null)}></div>
+  <div class="dropmenu" role="menu" style:left="{menuAt.x}px" style:top="{menuAt.y}px">
+    {#if menuOpen === "log"}
+      <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
+      <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>
+      <hr />
+      <button role="menuitem" onclick={() => menuDo(chooseAdifImport)} disabled={!view || joined} title={joined ? "The host imports contacts" : "Add contacts from an ADIF file to this log"}>Import ADIF…</button>
+      <button role="menuitem" onclick={() => menuDo(() => (adifDialog = { kind: "export" }))} disabled={!view || joined} title={joined ? "The host exports the log" : ""}>Export ADIF…</button>
+      {#if !general}
+        <hr />
+        <button role="menuitem" onclick={() => menuDo(showCabrillo)} disabled={!view || joined} title={joined ? "The host makes the Cabrillo file" : ""}>Cabrillo…</button>
+        <button role="menuitem" onclick={() => menuDo(exportScoreSheet)} disabled={!view || joined} title={joined ? "The host makes the score sheet" : "Per-band sheet with distance and points for each contact"}>Score sheet</button>
+      {/if}
+      {#if view && (view.contest.scoring.qtc_points ?? 0) > 0}
+        <button role="menuitem" onclick={() => menuDo(() => (qtcDialog = true))} title="Send QTCs: report earlier contacts to a European station for extra points (Ctrl+Z)">QTC…</button>
+      {/if}
+    {:else}
+      {#if joined}
+        <p class="menunote">
+          {#if remote.status === "reconnecting"}
+            Lost {remote.hostCall} · rejoining (try {remote.attempt})…
+          {:else}
+            Logging into {remote.hostCall}'s log as {remote.you} · {remote.operators.length} on ({remote.operators.join(", ")})
+          {/if}
+        </p>
+        <button role="menuitem" onclick={() => menuDo(leaveShared)}>Leave the shared log</button>
+      {:else}
+        <button role="menuitem" onclick={() => menuDo(() => (joinDialog = true))} title="Log into a log another computer is sharing, as in a multi-operator station">Join shared log…</button>
+        <button role="menuitem" onclick={() => menuDo(() => (shareDialog = true))} disabled={!view} title="Let other computers log into this log">
+          {sharedOperators.length ? `Sharing (${sharedOperators.length})…` : "Share this log…"}
+        </button>
+      {/if}
+    {/if}
+  </div>
+{/if}
+{#if openingsOpen && view}
+  <BandOpeningsDialog qsos={view.qsos} onclose={() => (openingsOpen = false)} />
+{/if}
 {#if awardOpen && view}
   <DxccAwardDialog qsos={view.qsos} onclose={() => (awardOpen = false)} />
 {/if}
@@ -1684,7 +1771,7 @@
     display: flex;
     gap: 14px;
     align-items: center;
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
@@ -1699,6 +1786,9 @@
     padding-left: 14px;
     border-left: 1px solid var(--border);
     color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
   .title .call {
     font-weight: 700;
@@ -1799,12 +1889,6 @@
     color: var(--bg);
     font-weight: 700;
   }
-  .joined {
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--accent);
-    padding: 0 6px;
-  }
   .theme-toggle {
     display: flex;
     align-items: center;
@@ -1819,24 +1903,71 @@
     color: var(--accent);
     background: none;
   }
+  /* The menu, in the title bar: compact buttons, then the ticker or a message in what room is left. */
   nav {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex: 1 1 auto;
+    gap: 4px;
     align-items: center;
-    padding: 6px 14px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--border);
+    min-width: 0;
+    padding-left: 12px;
+    border-left: 1px solid var(--border);
   }
   nav > button {
-    font-size: 0.88rem;
-    padding: 4px 11px;
+    flex: none;
+    font-size: 0.82rem;
+    padding: 3px 9px;
+    white-space: nowrap;
   }
-  .sep {
-    width: 1px;
-    height: 20px;
-    background: var(--border);
-    margin: 0 4px;
+  nav > .menubtn.open {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .menuveil {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+  .dropmenu {
+    position: fixed;
+    z-index: 41;
+    min-width: 200px;
+    max-width: 320px;
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 22px rgb(0 0 0 / 0.4);
+  }
+  .dropmenu button {
+    all: unset;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 0.88rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .dropmenu button:hover:not(:disabled),
+  .dropmenu button:focus-visible {
+    background: var(--hover);
+  }
+  .dropmenu button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .dropmenu hr {
+    width: 100%;
+    margin: 3px 0;
+    border: none;
+    border-top: 1px solid var(--border);
+  }
+  .menunote {
+    margin: 4px 12px 6px;
+    font-size: 0.8rem;
+    color: var(--accent);
+    white-space: normal;
   }
   .notice {
     margin-left: auto;
