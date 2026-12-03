@@ -1,3 +1,4 @@
+mod aurora;
 mod backup;
 mod bands;
 mod callsign;
@@ -197,6 +198,8 @@ pub fn run() {
             commands::dxcc_entities,
             commands::call_places,
             commands::save_png,
+            commands::save_video,
+            commands::aurora,
             commands::qrz_sync,
             commands::clublog_upload,
             commands::qrz_upload,

@@ -59,6 +59,9 @@
     oncall,
     onaward,
     onopenings,
+    ontimelapse,
+    onyear,
+    burst = null,
     band = "",
     onband,
     place = null,
@@ -92,6 +95,12 @@
     onaward?: () => void;
     /** Open the chart of when the bands open, from the By band tile. */
     onopenings?: () => void;
+    /** Replay the log on a world map, from the DXCC tile. */
+    ontimelapse?: () => void;
+    /** The year in review, from the DXCC tile. */
+    onyear?: () => void;
+    /** A country to burst on the map: a new one just logged. */
+    burst?: { dxcc: number; big: boolean } | null;
     /** The band on the entry line, outlined in the conditions. */
     band?: string;
     /** A band clicked in the conditions: go there. */
@@ -322,7 +331,11 @@
       </p>
       <p class="muted">{rangeText}</p>
       {#if onaward}
-        <p><button class="award" onclick={onaward} title="Every country, by band and mode, against the DXCC awards">Award progress</button></p>
+        <p>
+          <button class="award" onclick={onaward} title="Every country, by band and mode, against the DXCC awards">Award progress</button>
+          {#if ontimelapse}<button class="award" onclick={ontimelapse} title="Replay your whole log on a world map, and save it as a video">▶ Time-lapse</button>{/if}
+          {#if onyear}<button class="award" onclick={onyear} title="Your year on the air, as story cards to share">Year in review</button>{/if}
+        </p>
       {/if}
       {#if dx.classes.length}
         <table>
@@ -372,6 +385,7 @@
       {place}
       {onspot}
       onpopout={pop("map")}
+      {burst}
     />
   {:else if id === "cluster"}
     <ClusterPanel

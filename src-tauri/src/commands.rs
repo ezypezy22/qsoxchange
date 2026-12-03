@@ -2200,6 +2200,12 @@ pub async fn conditions_download(state: State<'_, AppState>) -> CmdResult<Condit
     Ok(conditions_status(state))
 }
 
+/// NOAA's aurora forecast for the world map, fetched at most every ten minutes.
+#[tauri::command]
+pub async fn aurora() -> CmdResult<crate::aurora::Aurora> {
+    crate::aurora::latest(&qrz_agent()).await
+}
+
 pub fn qrz_agent() -> String {
     format!("QSOXchange/{VERSION}")
 }
@@ -2468,6 +2474,46 @@ pub fn save_png(path: String, data: Vec<u8>) -> CmdResult<()> {
         return Err("That isn't a PNG picture".into());
     }
     std::fs::write(&path, data).map_err(|e| format!("Couldn't save {path}: {e}"))
+}
+
+/// Write a video the window recorded (the log time-lapse) to a file the user chose. The bytes come as
+/// the request's raw body, not JSON (a video is megabytes), with the path, percent-encoded, in a `path`
+/// header. Only a WebM, to a path ending in .webm.
+#[tauri::command]
+pub fn save_video(request: tauri::ipc::Request<'_>) -> CmdResult<()> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("No video came with the request".into());
+    };
+    let path = request
+        .headers()
+        .get("path")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .ok_or("No file name came with the video")?;
+    const EBML: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
+    if !path.to_ascii_lowercase().ends_with(".webm") || !data.starts_with(&EBML) {
+        return Err("That isn't a WebM video".into());
+    }
+    std::fs::write(&path, data).map_err(|e| format!("Couldn't save {path}: {e}"))
+}
+
+/// Undo encodeURIComponent: %XX bytes back, then read as UTF-8.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Where each of these calls' countries is, as (latitude, longitude), for the map of your log; none for one that isn't known.
@@ -2785,6 +2831,15 @@ mod tests {
         // The QTCs score as points, and aren't contacts.
         let e = log.evaluation(&cty).clone();
         assert_eq!((e.score.qsos, e.score.qtcs), (5, 2));
+    }
+
+    #[test]
+    fn decodes_a_percent_encoded_path() {
+        assert_eq!(percent_decode("C%3A%5CUsers%5Ce%5CVideos%5Clog.webm"), r"C:\Users\e\Videos\log.webm");
+        // Non-ASCII, as encodeURIComponent writes it (UTF-8 bytes).
+        assert_eq!(percent_decode("caf%C3%A9.webm"), "café.webm");
+        // A stray % is left as it is.
+        assert_eq!(percent_decode("100%.webm"), "100%.webm");
     }
 
     #[test]

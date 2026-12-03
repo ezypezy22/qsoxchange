@@ -9,6 +9,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.8] - 2026-12-03
+
+### Added
+
+- **"New one!"** Log a first contact with a country, or with a country on a new band or mode (Phone, CW, Data), and it's celebrated: a banner (NEW ONE!, NEW BAND!, NEW MODE!) with a burst of sparks, and rings and sparks from the country on the world map. Reaching 100, 150, 200, 250, 275 or 300 countries, or the Honor Roll's 331, gets a bigger show. Click to dismiss. General logs only; just the banner when Windows is set to reduce animations.
+- **Your log as a time-lapse**: **▶ Time-lapse** on the DXCC tile replays the whole log on a world map: each contact leaves a glow where the station was, countries light up with their name as they're first worked, arcs fly out from you, and the month, contacts and DXCC count run along the top. Play, pause, jump with the slider, choose 20, 40 or 80 seconds, and **Save video** records it as a WebM to share.
+- **Aurora on the map**: the world map's **Aurora** layer shows NOAA SWPC's live OVATION forecast, a green glow where the aurora can be seen, stronger where it's likelier: polar paths through it fade and flutter. Fetched every ten minutes.
+- **Your year in review**: **Year in review** on the DXCC tile tells a year on the air in seven animated story cards (contacts, countries and the new ones, the furthest contact, the busiest day and hour, the favourite band and mode, the rarest catch, the year in numbers); they move on by themselves, or click or use the arrow keys, and **Save this card** saves it as a square picture to share.
+- **Mission control**: **Mission control** in the title bar opens a dashboard in a window of its own, for a second screen or a projector: the score (or today's contacts and countries), a rate gauge with your last and best hour, contacts by band in the last hour, the latest contacts sliding in, the contest's time to go, and the live world map. **Full screen** (or F11) fills the screen; Esc leaves it.
+
 ### Changed
 
 - The light theme is light throughout: the readouts (the DXCC count, the solar figures, the radio and clock in the title bar), the Day and Night switch, the chat and the world map were kept dark like a radio's display, and are now a pale panel with dark figures, following the colour bar as before.

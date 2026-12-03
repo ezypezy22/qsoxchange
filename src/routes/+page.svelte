@@ -7,6 +7,7 @@
     applyChange,
     emptyStation,
     errorText,
+    modeClass,
     formatFreq,
     pad,
     dayBound,
@@ -63,6 +64,9 @@
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
   import type { SettingsSection } from "$lib/components/LookupSettings.svelte";
   import MoveDialog from "$lib/components/MoveDialog.svelte";
+  import NewOneBanner, { MILESTONES, type Celebration } from "$lib/components/NewOneBanner.svelte";
+  import TimelapseDialog from "$lib/components/TimelapseDialog.svelte";
+  import YearReviewDialog from "$lib/components/YearReviewDialog.svelte";
   import DxccAwardDialog from "$lib/components/DxccAwardDialog.svelte";
   import BandOpeningsDialog from "$lib/components/BandOpeningsDialog.svelte";
   import { logIndex } from "$lib/logindex";
@@ -160,6 +164,10 @@
 
   /** The DXCC award's progress, opened from the DXCC tile. */
   let awardOpen = $state(false);
+  /** The log replayed on a world map, from the DXCC tile. */
+  let timelapseOpen = $state(false);
+  /** The year in review, from the DXCC tile. */
+  let yearOpen = $state(false);
   /** The chart of when the bands open, from the By band tile. */
   let openingsOpen = $state(false);
 
@@ -316,6 +324,14 @@
     const place = check?.place ?? null;
     if (popped.includes("map")) emit(TYPED_PLACE_EVENT, place).catch(() => {});
   });
+
+  /** Mission control: a dashboard in a window of its own, for a second screen or a projector. */
+  async function openMission() {
+    const open = await WebviewWindow.getByLabel("panel-mission");
+    if (open) return open.setFocus();
+    const win = new WebviewWindow("panel-mission", { url: "index.html?panel=mission", title: "QSOXchange · Mission control", width: 1500, height: 900 });
+    win.once("tauri://error", (e) => say(`Couldn't open mission control: ${e.payload}`, true));
+  }
 
   async function popOut(id: PanelId) {
     const label = `panel-${id}`;
@@ -790,7 +806,42 @@
     say(`Open or create your database, and ${fileName(path)} will be imported into it`);
   }
 
+  /** A new country, band or mode just logged, being celebrated. */
+  let celebration = $state<Celebration | null>(null);
+  /** The last celebration's country, for the map's burst: a new object each time, so the map knows it's new. */
+  let mapBurst = $state<{ dxcc: number; big: boolean } | null>(null);
+
+  /** Whether `r` is a first with its country, its country on a band, or on a mode (Phone, CW, Data), against `before`. */
+  function celebrate(before: QsoRow[], r: QsoRow) {
+    if (!view?.contest.general || r.dxcc == null || r.qtc) return;
+    const cls = modeClass(r.mode);
+    let country = true;
+    let band = true;
+    let mode = true;
+    for (const q of before) {
+      if (q.dxcc !== r.dxcc) continue;
+      country = false;
+      if (q.band === r.band) band = false;
+      if (modeClass(q.mode) === cls) mode = false;
+      if (!band && !mode) return;
+    }
+    const kind = country ? "country" : band ? "band" : "mode";
+    const total = logIndex(before).dxcc.size + (country ? 1 : 0);
+    celebration = {
+      kind,
+      call: r.call,
+      country: r.country ?? `DXCC ${r.dxcc}`,
+      dxcc: r.dxcc,
+      band: r.band,
+      modeName: { PH: "Phone", CW: "CW", DG: "Data" }[cls],
+      total,
+      milestone: country && MILESTONES.includes(total) ? total : null,
+    };
+    mapBurst = { dxcc: r.dxcc, big: country };
+  }
+
   async function logQso(input: QsoInput) {
+    const before = view?.qsos ?? [];
     const logged = await api.logQso(input);
     if (logged.kind === "view") {
       setView(logged.view);
@@ -801,6 +852,7 @@
           ? { kind: "rows", rows: logged.rows, removed: null, score: logged.score }
           : { kind: "rows", rows: [logged.row], removed: null };
       setView(applyChange(view, change), change);
+      if (logged.kind === "row") celebrate(before, logged.row);
     }
   }
 
@@ -1231,6 +1283,7 @@
         >Keyer…</button
       >
       <button onclick={() => (aboutDialog = true)}>About</button>
+      <button onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission control</button>
       {#if updates.available}
         <button
           class="update"
@@ -1418,6 +1471,9 @@
           oncall={(c) => entry?.useSpot(c, null)}
           onspot={(s) => entry?.workSpot(s)}
           onaward={() => (awardOpen = true)}
+          ontimelapse={() => (timelapseOpen = true)}
+          onyear={() => (yearOpen = true)}
+          burst={mapBurst}
           onopenings={() => (openingsOpen = true)}
         />
       {/key}
@@ -1668,6 +1724,17 @@
   />
 {/if}
 
+{#if yearOpen && view}
+  <YearReviewDialog qsos={view.qsos} locator={view.setup.station.locator} call={view.setup.station.callsign} onclose={() => (yearOpen = false)} />
+{/if}
+{#if timelapseOpen && view}
+  <TimelapseDialog qsos={view.qsos} locator={view.setup.station.locator} call={view.setup.station.callsign} onclose={() => (timelapseOpen = false)} />
+{/if}
+{#if celebration}
+  {#key celebration}
+    <NewOneBanner what={celebration} onclose={() => (celebration = null)} />
+  {/key}
+{/if}
 {#if menuOpen}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="menuveil" onclick={() => (menuOpen = null)}></div>

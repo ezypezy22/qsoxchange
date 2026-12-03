@@ -6,13 +6,14 @@
   import HeardDialog from "./HeardDialog.svelte";
   import { api, type HeardReport, type HeardStatus, type Place, type QsoRow, type Spot } from "$lib/api";
   import { locatorToLatLon } from "$lib/contestinfo";
-  import { LAND_BOTTOM, LAND_COLS, LAND_RES, LAND_RUNS, LAND_TOP } from "$lib/landdata";
-  import { DXCC_COLS, DXCC_RES, DXCC_RUNS, DXCC_TOP } from "$lib/dxccland";
+  import { LAND_BOTTOM, LAND_TOP } from "$lib/landdata";
+  import { dxccAt, isLand, landed } from "$lib/geogrid";
 
   let {
     spots,
     qsos,
     general = false,
+    burst = null,
     locator = "",
     fill = false,
     call = "",
@@ -29,6 +30,8 @@
     qsos: QsoRow[];
     /** In a general log a spot of a country not yet worked is marked as needed. */
     general?: boolean;
+    /** A country to celebrate: rings and sparks burst from it (a new one just logged). */
+    burst?: { dxcc: number; big: boolean } | null;
     /** The station's grid square: where your station is on the map. */
     locator?: string;
     /** Fill the window it is in (a popped-out map), instead of keeping a 2:1 shape. */
@@ -75,8 +78,8 @@
   ];
 
   const KEY = "qsoxchange.map";
-  type Layers = { spots: boolean; qsos: boolean; heard: boolean; log: boolean; night: boolean; ambient: boolean; toMe: boolean; dxcc: boolean };
-  const DEFAULT_LAYERS: Layers = { spots: true, qsos: true, heard: true, log: false, night: true, ambient: true, toMe: true, dxcc: false };
+  type Layers = { spots: boolean; qsos: boolean; heard: boolean; log: boolean; night: boolean; ambient: boolean; toMe: boolean; dxcc: boolean; aurora: boolean };
+  const DEFAULT_LAYERS: Layers = { spots: true, qsos: true, heard: true, log: false, night: true, ambient: true, toMe: true, dxcc: false, aurora: false };
   function loadSaved(): { layers: Layers; proj: Proj } {
     try {
       const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
@@ -212,78 +215,6 @@
   }
 
   // ── The land, and the sun ─────────────────────────────────────────────────
-
-  /** The land as one bit a cell, from its run lengths. */
-  const bits = (() => {
-    const cells = LAND_COLS * (LAND_TOP - LAND_BOTTOM) * LAND_RES;
-    const out = new Uint8Array((cells >> 3) + 1);
-    try {
-      const bytes = Uint8Array.from(atob(LAND_RUNS), (c) => c.charCodeAt(0));
-      let pos = 0;
-      let land = false;
-      for (let i = 0; i < bytes.length; ) {
-        let n = 0;
-        let shift = 0;
-        while (i < bytes.length) {
-          const b = bytes[i++];
-          n |= (b & 127) << shift;
-          shift += 7;
-          if (!(b & 128)) break;
-        }
-        if (land) for (let k = pos; k < pos + n && k < cells; k++) out[k >> 3] |= 1 << (k & 7);
-        pos += n;
-        land = !land;
-      }
-    } catch {
-      // No land is drawn.
-    }
-    return out;
-  })();
-  const isLand = (lon: number, lat: number) => {
-    const col = Math.floor((lon + 180) * LAND_RES);
-    const row = Math.floor((LAND_TOP - lat) * LAND_RES);
-    if (col < 0 || col >= LAND_COLS || row < 0) return false;
-    const k = row * LAND_COLS + col;
-    return (((bits[k >> 3] ?? 0) >> (k & 7)) & 1) === 1;
-  };
-
-  // ── Which DXCC entity the land is, for the DXCC layer ─────────────────────
-
-  /** The entity of each 0.5° cell (0 for none), from its run lengths. */
-  const dxccCells = (() => {
-    const out: number[] = [];
-    try {
-      const bytes = Uint8Array.from(atob(DXCC_RUNS), (ch) => ch.charCodeAt(0));
-      let i = 0;
-      const next = () => {
-        let n = 0;
-        let shift = 0;
-        while (i < bytes.length) {
-          const b = bytes[i++];
-          n |= (b & 127) << shift;
-          shift += 7;
-          if (!(b & 128)) break;
-        }
-        return n;
-      };
-      while (i < bytes.length) {
-        const n = next();
-        const d = next();
-        for (let k = 0; k < n; k++) out.push(d);
-      }
-    } catch {
-      // No entities: the layer shows only the dots.
-    }
-    return Uint16Array.from(out);
-  })();
-  /** Entities with land in the table; the others (small islands, the UN and the like) are drawn as dots. */
-  const landed = new Set(dxccCells);
-  const dxccAt = (lon: number, lat: number) => {
-    const col = Math.floor((lon + 180) * DXCC_RES);
-    const row = Math.floor((DXCC_TOP - lat) * DXCC_RES);
-    if (col < 0 || col >= DXCC_COLS || row < 0) return 0;
-    return dxccCells[row * DXCC_COLS + col] ?? 0;
-  };
 
   /** Where the sun is overhead now. */
   function sun(now: Date) {
@@ -473,6 +404,25 @@
           g.globalAlpha = 1;
         }
       }
+    }
+
+    // The aurora: NOAA's forecast chance, a soft green glow over the poles.
+    if (layers.aurora && auroraPts.length) {
+      const deg = proj === "flat" ? s : s * D2R;
+      const rad = Math.max(2, deg * 0.8);
+      g.globalCompositeOperation = "lighter";
+      g.fillStyle = "#3dff8f";
+      for (let i = 0; i + 2 < auroraPts.length; i += 3) {
+        const p = project(auroraPts[i], auroraPts[i + 1]);
+        if (!p) continue;
+        // Faint at a few per cent, full at about 40: the ovals glow rather than paint the map.
+        g.globalAlpha = Math.min(0.5, Math.max(0.03, (auroraPts[i + 2] - 2) / 70));
+        g.beginPath();
+        g.arc(p[0], p[1], rad, 0, 6.2832);
+        g.fill();
+      }
+      g.globalCompositeOperation = "source-over";
+      g.globalAlpha = 1;
     }
 
     // Every contact in the log, a dot in its band's colour.
@@ -682,6 +632,49 @@
     for (const v of dxccStatus.values()) v === 2 ? cf++ : w++;
     return { worked: w, confirmed: cf };
   });
+  /** Celebrations under way: where, when they started, and how big. */
+  let bursts: { at: LL; t0: number; big: boolean; sparks: { a: number; v: number }[] }[] = [];
+  $effect(() => {
+    const b = burst;
+    if (!b) return;
+    const at = untrack(() => coords.get(b.dxcc));
+    if (!at) return;
+    const n = b.big ? 28 : 14;
+    bursts.push({
+      at,
+      t0: performance.now(),
+      big: b.big,
+      sparks: Array.from({ length: n }, (_, i) => ({ a: (i / n) * Math.PI * 2 + Math.random() * 0.3, v: 0.6 + Math.random() * 0.6 })),
+    });
+  });
+
+  /** NOAA's aurora forecast, while the Aurora layer is on: [lon, lat, chance %] flat. */
+  let auroraPts: number[] = [];
+  let auroraFor = $state("");
+  let auroraNote = $state("");
+  let auroraVersion = 0;
+  $effect(() => {
+    if (!layers.aurora) return;
+    let stop = false;
+    const fetchIt = () =>
+      api
+        .aurora()
+        .then((a) => {
+          if (stop) return;
+          auroraPts = a.points;
+          auroraFor = a.forecast;
+          auroraNote = "";
+          auroraVersion++;
+        })
+        .catch((e) => (auroraNote = String(e)));
+    fetchIt();
+    const t = setInterval(fetchIt, 10 * 60_000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  });
+
   /** Where you're heard, as a chart of its own. */
   let heardOpen = $state(false);
   /** Entity names, for the tooltip over the DXCC layer. */
@@ -1034,7 +1027,7 @@
       readColors();
       if (colors.line !== was) baseSig = "";
     }
-    const sig = `${proj}|${zoom.toFixed(3)}|${cLon.toFixed(2)}|${cLat.toFixed(2)}|${W}x${H}|${layers.night}|${layers.log}|${layers.dxcc}|${logVersion}|${bandOnly}|${Math.floor((scrubAt ?? 0) / 60_000)}`;
+    const sig = `${proj}|${zoom.toFixed(3)}|${cLon.toFixed(2)}|${cLat.toFixed(2)}|${W}x${H}|${layers.night}|${layers.log}|${layers.dxcc}|${layers.aurora}:${auroraVersion}|${logVersion}|${bandOnly}|${Math.floor((scrubAt ?? 0) / 60_000)}`;
     if (scrubAt !== null && playing) {
       const prev = scrubAt;
       scrubAt = prev + (now - last0) * speed;
@@ -1187,6 +1180,47 @@
     }
     live = n;
     needed = nd;
+
+    // A new one: rings spread from the country and sparks fly out, for about four seconds.
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const b = bursts[i];
+      const age = (now - b.t0) / (b.big ? 4200 : 3000);
+      if (age >= 1) {
+        bursts.splice(i, 1);
+        continue;
+      }
+      const p = project(b.at[1], b.at[0]);
+      if (!p) continue;
+      const reach = b.big ? 70 : 40;
+      const col = b.big ? colors.need : colors.line;
+      g.strokeStyle = col;
+      g.shadowColor = col;
+      g.shadowBlur = 10;
+      for (const k of reduced ? [0.5] : [0, 0.18, 0.36]) {
+        const r = Math.max(0, age - k) / (1 - k);
+        if (age < k || r >= 1) continue;
+        g.globalAlpha = (1 - r) * 0.9;
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(p[0], p[1], 4 + r * reach, 0, 6.2832);
+        g.stroke();
+      }
+      if (!reduced) {
+        g.fillStyle = col;
+        for (const sp of b.sparks) {
+          const d = (1 - (1 - age) ** 2) * reach * 1.2 * sp.v;
+          g.globalAlpha = (1 - age) * 0.95;
+          g.beginPath();
+          g.arc(p[0] + Math.cos(sp.a) * d, p[1] + Math.sin(sp.a) * d, b.big ? 2.2 : 1.6, 0, 6.2832);
+          g.fill();
+        }
+      }
+      // The country's own dot, glowing at the middle.
+      g.globalAlpha = 1 - age * 0.6;
+      dot(g, p[0], p[1], col, b.big ? 5 : 3.5, 18);
+      g.shadowBlur = 0;
+      g.globalAlpha = 1;
+    }
 
     if (home) {
       const p = project(home.lon, home.lat);
@@ -1424,6 +1458,7 @@
     <button class:on={layers.heard} aria-pressed={layers.heard} onclick={() => toggle("heard")} title={heardTitle}>Heard</button>
     <button class:on={layers.log} aria-pressed={layers.log} onclick={() => toggle("log")} title="Every contact in this log, as a dot in its band's colour: at its grid square if it has one, else the middle of its country">Log</button>
     {#if general}<button class:on={layers.dxcc} aria-pressed={layers.dxcc} onclick={() => toggle("dxcc")} title="Colour the land by DXCC entity: confirmed (LoTW or card), worked, or not worked yet. Pick a band below to see it for one band">DXCC</button>{/if}
+    <button class:on={layers.aurora} aria-pressed={layers.aurora} onclick={() => toggle("aurora")} title="The aurora: NOAA's live OVATION forecast of where it can be seen. Paths through it, over the poles, fade and flutter">Aurora</button>
     <button class:on={layers.night} aria-pressed={layers.night} onclick={() => toggle("night")} title="Dim the dark half of the world, with the gray line">Night</button>
     <button class:on={layers.ambient} aria-pressed={layers.ambient} onclick={() => toggle("ambient")} title="Between new spots, fly recent ones again so the map keeps moving">Ambient</button>
     <button class:on={layers.toMe && !!home} aria-pressed={layers.toMe} onclick={() => toggle("toMe")} title={layers.toMe ? "Spot arcs run from the DX to your station. Click to draw them from the spotter to the DX instead" : "Spot arcs run from the spotter to the DX. Click to draw them from the DX to your station"}>{layers.toMe ? "To me" : "Spotter"}</button>
@@ -1442,6 +1477,11 @@
       ondblclick={resetView}
       aria-label="World map: arcs from spotted stations to yours, and from your station to each contact. Drag to move, Ctrl or Cmd and the wheel to zoom, double-click to reset."
     ></canvas>
+    {#if layers.aurora}
+      <div class="aurorakey" title={auroraNote || "NOAA SWPC's OVATION aurora forecast, the chance of seeing it, fetched every ten minutes"}>
+        <i></i>{auroraNote ? "Aurora: not available" : auroraFor ? `Aurora · NOAA forecast ${auroraFor.slice(11, 16)}Z` : "Aurora: fetching…"}
+      </div>
+    {/if}
     {#if layers.dxcc && general}
       <div class="dxkey" aria-label="DXCC layer key">
         <span><i class="cf"></i>Confirmed {dxccCounts.confirmed}</span>
@@ -1733,5 +1773,26 @@
   :global(:root[data-theme="light"]) section {
     --dxcc-worked: #86b6ef;
     --dxcc-confirmed: #1c5cab;
+  }
+  .aurorakey {
+    position: absolute;
+    right: 44px;
+    bottom: 6px;
+    padding: 3px 8px;
+    font-size: 0.7rem;
+    color: var(--fg);
+    background: color-mix(in srgb, var(--panel) 82%, transparent);
+    border-radius: var(--radius);
+    pointer-events: auto;
+  }
+  .aurorakey i {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 5px;
+    background: #3dff8f;
+    box-shadow: 0 0 6px #3dff8f;
+    vertical-align: -1px;
   }
 </style>

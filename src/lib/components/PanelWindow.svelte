@@ -3,6 +3,7 @@
   import { emit, listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import ScorePanel, { PANEL_TITLES, type PanelId } from "./ScorePanel.svelte";
+  import MissionControl from "./MissionControl.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { spotAllowed } from "$lib/spotfilter";
   import {
@@ -29,7 +30,7 @@
   } from "$lib/api";
 
   /** One panel popped out of the main window. */
-  let { id }: { id: PanelId } = $props();
+  let { id }: { id: PanelId | "mission" } = $props();
   const KEEP_SPOTS = 8000;
 
   let view = $state<LogView | null>(null);
@@ -46,7 +47,7 @@
   }
 
   onMount(() => {
-    document.title = `QSOXchange · ${PANEL_TITLES[id] ?? "Panel"}`;
+    document.title = `QSOXchange · ${id === "mission" ? "Mission control" : (PANEL_TITLES[id] ?? "Panel")}`;
     const unlisten = [
       // A contact logged, edited or deleted arrives as just what changed; anything else (another log,
       // a new setup) as nothing, and the log is fetched again.
@@ -72,6 +73,20 @@
   });
 </script>
 
+{#if id === "mission"}
+  {#if view}
+    <MissionControl
+      {view}
+      spots={settings ? spots.filter((s) => spotAllowed(s, settings!.cluster, view?.setup.station.callsign ?? "")) : spots}
+      {heard}
+      {heardStatus}
+      ownSpots={spots.filter((s) => isMyCall(s.call, view?.setup.station.callsign ?? ""))}
+      onspot={(s) => emit(USE_SPOT_EVENT, s)}
+    />
+  {:else}
+    <p class="empty">No log is open.</p>
+  {/if}
+{:else}
 <div class="win">
 <!-- Closing the window puts the panel back in the main window. -->
 <button class="back" onclick={() => getCurrentWindow().close()} title="Close this window and put the panel back in the main window">
@@ -89,7 +104,7 @@
     range={{ from: "", to: "" }}
     spots={settings ? spots.filter((s) => spotAllowed(s, settings!.cluster, view?.setup.station.callsign ?? '')) : spots}
     {clusterStatus}
-    only={id}
+    only={id as PanelId}
     {place}
     {heard}
     {heardStatus}
@@ -106,6 +121,7 @@
   <p class="empty">No log is open.</p>
 {/if}
 </div>
+{/if}
 
 <style>
   /* The bar on top, and the panel taking the rest of the window. */

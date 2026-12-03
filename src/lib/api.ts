@@ -1096,6 +1096,10 @@ export const api = {
   dxccEntities: () => invoke<DxccEntity[]>("dxcc_entities"),
   /** Save a PNG picture (its bytes) to a file. */
   savePng: (path: string, data: number[]) => invoke<void>("save_png", { path, data }),
+  /** NOAA's aurora forecast: [lon, lat, chance %] flat, and the time it's for. */
+  aurora: () => invoke<{ points: number[]; forecast: string }>("aurora"),
+  /** Save a recorded WebM video: its bytes go raw, the path in a header. */
+  saveVideo: (path: string, data: Uint8Array) => invoke<void>("save_video", data, { headers: { path: encodeURIComponent(path) } }),
   /** Where each call's country is, as [latitude, longitude]; null where it isn't known. */
   callPlaces: (calls: string[]) => invoke<([number, number] | null)[]>("call_places", { calls }),
   callPlace: (call: string) => invoke<Place | null>("call_place", { call }),
