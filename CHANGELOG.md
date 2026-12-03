@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.6] - 2026-12-03
+
 ### Added
 
 - **LoTW and Club Log at a glance**: a LoTW·CL column in general logs. **L** is outlined when the contact is uploaded to LoTW and green with a tick when LoTW has confirmed it; **C** is outlined once it's been sent to Club Log. Click the header to sort by it. Contacts sent to Club Log (as they're logged, or with the whole log) are now marked as sent, also in ADIF exports (`CLUBLOG_QSO_UPLOAD_STATUS`). Club Log's **Fetch from Club Log** (was Fetch confirmations) now reads Club Log's whole list of your contacts and marks every one it holds as sent there (C), and ones it says are uploaded to LoTW (L), as well as LoTW's confirmations, and says how many it marked. A big log takes a few dozen of the 500 requests Club Log allows a day.
