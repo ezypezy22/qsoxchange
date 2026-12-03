@@ -76,6 +76,17 @@ impl Shared {
         let mut cur = self.status.guard();
         let before = cur.clone();
         change(&mut cur);
+        for (service, name, was, now) in [("rbn", "Reverse Beacon Network", &before.rbn, &cur.rbn), ("psk", "PSK Reporter", &before.psk, &cur.psk)] {
+            if now != was && now.on {
+                // Working is one entry, not one each time the report count changes.
+                let text = match (now.ok, now.detail.is_empty()) {
+                    (true, _) => format!("{name}: working"),
+                    (false, true) => format!("{name}: not working"),
+                    (false, false) => format!("{name}: {}", now.detail),
+                };
+                crate::netlog::note(service, now.ok, text);
+            }
+        }
         if *cur != before {
             let _ = self.app.emit(STATUS_EVENT, cur.clone());
         }

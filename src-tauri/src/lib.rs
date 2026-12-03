@@ -1,3 +1,5 @@
+mod aurora;
+mod backup;
 mod bands;
 mod callsign;
 mod cluster;
@@ -6,6 +8,7 @@ mod commands;
 mod conditions;
 mod confirm;
 mod contest;
+mod cw;
 mod db;
 mod dxcc;
 mod dxped;
@@ -15,9 +18,13 @@ mod heard;
 mod import;
 mod keyer;
 mod lock;
+mod lotw;
 mod migrate;
 mod model;
 mod n1mm;
+mod netlog;
+#[cfg(test)]
+mod perf_tests;
 mod modes;
 mod open_file;
 mod qrz;
@@ -27,6 +34,7 @@ mod shared;
 mod settings;
 mod store;
 mod tts;
+mod wsjtx;
 
 use crate::lock::LockExt;
 use commands::AppState;
@@ -47,8 +55,19 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_opener::init())
         // Reopen the window at the size and place it was closed at.
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // Not its frame, though: the main window has none (the page draws its title bar), and
+        // a state saved before that would otherwise bring the frame back.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all() & !tauri_plugin_window_state::StateFlags::DECORATIONS,
+                )
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
+        // Updates: found and installed from the page, which then restarts the app.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             // The title bar shows which version is running.
             if let Some(main) = app.get_webview_window("main") {
@@ -68,6 +87,8 @@ pub fn run() {
             *state.pending_open.guard() = open_file::log_path_in(std::env::args().skip(1));
             app.manage(state);
             app.state::<AppState>().rig.start(app.handle().clone(), rig);
+            let wsjtx = app.state::<AppState>().settings.guard().wsjtx.clone();
+            app.state::<AppState>().wsjtx.start(app.handle().clone(), wsjtx);
             // Log in to QRZ.com now, so the first call typed only waits for its lookup.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -91,6 +112,8 @@ pub fn run() {
                         eprintln!("{e}");
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                    // A backup each hour the database is open, if it has changed.
+                    state.back_up_soon(false);
                 }
             });
             let (cluster, login) = {
@@ -130,6 +153,9 @@ pub fn run() {
             commands::delete_qso,
             commands::delete_qsos,
             commands::cabrillo_text,
+            commands::cabrillo_check,
+            commands::connection_log,
+            commands::connection_log_note,
             commands::export_cabrillo,
             commands::export_adif,
             commands::import_adif,
@@ -141,6 +167,15 @@ pub fn run() {
             commands::keyer_info,
             commands::keyer_play,
             commands::keyer_stop,
+            commands::keyer_send_cw,
+            commands::wsjtx_status,
+            commands::backup_now,
+            commands::backup_status,
+            commands::chat_key,
+            commands::chat_key_set,
+            commands::lotw_tqsl,
+            commands::lotw_sync,
+            commands::lotw_upload,
             commands::keyer_record,
             commands::rig_models,
             commands::flex_discover,
@@ -160,10 +195,14 @@ pub fn run() {
             commands::qrz_lookup,
             commands::call_place,
             commands::dxcc_coords,
+            commands::dxcc_entities,
             commands::call_places,
             commands::save_png,
+            commands::save_video,
+            commands::aurora,
             commands::qrz_sync,
             commands::clublog_upload,
+            commands::qrz_upload,
             commands::clublog_sync,
             commands::clublog_test,
             commands::import_confirmations,
@@ -193,7 +232,16 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 let state = app.state::<AppState>();
                 state.keyer.stop();
+                state.keyer.winkeyer.close();
                 state.rig.shutdown();
+                // A last backup on the way out, if the database has changed: waited for here.
+                let db = state.database.guard().as_ref().map(|d| d.path().to_path_buf());
+                if let Some(path) = db {
+                    let cfg = state.settings.guard().backup.clone();
+                    if let Err(e) = backup::back_up(&cfg, &path, false) {
+                        eprintln!("{e}");
+                    }
+                }
             }
         });
 }

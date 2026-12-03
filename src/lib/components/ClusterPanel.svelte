@@ -3,6 +3,7 @@
   import SpotMenu from "./SpotMenu.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { api, errorText, hhmm, type ClusterStatus, type QsoRow, type Spot } from "$lib/api";
+  import { logIndex } from "$lib/logindex";
 
   let {
     spots,
@@ -81,8 +82,8 @@
     return () => clearInterval(timer);
   });
 
-  let worked = $derived(new Set(qsos.flatMap((q) => (q.dxcc != null ? [q.dxcc] : []))));
-  let workedBand = $derived(new Set(qsos.flatMap((q) => (q.dxcc != null ? [`${q.dxcc}|${q.band}`] : []))));
+  let worked = $derived(logIndex(qsos).dxcc);
+  let workedBand = $derived(logIndex(qsos).dxccBand);
 
   let search = $state("");
   let query = $derived(search.trim().toUpperCase());

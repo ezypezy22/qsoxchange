@@ -34,6 +34,18 @@ pub fn from_openvkcl(config_dir: &Path) -> bool {
     for d in FOLDERS {
         copied |= copy_dir(&old.join(d), &config_dir.join(d));
     }
+    // New to QSOXchange, so the setup guide opens, filled in from OpenVKCL's settings
+    // (which, saved before the guide existed, would otherwise count as set up).
+    let settings = config_dir.join("settings.json");
+    if let Ok(text) = std::fs::read_to_string(&settings)
+        && let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(map) = json.as_object_mut()
+    {
+        map.insert("welcome_done".into(), serde_json::Value::Bool(false));
+        if let Ok(text) = serde_json::to_string_pretty(&json) {
+            let _ = std::fs::write(&settings, text);
+        }
+    }
     copied
 }
 
@@ -72,7 +84,10 @@ mod tests {
         std::fs::write(old.join("voice").join("run-F1.wav"), "RIFF").unwrap();
 
         assert!(from_openvkcl(&new));
-        assert_eq!(std::fs::read_to_string(new.join("settings.json")).unwrap(), "{\"last_log\":\"/logs/a.ovkcl\"}");
+        // OpenVKCL's settings, marked for the setup guide: new to QSOXchange.
+        let copied = crate::settings::Settings::load(&new.join("settings.json"));
+        assert_eq!(copied.last_log.as_deref(), Some("/logs/a.ovkcl"));
+        assert!(!copied.welcome_done);
         assert!(new.join("cty.csv").is_file());
         assert!(new.join("voice").join("run-F1.wav").is_file());
         assert!(!new.join("MASTER.SCP").exists());

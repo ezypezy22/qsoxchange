@@ -251,7 +251,7 @@
     background: var(--readout-bg);
     border: 1px solid var(--readout-border);
     border-radius: var(--radius);
-    box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.5);
+    box-shadow: var(--readout-inset);
     cursor: help;
   }
   .tile b {
@@ -274,6 +274,16 @@
   }
   .tile.poor b {
     color: #ff7a6b;
+  }
+  /* On the light theme's pale readout, the same meanings in darker inks. */
+  :global(:root[data-theme="light"]) .tile.good b {
+    color: var(--ok);
+  }
+  :global(:root[data-theme="light"]) .tile.fair b {
+    color: var(--warn);
+  }
+  :global(:root[data-theme="light"]) .tile.poor b {
+    color: var(--bad);
   }
   .period {
     display: flex;

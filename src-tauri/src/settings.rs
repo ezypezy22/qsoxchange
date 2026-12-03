@@ -4,16 +4,50 @@ use crate::model::Station;
 use crate::qrz::QrzConfig;
 use crate::rig::RigConfig;
 use crate::keyer::KeyerConfig;
+use crate::backup::BackupConfig;
+use crate::wsjtx::WsjtxConfig;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// Whether to look for updates at startup: on unless turned off, settings from before included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CheckUpdates(pub bool);
+
+impl Default for CheckUpdates {
+    fn default() -> Self {
+        CheckUpdates(true)
+    }
+}
+
+/// The chat server a new install talks on, until it's changed.
+pub const DEFAULT_CHAT_SERVER: &str = "wss://chat.vk2yi.com:23755/ws";
+
 /// The QSOXchange chat server to talk on.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatConfig {
     pub enabled: bool,
     /// The server's WebSocket address, e.g. wss://chat.example.org/ws.
     pub server: String,
+    /// The key each chat server gave this station's callsign when it registered it, by
+    /// `server|CALLSIGN`: what proves it's this station. Kept only here, in this private
+    /// file, and changed only by the chat (`chat_key_set`), never by saving settings.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub keys: std::collections::BTreeMap<String, String>,
+}
+
+impl Default for ChatConfig {
+    fn default() -> Self {
+        ChatConfig { enabled: false, server: DEFAULT_CHAT_SERVER.into(), keys: Default::default() }
+    }
+}
+
+impl ChatConfig {
+    /// Where a server's key for a callsign is kept.
+    pub fn key_name(server: &str, call: &str) -> String {
+        format!("{}|{}", server.trim().to_ascii_lowercase(), call.trim().to_ascii_uppercase())
+    }
 }
 
 /// App-wide preferences, kept separately from any one log.
@@ -28,10 +62,27 @@ pub struct Settings {
     pub cluster: ClusterConfig,
     pub clublog: ClubLogConfig,
     pub chat: ChatConfig,
+    /// Contacts logged in WSJT-X (or JTDX), logged here too.
+    pub wsjtx: WsjtxConfig,
+    /// Backups of the database.
+    pub backup: BackupConfig,
+    /// ARRL Logbook of The World.
+    pub lotw: crate::lotw::LotwConfig,
+    /// Look for a new version when QSOXchange starts.
+    pub check_updates: CheckUpdates,
+    /// The first-launch setup guide has been gone through (or skipped). False only for a
+    /// new install: settings saved before the guide existed count as set up already.
+    #[serde(default = "already_set_up")]
+    pub welcome_done: bool,
     /// The database used last time.
     pub database: Option<String>,
     /// The log open before databases (a single file), until it's been imported.
     pub last_log: Option<String>,
+}
+
+/// Settings from before the setup guide: whoever saved them has set QSOXchange up.
+fn already_set_up() -> bool {
+    true
 }
 
 impl Settings {
@@ -42,10 +93,16 @@ impl Settings {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Settings::default();
         };
-        serde_json::from_str(&text).unwrap_or_else(|_| {
+        let mut settings: Settings = serde_json::from_str(&text).unwrap_or_else(|_| {
             let _ = std::fs::copy(path, path.with_extension("json.bad"));
             Settings::default()
-        })
+        });
+        // No chat server is never what's wanted (settings saved before there was a default,
+        // or brought from OpenVKCL): the default it is.
+        if settings.chat.server.trim().is_empty() {
+            settings.chat.server = DEFAULT_CHAT_SERVER.into();
+        }
+        settings
     }
 
     /// Saved whole or not at all: written beside the file and moved into place, so a crash
@@ -87,6 +144,38 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("qsoxchange-settings-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_blank_chat_server_is_the_default() {
+        let dir = scratch("chat-default");
+        let path = dir.join("settings.json");
+        assert_eq!(Settings::load(&path).chat.server, DEFAULT_CHAT_SERVER);
+        std::fs::write(&path, r#"{"chat":{"enabled":true,"server":""}}"#).unwrap();
+        assert_eq!(Settings::load(&path).chat.server, DEFAULT_CHAT_SERVER);
+        // One that's been set is kept.
+        std::fs::write(&path, r#"{"chat":{"server":"wss://chat.example.org/ws"}}"#).unwrap();
+        assert_eq!(Settings::load(&path).chat.server, "wss://chat.example.org/ws");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn setup_guide_only_for_a_new_install() {
+        let dir = scratch("welcome");
+        let path = dir.join("settings.json");
+        // No settings yet: a new install, which the guide is for.
+        assert!(!Settings::load(&path).welcome_done);
+        // Settings saved before the guide existed: already set up.
+        std::fs::write(&path, r#"{"station":{"callsign":"VK2YI"}}"#).unwrap();
+        assert!(Settings::load(&path).welcome_done);
+        // Saved after the guide: as saved.
+        let mut s = Settings::default();
+        s.save(&path).unwrap();
+        assert!(!Settings::load(&path).welcome_done);
+        s.welcome_done = true;
+        s.save(&path).unwrap();
+        assert!(Settings::load(&path).welcome_done);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

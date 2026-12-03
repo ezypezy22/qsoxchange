@@ -1,12 +1,16 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, untrack, type Snippet } from "svelte";
   import { listen } from "@tauri-apps/api/event";
-  import LevelMeter from "./LevelMeter.svelte";
   import {
     api,
+    cwKeyId,
     errorText,
+    expandCw,
     recordingName,
+    CW_MAX_WPM,
+    CW_MIN_WPM,
     KEYER_STATUS_EVENT,
+    type CwMacros,
     type KeyerConfig,
     type KeyerStatus,
     type KeySet,
@@ -15,14 +19,22 @@
   let {
     config,
     phone,
+    cw = false,
+    macros,
     call,
     freqHz = null,
     onchange,
     onsettings,
+    tools,
+    activity = $bindable(null),
   }: {
     config: KeyerConfig;
     /** Voice messages only play in phone modes. */
     phone: boolean;
+    /** In CW the F-keys send the CW messages instead. */
+    cw?: boolean;
+    /** What the CW macros stand for. */
+    macros: CwMacros;
     /** The call being typed: typing one stops CQ repeat, as in N1MM. */
     call: string;
     /** The radio's frequency, when it's connected: tuning away from the run
@@ -32,6 +44,10 @@
     onchange: (config: KeyerConfig) => void;
     /** Open the voice keyer settings: a right-click on an F-key. */
     onsettings?: () => void;
+    /** More buttons at the end of the row (the entry line's Stop, Wipe and the rest). */
+    tools?: Snippet;
+    /** What the keyer is doing, for the entry line's status line to show: none when it's idle. */
+    activity?: { kind: "rec" | "tx" | "repeat" | "note"; text: string } | null;
   } = $props();
 
   let set = $state<KeySet>("run");
@@ -71,8 +87,40 @@
   let nextCq = $state<number | null>(null);
 
   let busy = $derived(!!status.playing || !!status.recording);
-  let messages = $derived(set === "run" ? config.run : config.sp);
-  let cqFile = $derived(config.run[0]?.file ?? "");
+  /** The keys of a set as the bar shows them: the CW messages in CW, else the recordings. */
+  function keysOf(which: KeySet) {
+    if (cw) {
+      return (which === "run" ? config.cw.run : config.cw.sp).map((m, i) => ({
+        label: m.label,
+        ready: !!m.text.trim(),
+        id: cwKeyId(which, i),
+      }));
+    }
+    return (which === "run" ? config.run : config.sp).map((m) => ({ label: m.label, ready: !!m.file, id: m.file }));
+  }
+  let messages = $derived(keysOf(set));
+  /** What the status calls the CQ key while it plays: CQ repeat waits for it to finish. */
+  let cqFile = $derived(keysOf("run")[0]?.id ?? "");
+  let active = $derived(phone || cw);
+  // What the keyer is doing, handed to the entry line's status line.
+  $effect(() => {
+    activity = status.recording
+      ? { kind: "rec", text: `● Recording ${set === "run" ? "Run" : "S&P"} key: press Ctrl+Shift+F-key or Esc to stop` }
+      : status.playing
+        ? { kind: "tx", text: `${cw ? "sending" : "playing"} ${playingLabel} · Esc stops` }
+        : repeat
+          ? { kind: "repeat", text: `${nextCq ? "CQ again shortly" : "CQ repeat on: F1 to start"} · Esc or typing a call stops it` }
+          : note
+            ? { kind: "note", text: note }
+            : null;
+  });
+
+  let playingLabel = $derived.by(() => {
+    const p = status.playing;
+    if (!p) return "";
+    const key = [...keysOf("run"), ...keysOf("sp")].find((k) => k.id && p.endsWith(k.id));
+    return key?.label || p.split(/[\\/]/).pop() || "";
+  });
 
   onMount(() => {
     const unlisten = listen<KeyerStatus>(KEYER_STATUS_EVENT, (e) => {
@@ -111,8 +159,9 @@
   });
 
   async function play(which: KeySet, key: number) {
+    if (cw) return sendCw(which, key);
     if (!phone) {
-      note = "Voice messages play in phone modes (SSB, AM, FM)";
+      note = "The F-keys send in phone modes (recordings) and CW (typed messages)";
       return;
     }
     const msg = (which === "run" ? config.run : config.sp)[key];
@@ -124,7 +173,36 @@
     }
   }
 
+  async function sendCw(which: KeySet, key: number) {
+    const msg = (which === "run" ? config.cw.run : config.cw.sp)[key];
+    if (!msg?.text.trim()) {
+      note = `F${key + 1} has no CW message: type one under Keyer…`;
+      return;
+    }
+    note = "";
+    try {
+      await api.keyerSendCw(cwKeyId(which, key), expandCw(msg.text, untrack(() => macros)));
+    } catch (e) {
+      note = errorText(e);
+    }
+  }
+
+  /** PgUp and PgDn: CW two words a minute faster or slower, as in N1MM. */
+  function changeSpeed(by: number) {
+    const wpm = Math.min(CW_MAX_WPM, Math.max(CW_MIN_WPM, config.cw.wpm + by));
+    if (wpm !== config.cw.wpm) onchange({ ...config, cw: { ...config.cw, wpm } });
+  }
+
+  function setWpm(text: string) {
+    const wpm = Math.round(Number(text));
+    if (wpm >= CW_MIN_WPM && wpm <= CW_MAX_WPM) onchange({ ...config, cw: { ...config.cw, wpm } });
+  }
+
   async function record(key: number) {
+    if (cw) {
+      note = "CW messages are typed, not recorded: change them under Keyer…";
+      return;
+    }
     try {
       if (status.recording) {
         await api.keyerStop();
@@ -172,6 +250,11 @@
       return;
     }
     if (document.querySelector("[role=dialog]")) return;
+    if (cw && (e.key === "PageUp" || e.key === "PageDown") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      changeSpeed(e.key === "PageUp" ? 2 : -2);
+      return;
+    }
     if (e.key === "Escape" && (busy || repeat)) {
       // Stop transmitting first; the entry line only clears on the next Esc.
       e.preventDefault();
@@ -199,7 +282,7 @@
 
 <svelte:window onkeydowncapture={onkeydown} />
 
-<div class="bar" class:off={!phone}>
+<div class="bar" class:off={!active}>
   <div class="sets" role="radiogroup" aria-label="Operating mode" title="Run or Search & Pounce messages (Alt+U)">
     <button class="set" class:on={set === "run"} role="radio" aria-checked={set === "run"} onclick={goRun} tabindex="-1"
       >Run</button
@@ -210,19 +293,24 @@
   </div>
   <div class="keys" class:sp={set === "sp"}>
     {#each messages as m, i (i)}
-      {@const file = set === "run" ? config.run[i]?.file : config.sp[i]?.file}
       <button
         class="key"
-        class:playing={!!status.playing && !!file && status.playing.endsWith(file)}
-        class:recording={!!status.recording && status.recording.endsWith(recordingName(set, i))}
-        class:empty={!file}
+        class:playing={!!status.playing && m.ready && status.playing.endsWith(m.id)}
+        class:recording={!cw && !!status.recording && status.recording.endsWith(recordingName(set, i))}
+        class:empty={!m.ready}
         onclick={() => (i === 0 ? ((set = "run"), play("run", 0)) : play(set, i))}
         oncontextmenu={(e) => {
           if (!onsettings) return;
           e.preventDefault();
           onsettings();
         }}
-        title="{(file ? `Play ${file}` : 'Not recorded: Ctrl+Shift+F' + (i + 1) + ' records it') + ' · right-click for the voice keyer settings'}"
+        title="{(cw
+          ? m.ready
+            ? `Send: ${expandCw((set === 'run' ? config.cw.run : config.cw.sp)[i].text, macros)}`
+            : 'No CW message: type one under Keyer…'
+          : m.ready
+            ? `Play ${m.id}`
+            : 'Not recorded: Ctrl+Shift+F' + (i + 1) + ' records it') + ' · right-click for the keyer settings'}"
         tabindex="-1"
       >
         <span class="f">F{i + 1}</span>
@@ -249,44 +337,60 @@
       onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
     />s
   </label>
-</div>
-<div class="state">
-  {#if status.recording}
-    <span class="rec">● Recording {set === "run" ? "Run" : "S&P"} key: press Ctrl+Shift+F-key or Esc to stop</span>
-    <LevelMeter />
-  {:else if status.playing}
-    <span class="tx">TX</span> <span>playing {status.playing.split(/[\\/]/).pop()} · Esc stops</span>
-  {:else if repeat}
-    <span class="muted">{nextCq ? "CQ again shortly" : "CQ repeat on: F1 to start"} · Esc or typing a call stops it</span>
-  {:else if note}
-    <span class="warn">{note}</span>
+  {#if cw}
+    <label class="every wpm" title="CW speed in words per minute (PgUp faster, PgDn slower)">
+      <input
+        type="number"
+        min={CW_MIN_WPM}
+        max={CW_MAX_WPM}
+        step="1"
+        value={config.cw.wpm}
+        onchange={(e) => setWpm(e.currentTarget.value)}
+        onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      />wpm
+    </label>
   {/if}
+  {#if tools}<div class="tools">{@render tools()}</div>{/if}
 </div>
 
 <style>
-  /* Run and S&P along the top, the F-keys and CQ repeat below them, as in N1MM. */
+  /* Everything in one row, as in N1MM's compact layout: Run and S&P, the twelve F-keys, CQ repeat, then the tools.
+     On a narrow window the keys fold into two rows of six. */
   .bar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas:
-      "sets sets sets"
-      "keys repeat every";
-    gap: 6px;
+    container-type: inline-size;
+    display: flex;
+    gap: 5px;
     align-items: stretch;
   }
   .sets {
-    grid-area: sets;
+    flex: none;
     display: flex;
-    gap: 6px;
+    gap: 4px;
+    align-items: center;
   }
   .bar.off .keys {
     opacity: 0.55;
   }
   .keys {
-    grid-area: keys;
+    flex: 1 1 auto;
+    min-width: 0;
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(12, minmax(0, 1fr));
     gap: 4px;
+  }
+  @container (max-width: 1100px) {
+    .keys {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+  }
+  .tools {
+    flex: none;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    margin-left: 4px;
+    padding-left: 8px;
+    border-left: 1px solid var(--border);
   }
   button {
     font-size: 0.78rem;
@@ -294,10 +398,11 @@
   }
   .key {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
+    gap: 4px;
     min-width: 0;
-    line-height: 1.15;
+    line-height: 1.2;
+    padding: 4px 6px;
   }
   .key .f {
     font-size: 0.68rem;
@@ -364,8 +469,8 @@
   }
   .set {
     flex: 0 0 auto;
-    min-width: 4.5em;
-    padding: 3px 14px;
+    min-width: 3.6em;
+    padding: 3px 10px;
     font-weight: 700;
     border-radius: 10px;
     --key: var(--accent);
@@ -380,8 +485,10 @@
     box-shadow: 0 0 10px 2px color-mix(in srgb, var(--key) 60%, transparent);
   }
   .repeat {
-    grid-area: repeat;
+    flex: none;
+    align-self: center;
     border-radius: 10px;
+    white-space: nowrap;
   }
   .repeat.on {
     background: color-mix(in srgb, var(--warn) 28%, var(--panel));
@@ -390,7 +497,7 @@
     animation: glow 1.6s ease-in-out infinite;
   }
   .every {
-    grid-area: every;
+    flex: none;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -401,26 +508,5 @@
     width: 3.6em;
     padding: 2px 4px;
     font-size: 0.78rem;
-  }
-  .state {
-    min-height: 1.1rem;
-    font-size: 0.82rem;
-  }
-  .tx {
-    padding: 0 6px;
-    border-radius: 3px;
-    background: var(--bad);
-    color: var(--bg);
-    font-weight: 700;
-  }
-  .rec {
-    color: var(--bad);
-    font-weight: 600;
-  }
-  .warn {
-    color: var(--warn);
-  }
-  .muted {
-    color: var(--muted);
   }
 </style>

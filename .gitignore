@@ -23,3 +23,7 @@ src-tauri/hamlib/
 *.s3db
 # Cabrillo logs kept in the project folder to compare with (they hold names and addresses)
 /*.log
+# The chat server zipped up to copy to a server
+/chat.zip
+# Release notes the release workflow writes
+/release-notes.md

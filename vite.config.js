@@ -4,7 +4,13 @@ import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
+import { readFileSync } from "node:fs";
 const host = process.env.TAURI_DEV_HOST;
+
+// The app's version, as SvelteKit's version name. Left to itself SvelteKit uses the time the
+// config is read, and when that's read twice in one build the page and its code each get their
+// own, so the page can't start (a blank window).
+const version = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
@@ -19,6 +25,7 @@ export default defineConfig(() => ({
       adapter: adapter({
         fallback: "index.html",
       }),
+      version: { name: version },
     }),
   ],
 

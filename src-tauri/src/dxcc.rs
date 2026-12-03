@@ -10,6 +10,10 @@ pub const DOWNLOAD_URL: &str = "https://www.country-files.com/bigcty/cty.csv";
 #[derive(Debug, Clone)]
 struct Entity {
     name: String,
+    /// Its main prefix, as cty.csv gives it (VK, VK9N...).
+    prefix: String,
+    /// Only a country for the WAE award (Sicily, Shetland): part of another for DXCC.
+    wae_only: bool,
     dxcc: u32,
     cont: String,
     cqz: u8,
@@ -22,6 +26,8 @@ struct Entity {
 fn entity_of(f: &[&str], dxcc: u32) -> Entity {
     Entity {
         name: f[1].trim().to_string(),
+        prefix: f[0].trim().trim_start_matches('*').to_string(),
+        wae_only: f[0].trim().starts_with('*'),
         dxcc,
         cont: f[3].trim().to_string(),
         cqz: f[4].trim().parse().unwrap_or(0),
@@ -41,6 +47,15 @@ struct Hit {
     cont: String,
     cqz: u8,
     ituz: u8,
+}
+
+/// A DXCC entity, for listing them all (the DXCC award's list).
+#[derive(Debug, Clone, Serialize)]
+pub struct EntityInfo {
+    pub dxcc: u32,
+    pub name: String,
+    pub prefix: String,
+    pub cont: String,
 }
 
 /// The country a callsign is in.
@@ -185,6 +200,18 @@ impl Cty {
         Some((e.lat, e.lon))
     }
 
+    /// Every current DXCC entity the country file lists (not the WAE-only ones), by prefix.
+    pub fn entities(&self) -> Vec<EntityInfo> {
+        let mut out: Vec<EntityInfo> = self
+            .entities
+            .iter()
+            .filter(|e| !e.wae_only)
+            .map(|e| EntityInfo { dxcc: e.dxcc, name: e.name.clone(), prefix: e.prefix.clone(), cont: e.cont.clone() })
+            .collect();
+        out.sort_by(|a, b| a.prefix.cmp(&b.prefix));
+        out
+    }
+
     /// Every country's middle, as (DXCC number, latitude north, longitude east).
     pub fn all_coords(&self) -> Vec<(u32, f64, f64)> {
         self.entities.iter().map(|e| (e.dxcc, e.lat, e.lon)).collect()
@@ -271,6 +298,18 @@ VK9X,Christmas Island,35,OC,29,54,-10.48,-105.62,-7.0,VK9X;
 
     fn name(cty: &Cty, call: &str) -> Option<String> {
         cty.lookup(call).map(|c| c.country)
+    }
+
+    #[test]
+    fn lists_the_dxcc_entities_without_wae_only_ones() {
+        let cty = Cty::parse(SAMPLE);
+        let all = cty.entities();
+        // Shetland is only a WAE country: for DXCC it's part of Scotland.
+        assert!(all.iter().all(|e| e.name != "Shetland Islands"));
+        assert_eq!(all.iter().filter(|e| e.dxcc == 279).count(), 1);
+        let vk9n = all.iter().find(|e| e.dxcc == 189).unwrap();
+        assert_eq!((vk9n.prefix.as_str(), vk9n.name.as_str(), vk9n.cont.as_str()), ("VK9N", "Norfolk Island", "OC"));
+        assert!(all.windows(2).all(|w| w[0].prefix <= w[1].prefix));
     }
 
     #[test]

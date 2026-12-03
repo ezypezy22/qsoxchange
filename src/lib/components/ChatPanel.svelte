@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import PopOutButton from "./PopOutButton.svelte";
-  import type { ChatConfig, ChatMessage } from "$lib/api";
+  import { api, type ChatConfig, type ChatMessage } from "$lib/api";
 
   let {
     config,
@@ -26,12 +26,47 @@
   let messages = $state<ChatMessage[]>([]);
   let online = $state<string[]>([]);
   let me = $state("");
-  let status = $state<"off" | "connecting" | "on" | "error">("off");
+  /** `pending`: registered, waiting for the server's operator to approve the callsign. */
+  let status = $state<"off" | "connecting" | "on" | "pending" | "error">("off");
   let error = $state("");
   let draft = $state("");
   let room = $state(savedRoom());
   /** Messages since each room was last looked at. */
   let unread = $state<Record<string, number>>({});
+
+  /** For the chat's operator: the registered callsigns, and managing them. */
+  type StationView = { call: string; status: "pending" | "approved" | "blocked"; first_seen: number; last_seen: number; registered_from: string; online: boolean };
+  let isAdmin = $state(false);
+  let stations = $state<StationView[]>([]);
+  let adminOpen = $state(false);
+  let adminSaid = $state("");
+  /** A Remove or Block clicked once, waiting for the second click that confirms it. */
+  let arming = $state("");
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+  let waiting = $derived(stations.filter((s) => s.status === "pending").length);
+
+  function admin(action: string, call = "") {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "admin", action, call }));
+  }
+
+  /** Approve at once; Remove and Block want a second click. */
+  function act(action: "approve" | "remove" | "block", call: string) {
+    const key = `${action}:${call}`;
+    if (action !== "approve" && arming !== key) {
+      arming = key;
+      clearTimeout(armTimer);
+      armTimer = setTimeout(() => (arming = ""), 3000);
+      return;
+    }
+    arming = "";
+    adminSaid = "";
+    admin(action, call);
+  }
+
+  const ago = (secs: number) => {
+    const d = Math.floor((Date.now() / 1000 - secs) / 86400);
+    return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`;
+  };
   let list = $state<HTMLElement>();
   let socket: WebSocket | null = null;
 
@@ -68,12 +103,58 @@
       error = !config.enabled ? "" : !server ? "Set the chat server in Settings → Chat." : "Set your callsign in the log setup.";
       return;
     }
+    // Only wss://, which is encrypted; plain ws:// only to this computer, for trying a server out.
+    let url: URL;
+    try {
+      url = new URL(server);
+    } catch {
+      status = "error";
+      error = `${server} isn't a chat server address: it should look like wss://chat.example.org/ws`;
+      api.noteChat(false, error);
+      return;
+    }
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "wss:" && !(url.protocol === "ws:" && local)) {
+      status = "error";
+      error =
+        url.protocol === "ws:"
+          ? `${server} isn't encrypted: use wss:// (Settings → Chat)`
+          : `${server} isn't a chat server address: it should start with wss://`;
+      api.noteChat(false, error);
+      return;
+    }
     let closed = false;
     let wait = 2000;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** The server refused this callsign for good (registered to another station, or
+     * blocked): don't keep trying until the settings change. */
+    let refused = false;
+    /** Waiting for approval: ask again every 30 seconds. */
+    const PENDING_RETRY = 30_000;
 
-    const connect = () => {
+    /** Keep a key the server gave this callsign, so it signs in with it from now on. If it
+     * can't be kept, say so: the server only gives a lost key again for a few minutes. */
+    const keep = (key: unknown) => {
+      if (typeof key !== "string" || !key) return;
+      api.chatKeySet(server, station, key).catch((e) => {
+        if (closed) return;
+        status = "error";
+        refused = true;
+        error = `Couldn't save the key the chat server gave ${station} (${e}). Restart QSOXchange to try again; if it still fails, ask the chat's operator to remove ${station}.`;
+        api.noteChat(false, error);
+        clearTimeout(timer);
+        socket?.close();
+      });
+    };
+
+    const connect = async () => {
+      // A new try: an earlier connection's error no longer applies (but the wait for
+      // approval still shows while it asks again). Untracked: the connection mustn't start
+      // over whenever its status changes.
+      if (untrack(() => status) !== "pending") error = "";
       status = "connecting";
+      const key = await api.chatKey(server, station).catch(() => null);
+      if (closed) return;
       let ws: WebSocket;
       try {
         ws = new WebSocket(server);
@@ -83,7 +164,7 @@
         return;
       }
       socket = ws;
-      ws.onopen = () => ws.send(JSON.stringify({ type: "hello", call: station }));
+      ws.onopen = () => ws.send(JSON.stringify({ type: "hello", call: station, ...(key ? { key } : {}) }));
       ws.onmessage = (e) => {
         let m: { type: string; [k: string]: unknown };
         try {
@@ -91,11 +172,21 @@
         } catch {
           return;
         }
-        if (m.type === "welcome") {
+        if (m.type === "pending") {
+          keep(m.key);
+          status = "pending";
+          error = `Waiting for the chat's operator to approve ${station}. Let them know you've asked; this checks again every 30 seconds.`;
+          api.noteChat(true, `${server}: ${station} is waiting for the operator's approval`);
+          wait = PENDING_RETRY;
+        } else if (m.type === "welcome") {
+          keep(m.key);
           status = "on";
           error = "";
           wait = 2000;
           me = m.you as string;
+          isAdmin = m.admin === true;
+          if (isAdmin) admin("list");
+          api.noteChat(true, `Connected to ${server} as ${me}`);
           rooms = m.rooms as Room[];
           messages = (m.history as ChatMessage[]).slice(-KEEP);
           online = m.online as string[];
@@ -106,15 +197,34 @@
           messages = [...messages.slice(-(KEEP - 1)), msg];
           if (msg.room !== room) unread[msg.room] = (unread[msg.room] ?? 0) + 1;
           else scrollDown();
+        } else if (m.type === "stations") {
+          stations = m.stations as StationView[];
+        } else if (m.type === "admin_done") {
+          adminSaid = m.text as string;
+        } else if (m.type === "admin_pending") {
+          adminSaid = `${m.call} is asking to join`;
+          admin("list");
         } else if (m.type === "online") {
           online = m.calls as string[];
         } else if (m.type === "error") {
           error = m.text as string;
+          api.noteChat(false, `${server} said: ${error}`);
+          if (m.code === "taken" || m.code === "blocked" || m.code === "callsign") refused = true;
         }
       };
       ws.onclose = () => {
         if (socket === ws) socket = null;
         if (closed) return;
+        if (refused) {
+          status = "error";
+          return;
+        }
+        if (status === "pending") {
+          timer = setTimeout(connect, PENDING_RETRY);
+          return;
+        }
+        if (status === "on") api.noteChat(false, `Lost the connection to ${server}`);
+        else if (!error) api.noteChat(false, `Can't reach ${server}`);
         status = "error";
         error ||= `Can't reach the chat server; trying again in ${Math.round(wait / 1000)} s`;
         timer = setTimeout(connect, wait);
@@ -149,6 +259,20 @@
     {#if status === "on"}
       <span class="count" title={online.join(", ")}>{online.length} online</span>
     {/if}
+    {#if isAdmin && status === "on"}
+      <button
+        class="callsigns"
+        class:on={adminOpen}
+        class:waiting={waiting > 0}
+        onclick={() => {
+          adminOpen = !adminOpen;
+          if (adminOpen) admin("list");
+        }}
+        title={waiting ? `${waiting} waiting for your approval` : "Manage the chat's callsigns"}
+      >
+        Callsigns{#if waiting}<i>{waiting}</i>{/if}
+      </button>
+    {/if}
     {#if onpopout}<PopOutButton onclick={onpopout} />{/if}
   </div>
 
@@ -158,10 +282,49 @@
     <p class="muted" class:bad={status === "error"}>{error || "Connecting…"}</p>
   {/if}
 
-  {#if rooms.length}
+  {#if adminOpen && isAdmin && status === "on"}
+    <div class="admin">
+      {#if adminSaid}<p class="said">{adminSaid}</p>{/if}
+      <ul class="stations">
+        {#each stations as st (st.call)}
+          <li class={st.status}>
+            <span class="mono scall" title="Registered {ago(st.first_seen)} from {st.registered_from}">{st.call}</span>
+            <span class="sstatus">{st.status === "pending" ? "waiting" : st.status}{st.online ? " · online" : ""}</span>
+            <span class="sfrom muted" title="Registered from {st.registered_from}, last seen {ago(st.last_seen)}">{ago(st.first_seen)}</span>
+            <span class="sacts">
+              {#if st.status !== "approved"}<button onclick={() => act("approve", st.call)}>Approve</button>{/if}
+              {#if st.call !== me}
+                <button class:arm={arming === `remove:${st.call}`} onclick={() => act("remove", st.call)}
+                  >{arming === `remove:${st.call}` ? "Sure?" : "Remove"}</button
+                >
+                {#if st.status !== "blocked"}
+                  <button class:arm={arming === `block:${st.call}`} onclick={() => act("block", st.call)}
+                    >{arming === `block:${st.call}` ? "Sure?" : "Block"}</button
+                  >
+                {/if}
+              {/if}
+            </span>
+          </li>
+        {:else}
+          <li class="muted">No callsigns registered.</li>
+        {/each}
+      </ul>
+      <p class="muted hint">
+        Remove lets the next station to sign in with that callsign register it (a new computer); Block keeps it out. Check
+        a callsign on QRZ.com before approving one you don't know.
+      </p>
+    </div>
+  {:else if rooms.length}
     <div class="rooms" role="tablist" aria-label="Chat rooms">
       {#each rooms as r (r.id)}
-        <button role="tab" aria-selected={r.id === room} class:on={r.id === room} onclick={() => pick(r.id)}>
+        <button
+          role="tab"
+          aria-selected={r.id === room}
+          class:on={r.id === room}
+          class:unread={r.id !== room && !!unread[r.id]}
+          onclick={() => pick(r.id)}
+          title={r.id !== room && unread[r.id] ? `${unread[r.id]} new in ${r.name}` : r.name}
+        >
           {r.name}{#if unread[r.id]}<i>{unread[r.id]}</i>{/if}
         </button>
       {/each}
@@ -275,6 +438,29 @@
   .rooms button:focus-visible {
     outline: 2px solid var(--accent);
   }
+  /* A room with messages you haven't seen pulses until you open it. */
+  .rooms button.unread {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    animation: room-pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes room-pulse {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+    }
+    50% {
+      box-shadow: 0 0 8px 2px color-mix(in srgb, var(--accent) 70%, transparent);
+      background: color-mix(in srgb, var(--accent) 38%, transparent);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rooms button.unread {
+      animation: none;
+      background: color-mix(in srgb, var(--accent) 35%, transparent);
+    }
+  }
   .rooms i {
     margin-left: 4px;
     padding: 0 4px;
@@ -331,5 +517,90 @@
   }
   form button {
     font-size: 0.8rem;
+  }
+  .callsigns {
+    font-size: 0.72rem;
+    padding: 1px 8px;
+  }
+  .count + .callsigns {
+    margin-left: 6px;
+  }
+  .callsigns.on {
+    background: var(--accent);
+    color: var(--panel);
+  }
+  .callsigns i {
+    margin-left: 4px;
+    padding: 0 4px;
+    border-radius: 6px;
+    background: var(--bad);
+    color: #fff;
+    font-size: 0.65rem;
+    font-style: normal;
+  }
+  .callsigns.waiting:not(.on) {
+    animation: room-pulse 1.4s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .callsigns.waiting:not(.on) {
+      animation: none;
+    }
+  }
+  .admin {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+  }
+  .said {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--accent);
+  }
+  .stations {
+    max-height: 18em;
+  }
+  .stations li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.8rem;
+  }
+  .scall {
+    font-weight: 700;
+    min-width: 5.5em;
+  }
+  .sstatus {
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  .pending .sstatus {
+    color: var(--warn);
+    font-weight: 700;
+  }
+  .blocked .sstatus {
+    color: var(--bad);
+  }
+  .sfrom {
+    font-size: 0.72rem;
+  }
+  .sacts {
+    margin-left: auto;
+    display: flex;
+    gap: 3px;
+  }
+  .sacts button {
+    font-size: 0.7rem;
+    padding: 1px 6px;
+  }
+  .sacts button.arm {
+    border-color: var(--bad);
+    color: var(--bad);
+  }
+  .hint {
+    margin: 0;
+    font-size: 0.72rem;
   }
 </style>

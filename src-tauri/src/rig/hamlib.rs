@@ -107,6 +107,14 @@ impl Client {
         self.rigctld.set_ptt(on).await
     }
 
+    pub async fn send_morse(&mut self, text: &str, wpm: u32) -> Result<(), String> {
+        self.rigctld.send_morse(text, wpm).await
+    }
+
+    pub async fn stop_morse(&mut self) -> Result<(), String> {
+        self.rigctld.stop_morse().await
+    }
+
     pub async fn poll(&mut self) -> Result<(u64, String), String> {
         match self.rigctld.poll().await {
             Ok(r) => Ok(r),

@@ -272,6 +272,24 @@ impl Client {
         keyed
     }
 
+    /// Send CW with the radio's CWX keyer, at `wpm`. The radio keys itself (with
+    /// break-in on), on the slice in CW.
+    pub async fn send_cw(&mut self, text: &str, wpm: u32) -> Result<(), String> {
+        if self.radio.slices.is_empty() {
+            return Err("FlexRadio has no slice open: start AetherSDR or SmartSDR with a slice to transmit on".into());
+        }
+        self.bind().await?;
+        self.request(&format!("cwx wpm {wpm}")).await.map_err(|e| format!("FlexRadio CW speed: {e}"))?;
+        // CWX takes a space in the text as the end of the command: 0x7F stands for one.
+        let text = text.replace(' ', "\u{7f}");
+        self.request(&format!("cwx send \"{text}\"")).await.map_err(|e| format!("FlexRadio CW: {e}"))
+    }
+
+    /// Stop the CWX keyer and drop what's left.
+    pub async fn stop_cw(&mut self) -> Result<(), String> {
+        self.request("cwx clear").await.map_err(|e| format!("FlexRadio CW: {e}"))
+    }
+
     /// Send a command and wait for the radio's answer, taking in whatever else
     /// it says meanwhile.
     async fn request(&mut self, command: &str) -> Result<(), String> {

@@ -1,6 +1,6 @@
 [package]
 name = "qsoxchange"
-version = "26.11.20"
+version = "26.12.8"
 description = "Contest and DX logger for amateur radio, forked from OpenVKCL"
 authors = ["Simon, ZL2BRG <simon.eatough@gmail.com>", "VK2YI"]
 license = "GPL-3.0-or-later"
@@ -23,7 +23,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 toml = "1.1.8"
 chrono = { version = "0.4.45", features = ["serde"] }
@@ -37,6 +37,8 @@ socket2 = { version = "0.6", features = ["all"] }
 rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "recording"] }
 hound = "3.5"
 tauri-plugin-window-state = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 
 [target.'cfg(target_os = "linux")'.dependencies]

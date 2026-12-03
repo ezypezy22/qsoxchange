@@ -1,5 +1,6 @@
 <script lang="ts">
   import PopOutButton from "./PopOutButton.svelte";
+  import ContestRateDialog from "./ContestRateDialog.svelte";
   import type { LogView, Place, Spot } from "$lib/api";
   import {
     clockZ,
@@ -32,6 +33,9 @@
     const timer = setInterval(() => (now = Date.now()), 15_000);
     return () => clearInterval(timer);
   });
+
+  /** The rate through the whole contest, in its own window. */
+  let rateOpen = $state(false);
 
   /** The contest's period. */
   let start = $derived(new Date(view.setup.start).getTime());
@@ -148,7 +152,13 @@
       </rect>
     {/each}
   </svg>
-  <p class="cap">QSOs per hour, last 12 hours</p>
+  <p class="cap">
+    QSOs per hour, last 12 hours
+    <button class="rategraph" onclick={() => (rateOpen = true)} title="Contacts per 10 minutes or per hour through the whole contest, with your best hour">Rate graph</button>
+  </p>
+  {#if rateOpen}
+    <ContestRateDialog qsos={view.qsos} {start} minutes={view.contest.duration_minutes} onclose={() => (rateOpen = false)} />
+  {/if}
 
   <h4>On and off time</h4>
   <div class="tiles two">
@@ -287,7 +297,7 @@
     background: var(--readout-bg);
     border: 1px solid var(--readout-border);
     border-radius: var(--radius);
-    box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.5);
+    box-shadow: var(--readout-inset);
     cursor: help;
   }
   .tile b {
@@ -333,8 +343,15 @@
     fill: var(--accent);
   }
   .cap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     font-size: 0.65rem;
     color: var(--muted);
+  }
+  .rategraph {
+    font-size: 0.68rem;
+    padding: 1px 8px;
   }
   .note {
     font-size: 0.8rem;

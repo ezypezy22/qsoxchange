@@ -4,6 +4,7 @@ pub mod hamlib;
 mod rigctld;
 pub mod tci;
 
+use crate::cw::CwOp;
 use crate::lock::LockExt;
 use crate::bands;
 use serde::{Deserialize, Serialize};
@@ -172,6 +173,26 @@ impl Client {
         }
     }
 
+    /// Send CW with the radio's own keyer, or stop it.
+    async fn cw(&mut self, op: &CwOp) -> Result<(), String> {
+        match (self, op) {
+            (Client::Hamlib(c), CwOp::Send(text, wpm)) => c.send_morse(text, *wpm).await,
+            (Client::Hamlib(c), CwOp::Stop) => c.stop_morse().await,
+            (Client::Rigctld(c), CwOp::Send(text, wpm)) => c.send_morse(text, *wpm).await,
+            (Client::Rigctld(c), CwOp::Stop) => c.stop_morse().await,
+            (Client::Flrig(c), CwOp::Send(text, wpm)) => c.send_cw(text, *wpm).await,
+            (Client::Flrig(c), CwOp::Stop) => c.stop_cw().await,
+            // TCI's CW macros: the SDR makes the Morse itself.
+            (Client::Tci(c), CwOp::Send(text, wpm)) => {
+                c.send(&format!("cw_macros_speed:{wpm};")).await?;
+                c.send(&format!("cw_macros:0,{text};")).await
+            }
+            (Client::Tci(c), CwOp::Stop) => c.send("cw_macros_stop;").await,
+            (Client::Flex(c), CwOp::Send(text, wpm)) => c.send_cw(text, *wpm).await,
+            (Client::Flex(c), CwOp::Stop) => c.stop_cw().await,
+        }
+    }
+
     /// Whether the radio pushes changes (TCI, FlexRadio) rather than being polled.
     fn pushes(&self) -> bool {
         matches!(self, Client::Tci(_) | Client::Flex(_))
@@ -194,6 +215,10 @@ impl Client {
                 let _ = done.send(result);
                 Ok(())
             }
+            Command::Cw(op, done) => {
+                let _ = done.send(self.cw(&op).await);
+                Ok(())
+            }
         }
     }
 }
@@ -207,6 +232,8 @@ enum Command {
     /// Over TCI: key up, send this audio (mono, at the TCI rate) as the transmit
     /// audio until it ends or the flag is set, unkey, then say how it went.
     Transmit(Arc<Vec<f32>>, Arc<AtomicBool>, oneshot::Sender<Result<(), String>>),
+    /// Send CW with the radio's keyer (or stop it), then say how it went.
+    Cw(CwOp, oneshot::Sender<Result<(), String>>),
 }
 
 /// How long a PTT command may take before it's given up on.
@@ -342,6 +369,29 @@ impl Rig {
             Ok(Ok(r)) => r.map(|()| true),
             Ok(Err(_)) => Err("The radio connection closed before PTT".into()),
             Err(_) => Err("The radio didn't answer the PTT command".into()),
+        }
+    }
+
+    /// Send CW with the radio's own keyer, or stop it. Returns Ok(false) when no
+    /// radio is connected.
+    pub async fn cw(&self, op: CwOp) -> Result<bool, String> {
+        if !self.status.guard().connected {
+            return Ok(false);
+        }
+        let Some(tx) = self.outbox.guard().clone() else {
+            return Ok(false);
+        };
+        // rigctld may answer only once the message has gone out.
+        let wait = match &op {
+            CwOp::Send(text, wpm) => crate::cw::duration(text, *wpm) + PTT_TIMEOUT,
+            CwOp::Stop => PTT_TIMEOUT,
+        };
+        let (done, result) = oneshot::channel();
+        tx.send(Command::Cw(op, done)).map_err(|_| "The radio connection has closed".to_string())?;
+        match tokio::time::timeout(wait, result).await {
+            Ok(Ok(r)) => r.map(|()| true),
+            Ok(Err(_)) => Err("The radio connection closed before sending CW".into()),
+            Err(_) => Err("The radio didn't answer the CW command".into()),
         }
     }
 

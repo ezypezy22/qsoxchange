@@ -28,6 +28,10 @@ use crate::dxped::{self, Dxpedition};
 
 /// A contact couldn't be sent to Club Log as it was logged.
 pub const CLUBLOG_ERROR_EVENT: &str = "clublog-error";
+/// Contacts (ids) just sent to Club Log, for the log table to mark.
+pub const CLUBLOG_SENT_EVENT: &str = "clublog-sent";
+/// How far a QRZ Logbook upload has got, as (sent so far, all to send): it sends one contact at a time.
+pub const UPLOAD_PROGRESS_EVENT: &str = "upload-progress";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -145,6 +149,8 @@ pub struct AppState {
     pub heard: crate::heard::Heard,
     /// Sharing the open log with other computers on the network.
     pub hub: shared::Hub,
+    /// Listening for contacts logged in WSJT-X.
+    pub wsjtx: crate::wsjtx::Wsjtx,
 }
 
 impl AppState {
@@ -184,7 +190,22 @@ impl AppState {
             cluster: Cluster::default(),
             heard: Default::default(),
             hub: shared::Hub::default(),
+            wsjtx: Default::default(),
         }
+    }
+
+    /// Back up the open database, if there is one: in the background, and (unless
+    /// `force`) only when backups are on and it has changed since the last.
+    pub fn back_up_soon(&self, force: bool) {
+        let Some(path) = self.database.guard().as_ref().map(|d| d.path().to_path_buf()) else {
+            return;
+        };
+        let cfg = self.settings.guard().backup.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = crate::backup::back_up(&cfg, &path, force) {
+                eprintln!("{e}");
+            }
+        });
     }
 
     fn load_contests(&self) -> (Vec<ContestDef>, Vec<String>) {
@@ -240,12 +261,14 @@ fn qtc_view(q: &Qso) -> Option<QtcView> {
     })
 }
 
+/// A contact as the log shows it. It owns its contact and result, except in the whole log's
+/// view, which borrows them (`Q` and `R` are references there) rather than copying every contact.
 #[derive(Serialize)]
-pub struct QsoRow {
+pub struct QsoRow<Q = Qso, R = QsoResult> {
     #[serde(flatten)]
-    qso: Qso,
+    qso: Q,
     #[serde(flatten)]
-    result: QsoResult,
+    result: R,
     /// In general logs: the station's country, if the country file knows it.
     #[serde(flatten)]
     country: Option<Country>,
@@ -258,6 +281,12 @@ pub struct QsoRow {
     /// Confirmed by LoTW, a QSL card or QRZ Logbook.
     #[serde(skip_serializing_if = "engine::is_false")]
     confirmed: bool,
+    /// Sent to Club Log.
+    #[serde(skip_serializing_if = "engine::is_false")]
+    clublog_sent: bool,
+    /// In the QRZ Logbook.
+    #[serde(skip_serializing_if = "engine::is_false")]
+    qrz_sent: bool,
 }
 
 /// What logging a contact changed: in a general log, usually just the new row
@@ -282,7 +311,9 @@ pub struct LogView {
     name: String,
     setup: LogSetup,
     contest: ContestDef,
-    qsos: Vec<QsoRow>,
+    /// The rows, written out while the log is locked, straight from its contacts: a big log's
+    /// contacts (with the ADIF fields they carry) would otherwise all be copied first.
+    qsos: Box<serde_json::value::RawValue>,
     score: Score,
 }
 
@@ -415,6 +446,8 @@ fn general_row(cty: &Cty, q: &Qso, new_dxcc: bool) -> QsoRow {
     QsoRow {
         country: country_of(cty, q),
         confirmed: confirmed(q),
+        clublog_sent: clublog::was_sent(q),
+        qrz_sent: crate::qrz::was_sent(q),
         qtc: qtc_view(q),
         qso: q.clone(),
         result: QsoResult::default(),
@@ -440,18 +473,19 @@ fn country_of(cty: &Cty, q: &Qso) -> Option<Country> {
 use crate::confirm::confirmed;
 
 /// Rows for the log, with countries in general logs.
-fn rows(log: &OpenLog, cty: &Cty, results: &[QsoResult]) -> Vec<QsoRow> {
+fn rows<'a>(log: &'a OpenLog, cty: &Cty, results: &'a [QsoResult]) -> Vec<QsoRow<&'a Qso, &'a QsoResult>> {
     let mut seen = std::collections::HashSet::new();
     log.qsos
         .iter()
-        .cloned()
-        .zip(results.iter().cloned())
+        .zip(results)
         .map(|(qso, result)| {
-            let country = if log.def.general { country_of(cty, &qso) } else { None };
+            let country = if log.def.general { country_of(cty, qso) } else { None };
             let new_dxcc = country.as_ref().is_some_and(|c| seen.insert(c.dxcc));
             QsoRow {
-                confirmed: confirmed(&qso),
-                qtc: qtc_view(&qso),
+                confirmed: confirmed(qso),
+                clublog_sent: clublog::was_sent(qso),
+                qrz_sent: crate::qrz::was_sent(qso),
+                qtc: qtc_view(qso),
                 qso,
                 result,
                 country,
@@ -493,10 +527,30 @@ fn dx_check(log: &OpenLog, cty: &Cty, draft: &Qso) -> Option<DxCheck> {
     })
 }
 
+/// For the timing tests: how long each part of making the open log's view takes.
+#[cfg(test)]
+pub(crate) fn time_view_parts(state: &AppState) {
+    let t = |what: &str, s: std::time::Instant| println!("{:>8.1} ms    {what}", s.elapsed().as_secs_f64() * 1000.0);
+    let mut guard = state.log.guard();
+    let log = guard.as_mut().unwrap();
+    let cty = state.cty.guard();
+    log.changed();
+    let s = std::time::Instant::now();
+    log.evaluation(&cty);
+    t("evaluating (scoring) it", s);
+    let s = std::time::Instant::now();
+    let r = rows(log, &cty, &log.eval.as_ref().unwrap().results);
+    t("making the rows", s);
+    let s = std::time::Instant::now();
+    let _ = serde_json::value::to_raw_value(&r).unwrap();
+    t("writing them out", s);
+}
+
 fn view(log: &mut OpenLog, cty: &Cty) -> LogView {
     let score = log.evaluation(cty).score.clone();
     let log = &*log;
-    let qsos = rows(log, cty, &log.eval.as_ref().unwrap().results);
+    let qsos = serde_json::value::to_raw_value(&rows(log, cty, &log.eval.as_ref().unwrap().results))
+        .unwrap_or_else(|_| serde_json::value::to_raw_value(&[0u8; 0]).unwrap());
     LogView {
         path: format!("{}#{}", log.path.display(), log.log_id),
         name: log.name.clone(),
@@ -604,11 +658,23 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 }
 
 #[tauri::command(async)]
-pub fn save_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
+pub fn save_settings(app: AppHandle, state: State<AppState>, mut settings: Settings) -> CmdResult<()> {
     // New settings, perhaps a new token: Club Log may be tried again.
     clublog::reset_refused();
+    // The chat keys are the chat's to change: a page holding older settings can't undo them.
+    settings.chat.keys = state.settings.guard().chat.keys.clone();
+    // A cleared chat server goes back to the default (turning chat off is the tick box).
+    if settings.chat.server.trim().is_empty() {
+        settings.chat.server = crate::settings::DEFAULT_CHAT_SERVER.into();
+    }
     settings.save(&state.settings_path)?;
-    *state.settings.guard() = settings;
+    let old = std::mem::replace(&mut *state.settings.guard(), settings.clone());
+    if old.keyer.cw != settings.keyer.cw {
+        state.keyer.cw_settings(&settings.keyer.cw);
+    }
+    if old.wsjtx != settings.wsjtx {
+        state.wsjtx.start(app, settings.wsjtx);
+    }
     Ok(())
 }
 
@@ -675,7 +741,54 @@ pub fn database_open(state: State<AppState>, path: Option<String>, create: bool)
     *state.log.guard() = None;
     *state.database.guard() = Some(db);
     state.remember_database(&path);
+    state.back_up_soon(false);
     database_state_of(&state)
+}
+
+/// Back up the open database now, whether or not it has changed. Returns the backup's path.
+#[tauri::command(async)]
+pub fn backup_now(state: State<AppState>) -> CmdResult<String> {
+    let path = state.database.guard().as_ref().map(|d| d.path().to_path_buf()).ok_or("Open your database first")?;
+    let cfg = state.settings.guard().backup.clone();
+    let made = crate::backup::back_up(&cfg, &path, true)?.ok_or("No backup was made")?;
+    Ok(made.display().to_string())
+}
+
+/// Where the open database's backups go, how many there are and the newest. Uses
+/// `config` (the settings being edited) where given.
+#[tauri::command]
+pub fn backup_status(
+    state: State<AppState>,
+    config: Option<crate::backup::BackupConfig>,
+) -> Option<crate::backup::BackupStatus> {
+    let path = state.database.guard().as_ref().map(|d| d.path().to_path_buf())?;
+    let cfg = config.unwrap_or_else(|| state.settings.guard().backup.clone());
+    Some(crate::backup::status(&cfg, &path))
+}
+
+/// The key `server` gave `call`, if it has given one.
+#[tauri::command]
+pub fn chat_key(state: State<AppState>, server: String, call: String) -> Option<String> {
+    let name = crate::settings::ChatConfig::key_name(&server, &call);
+    state.settings.guard().chat.keys.get(&name).cloned()
+}
+
+/// Keep the key `server` gave `call` when it registered it (or forget it, with none).
+#[tauri::command]
+pub fn chat_key_set(state: State<AppState>, server: String, call: String, key: Option<String>) -> CmdResult<()> {
+    let name = crate::settings::ChatConfig::key_name(&server, &call);
+    let mut settings = state.settings.guard();
+    match key.filter(|k| !k.trim().is_empty()) {
+        Some(k) => settings.chat.keys.insert(name, k.trim().to_string()),
+        None => settings.chat.keys.remove(&name),
+    };
+    settings.save(&state.settings_path)
+}
+
+/// Whether QSOXchange is listening for WSJT-X, and what it last heard.
+#[tauri::command]
+pub fn wsjtx_status(state: State<AppState>) -> crate::wsjtx::WsjtxStatus {
+    state.wsjtx.status()
 }
 
 /// A new log in the open database, opened.
@@ -1207,6 +1320,8 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
             .map(|(qso, result)| QsoRow {
                 country: log.def.general.then(|| country_of(&cty, qso)).flatten(),
                 confirmed: confirmed(qso),
+                clublog_sent: clublog::was_sent(qso),
+                qrz_sent: crate::qrz::was_sent(qso),
                 qtc: qtc_view(qso),
                 qso: qso.clone(),
                 result,
@@ -1273,9 +1388,18 @@ pub fn log_qso_inner(
             let text = adif::render(&log.def, &log.setup, std::slice::from_ref(&q), &state.cty.guard(), VERSION);
             let record = text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string();
             let call = q.call.clone();
+            let (log_id, id) = (log.log_id, q.id);
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = clublog::send_qso(&clublog, &record).await {
-                    let _ = app.emit(CLUBLOG_ERROR_EVENT, format!("{call} not sent to Club Log: {e}"));
+                match clublog::send_qso(&clublog, &record).await {
+                    Ok(()) => {
+                        let state = app.state::<AppState>();
+                        if mark_clublog_sent(&state, log_id, &[id]).is_ok() {
+                            let _ = app.emit(CLUBLOG_SENT_EVENT, vec![id]);
+                        }
+                    }
+                    Err(e) => {
+                        let _ = app.emit(CLUBLOG_ERROR_EVENT, format!("{call} not sent to Club Log: {e}"));
+                    }
                 }
             });
         }
@@ -1307,6 +1431,8 @@ pub fn log_qso_inner(
             return Ok(Logged::Row {
                 row: Box::new(QsoRow {
                     confirmed: confirmed(&q),
+                    clublog_sent: clublog::was_sent(&q),
+                    qrz_sent: crate::qrz::was_sent(&q),
                     qtc: qtc_view(&q),
                     qso: q,
                     result: QsoResult::default(),
@@ -1443,6 +1569,8 @@ fn scored_changes(
         .filter(|(q, r)| Some(q.id) == edited || before.get(&q.id) != Some(*r))
         .map(|(q, r)| QsoRow {
             confirmed: confirmed(q),
+            clublog_sent: clublog::was_sent(q),
+            qrz_sent: crate::qrz::was_sent(q),
             qtc: qtc_view(q),
             qso: q.clone(),
             result: r.clone(),
@@ -1513,6 +1641,35 @@ pub fn cabrillo_text(state: State<AppState>) -> CmdResult<String> {
     })
 }
 
+/// What's happened to the connections lately (cluster, RBN, PSK Reporter, chat), oldest first.
+#[tauri::command]
+pub fn connection_log() -> Vec<crate::netlog::Entry> {
+    crate::netlog::entries()
+}
+
+/// Note what happened to a connection the page makes itself (the chat).
+#[tauri::command]
+pub fn connection_log_note(service: String, ok: bool, text: String) -> CmdResult<()> {
+    if service != "chat" {
+        return Err(format!("Not a connection the page makes: {service}"));
+    }
+    crate::netlog::note(&service, ok, text);
+    Ok(())
+}
+
+/// What the Cabrillo check finds in the open log: errors to fix before sending it, and
+/// warnings worth a look.
+#[tauri::command(async)]
+pub fn cabrillo_check(state: State<AppState>) -> CmdResult<Vec<cabrillo::Finding>> {
+    with_log(&state, |log| {
+        if log.def.general {
+            return Err("General logs have no contest entry to export".into());
+        }
+        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &state.cty.guard());
+        Ok(cabrillo::check(&log.def, &log.setup, &log.qsos, &eval.results))
+    })
+}
+
 #[tauri::command(async)]
 pub fn export_cabrillo(state: State<AppState>, path: String) -> CmdResult<()> {
     let text = cabrillo_text(state)?;
@@ -1540,13 +1697,76 @@ pub fn export_adif(
     Ok(n)
 }
 
-/// Send the whole log to Club Log.
+/// Mark contacts (`ids`, in log `log_id` if it's still the open one) as sent to Club Log.
+fn mark_clublog_sent(state: &AppState, log_id: i64, ids: &[i64]) -> CmdResult<()> {
+    mark_online(state, log_id, ids, clublog::was_sent, clublog::mark_sent)
+}
+
+/// Mark contacts (`ids`, in log `log_id` if it's still the open one) as sent to an online log.
+fn mark_online(state: &AppState, log_id: i64, ids: &[i64], was_sent: fn(&Qso) -> bool, mark_sent: fn(&mut Qso)) -> CmdResult<()> {
+    with_log(state, |log| {
+        if log.log_id != log_id {
+            return Err("Another log is open now".into());
+        }
+        let wanted: std::collections::HashSet<i64> = ids.iter().copied().collect();
+        let mut changed = Vec::new();
+        for q in log.qsos.iter_mut().filter(|q| wanted.contains(&q.id) && !was_sent(q)) {
+            mark_sent(q);
+            changed.push(q.clone());
+        }
+        if !changed.is_empty() {
+            log.store.update_all(&changed)?;
+            log.changed();
+        }
+        Ok(())
+    })
+}
+
+#[derive(Serialize)]
+pub struct ClubLogUpload {
+    message: String,
+    view: LogView,
+}
+
+/// Send the log's contacts that aren't on Club Log yet (or, with `all`, every one) to Club Log,
+/// and mark them sent. Sending ones it has again can make copies there: Club Log only skips a
+/// contact whose time matches to the second, and some programs round times to the minute.
 #[tauri::command]
-pub async fn clublog_upload(state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<String> {
-    let text = with_log(&state, |log| {
-        Ok(adif::render(&log.def, &log.setup, &log.qsos, &state.cty.guard(), VERSION))
+pub async fn clublog_upload(
+    state: State<'_, AppState>,
+    config: ClubLogConfig,
+    all: Option<bool>,
+    ids: Option<Vec<i64>>,
+) -> CmdResult<ClubLogUpload> {
+    let all = all.unwrap_or(false);
+    // Contacts chosen in the log go whether or not they're marked: Club Log skips ones it has to the second.
+    let chosen: Option<std::collections::HashSet<i64>> = ids.map(|v| v.into_iter().collect());
+    let (text, log_id, ids) = with_log(&state, |log| {
+        let qsos: Vec<Qso> = log
+            .qsos
+            .iter()
+            .filter(|q| match &chosen {
+                Some(c) => c.contains(&q.id),
+                None => all || !clublog::was_sent(q),
+            })
+            .cloned()
+            .collect();
+        let ids: Vec<i64> = qsos.iter().map(|q| q.id).collect();
+        Ok((adif::render(&log.def, &log.setup, &qsos, &state.cty.guard(), VERSION), log.log_id, ids))
     })?;
-    clublog::send_log(&config, text).await
+    if ids.is_empty() {
+        return Err("Every contact in this log is already on Club Log (marked C): there's nothing new to send".into());
+    }
+    let sent = clublog::send_log(&config, text).await?;
+    let n = ids.len();
+    let message = if all || chosen.is_some() {
+        format!("Sent {} {n} {}. {sent}", if all { "all" } else { "the" }, if n == 1 { "contact" } else { "contacts" })
+    } else {
+        format!("Sent {n} {} not yet on Club Log. {sent}", if n == 1 { "contact" } else { "contacts" })
+    };
+    let _ = mark_clublog_sent(&state, log_id, &ids);
+    let view = with_log(&state, |log| Ok(view(log, &state.cty.guard())))?;
+    Ok(ClubLogUpload { message, view })
 }
 
 /// Check a Club Log token, and that the callsign is on its account.
@@ -1584,6 +1804,10 @@ pub fn import_adif(
             }
         }
         log.store.insert_all(&mut qsos)?;
+        // Older contacts may have been confirmed before the last LoTW fetch: fetch them all next time.
+        if !qsos.is_empty() {
+            log.store.set_note(LOTW_SINCE, "")?;
+        }
         log.qsos.extend(qsos);
         log.qsos.sort_by_key(|q| (q.time, q.id));
         log.changed();
@@ -1677,6 +1901,14 @@ pub fn keyer_play(app: AppHandle, state: State<AppState>, file: String) -> CmdRe
     let path = keyer::resolve(&state.voice_dir, &file);
     state.keyer.play(app, state.rig.clone(), cfg, path);
     Ok(())
+}
+
+/// Send a CW message (its macros filled in) through the radio's keyer or a WinKeyer.
+/// `id` names the key, e.g. "cw-run-F1", for the status.
+#[tauri::command]
+pub fn keyer_send_cw(app: AppHandle, state: State<AppState>, id: String, text: String) {
+    let cfg = state.settings.guard().keyer.cw.clone();
+    state.keyer.send_cw(app, state.rig.clone(), cfg, id, text);
 }
 
 /// Stop playing (unkeying the radio) or recording.
@@ -1968,6 +2200,12 @@ pub async fn conditions_download(state: State<'_, AppState>) -> CmdResult<Condit
     Ok(conditions_status(state))
 }
 
+/// NOAA's aurora forecast for the world map, fetched at most every ten minutes.
+#[tauri::command]
+pub async fn aurora() -> CmdResult<crate::aurora::Aurora> {
+    crate::aurora::latest(&qrz_agent()).await
+}
+
 pub fn qrz_agent() -> String {
     format!("QSOXchange/{VERSION}")
 }
@@ -1978,11 +2216,210 @@ pub async fn qrz_test(state: State<'_, AppState>, config: QrzConfig) -> CmdResul
     state.qrz.test(&config, &qrz_agent()).await
 }
 
-/// Mark the contacts the QRZ Logbook confirms (QRZ, LoTW or card) as confirmed.
+/// Mark every contact in the QRZ Logbook as in it (Q), and the ones it confirms (QRZ, LoTW
+/// or card) as confirmed.
 #[tauri::command]
 pub async fn qrz_sync(state: State<'_, AppState>, key: String) -> CmdResult<SyncResult> {
-    let records = crate::qrz::fetch_confirmed(&key, &qrz_agent()).await?;
+    let records = crate::qrz::fetch_log(&key, &qrz_agent()).await?;
     merge_confirmations(&state, &records)
+}
+
+/// The most contacts sent to the QRZ Logbook in one go: its API takes them one at a time.
+const QRZ_BATCH: usize = 500;
+
+#[derive(Serialize)]
+pub struct QrzUpload {
+    message: String,
+    view: LogView,
+}
+
+/// Send the open log's contacts not yet in the QRZ Logbook (up to `QRZ_BATCH` of them, oldest
+/// first), and mark the ones it took or already had.
+#[tauri::command]
+pub async fn qrz_upload(app: AppHandle, state: State<'_, AppState>, key: String, ids: Option<Vec<i64>>) -> CmdResult<QrzUpload> {
+    if key.trim().is_empty() {
+        return Err("Enter your QRZ Logbook API key".into());
+    }
+    // Contacts chosen in the log go whether or not they're marked: ones the logbook has come back as duplicates.
+    let chosen: Option<std::collections::HashSet<i64>> = ids.map(|v| v.into_iter().collect());
+    let (log_id, records, waiting) = with_log(&state, |log| {
+        let cty = state.cty.guard();
+        let unsent: Vec<&Qso> = log
+            .qsos
+            .iter()
+            .filter(|q| !q.details.adif.contains_key("APP_QSOX_QTC_SERIES"))
+            .filter(|q| match &chosen {
+                Some(c) => c.contains(&q.id),
+                None => !crate::qrz::was_sent(q),
+            })
+            .collect();
+        let records: Vec<(i64, String)> = unsent
+            .iter()
+            .take(QRZ_BATCH)
+            .map(|q| {
+                let text = adif::render(&log.def, &log.setup, std::slice::from_ref(*q), &cty, VERSION);
+                (q.id, text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string())
+            })
+            .collect();
+        Ok((log.log_id, records, unsent.len()))
+    })?;
+    if records.is_empty() {
+        return Err("Every contact in this log is already in your QRZ Logbook (marked Q): there's nothing new to send".into());
+    }
+    let client = reqwest::Client::new();
+    let agent = qrz_agent();
+    let (mut added, mut already, mut refused) = (0, 0, 0);
+    let mut first_refusal = String::new();
+    let mut done = Vec::new();
+    let mut stopped = None;
+    for (k, (id, record)) in records.iter().enumerate() {
+        let _ = app.emit(UPLOAD_PROGRESS_EVENT, (k, records.len()));
+        match crate::qrz::insert(&client, &key, &agent, record).await {
+            Ok(crate::qrz::Inserted::Added) => {
+                added += 1;
+                done.push(*id);
+            }
+            Ok(crate::qrz::Inserted::Already) => {
+                already += 1;
+                done.push(*id);
+            }
+            Ok(crate::qrz::Inserted::Refused(why)) => {
+                refused += 1;
+                if first_refusal.is_empty() {
+                    first_refusal = why;
+                }
+            }
+            Err(e) => {
+                stopped = Some(e);
+                break;
+            }
+        }
+    }
+    let _ = mark_online(&state, log_id, &done, crate::qrz::was_sent, crate::qrz::mark_sent);
+    // Stopped before any went: say why, as an error.
+    if let Some(e) = &stopped
+        && done.is_empty()
+        && refused == 0
+    {
+        return Err(e.clone());
+    }
+    let mut message = format!("Sent {} to the QRZ Logbook: {added} added", added + already + refused);
+    if already > 0 {
+        message.push_str(&format!(", {already} it already had"));
+    }
+    if refused > 0 {
+        message.push_str(&format!(", {refused} it refused (first: {first_refusal})"));
+    }
+    message.push('.');
+    if let Some(e) = stopped {
+        message.push_str(&format!(" Stopped: {e}."));
+    }
+    let left = waiting - done.len();
+    if left > 0 {
+        message.push_str(&if chosen.is_some() {
+            format!(" {left} still to send: upload them again.")
+        } else {
+            format!(" {left} still to send: click Upload new contacts again.")
+        });
+    }
+    let view = with_log(&state, |log| Ok(view(log, &state.cty.guard())))?;
+    Ok(QrzUpload { message, view })
+}
+
+/// Where TQSL is, from `path` (settings being edited) or the usual places.
+#[tauri::command]
+pub fn lotw_tqsl(path: String) -> Option<String> {
+    crate::lotw::find_tqsl(&path).map(|p| p.display().to_string())
+}
+
+/// Where the last LoTW fetch for a log got to, kept with the log.
+const LOTW_SINCE: &str = "lotw_since";
+
+/// Mark the contacts LoTW has confirmed as confirmed, logging in with `config` (which may not
+/// be saved yet): those confirmed since the last fetch for this log, or with `all` every one.
+#[tauri::command]
+pub async fn lotw_sync(state: State<'_, AppState>, config: crate::lotw::LotwConfig, all: Option<bool>) -> CmdResult<SyncResult> {
+    let login = match config.callsign.trim() {
+        "" => state.settings.guard().station.callsign.clone(),
+        c => c.to_string(),
+    };
+    let (log_id, since) = with_log(&state, |log| {
+        let since = if all.unwrap_or(false) { None } else { log.store.note(LOTW_SINCE)?.filter(|s| !s.is_empty()) };
+        Ok((log.log_id, since))
+    })?;
+    let (records, next) = crate::lotw::fetch_confirmations(&login, &config.password, &qrz_agent(), since.as_deref()).await?;
+    let mut result = merge_confirmations(&state, &records)?;
+    result.summary.since = since.clone().unwrap_or_default();
+    // Next time, from the newest confirmation in this report (or where this one started).
+    if let Some(next) = next.or(since) {
+        with_log(&state, |log| if log.log_id == log_id { log.store.set_note(LOTW_SINCE, &next) } else { Ok(()) })?;
+    }
+    Ok(result)
+}
+
+#[derive(Serialize)]
+pub struct LotwUpload {
+    /// Contacts sent to TQSL.
+    pub sent: usize,
+    pub message: String,
+    pub view: LogView,
+}
+
+/// Sign the open log's contacts not yet sent to LoTW with TQSL, upload them, and mark them sent.
+#[tauri::command]
+pub async fn lotw_upload(state: State<'_, AppState>, config: crate::lotw::LotwConfig, ids: Option<Vec<i64>>) -> CmdResult<LotwUpload> {
+    // Contacts chosen in the log go whether or not they're marked: TQSL skips ones LoTW already has.
+    let chosen: Option<std::collections::HashSet<i64>> = ids.map(|v| v.into_iter().collect());
+    let tqsl = crate::lotw::find_tqsl(&config.tqsl_path)
+        .ok_or("TQSL isn't installed (or isn't where Settings › LoTW says): install it from lotw.arrl.org")?;
+    // What to send, written where TQSL can read it.
+    let file = state.config_dir.join("lotw-upload.adi");
+    let (log_id, ids) = with_log(&state, |log| {
+        let qsos: Vec<Qso> = log
+            .qsos
+            .iter()
+            .filter(|q| !q.details.adif.contains_key("APP_QSOX_QTC_SERIES"))
+            .filter(|q| match &chosen {
+                Some(c) => c.contains(&q.id),
+                None => q.details.lotw_sent != "Y",
+            })
+            .cloned()
+            .collect();
+        if qsos.is_empty() {
+            return Ok((log.log_id, Vec::new()));
+        }
+        let text = adif::render(&log.def, &log.setup, &qsos, &state.cty.guard(), VERSION);
+        std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok((log.log_id, qsos.iter().map(|q| q.id).collect::<Vec<_>>()))
+    })?;
+    if ids.is_empty() {
+        let view = with_log(&state, |log| Ok(view(log, &state.cty.guard())))?;
+        let message = if chosen.is_some() { "None of those can go to LoTW (a QTC isn't a contact)." } else { "Every contact in this log has been sent to LoTW already." };
+        return Ok(LotwUpload { sent: 0, message: message.into(), view });
+    }
+    let said = crate::lotw::upload(&tqsl, &config.station_location, &file).await;
+    let _ = std::fs::remove_file(&file);
+    let said = said?;
+    // Marked sent in the log they came from, if it's still the open one.
+    with_log(&state, |log| {
+        if log.log_id == log_id {
+            let wanted: std::collections::HashSet<i64> = ids.iter().copied().collect();
+            let mut changed = Vec::new();
+            for q in log.qsos.iter_mut().filter(|q| wanted.contains(&q.id)) {
+                q.details.lotw_sent = "Y".into();
+                q.details.adif.insert("LOTW_QSLSDATE".into(), Utc::now().format("%Y%m%d").to_string());
+                changed.push(q.clone());
+            }
+            log.store.update_all(&changed)?;
+            log.changed();
+        }
+        let n = ids.len();
+        Ok(LotwUpload {
+            sent: n,
+            message: format!("{n} contact{} {said}.", if n == 1 { "" } else { "s" }),
+            view: view(log, &state.cty.guard()),
+        })
+    })
 }
 
 /// Mark the contacts an ADIF file confirms (e.g. lotwreport.adi, or a log
@@ -2017,6 +2454,12 @@ fn merge_confirmations(state: &AppState, records: &[import::Record]) -> CmdResul
 
 /// Where a call's country is, from the country file: the fallback when QRZ.com
 /// gives no coordinates for a station.
+/// Every current DXCC entity, for the DXCC award's list.
+#[tauri::command]
+pub fn dxcc_entities(state: State<AppState>) -> Vec<crate::dxcc::EntityInfo> {
+    state.cty.guard().entities()
+}
+
 /// Where every country is, as (DXCC number, latitude, longitude): what the world map draws spots and contacts at.
 #[tauri::command]
 pub fn dxcc_coords(state: State<AppState>) -> Vec<(u32, f64, f64)> {
@@ -2031,6 +2474,46 @@ pub fn save_png(path: String, data: Vec<u8>) -> CmdResult<()> {
         return Err("That isn't a PNG picture".into());
     }
     std::fs::write(&path, data).map_err(|e| format!("Couldn't save {path}: {e}"))
+}
+
+/// Write a video the window recorded (the log time-lapse) to a file the user chose. The bytes come as
+/// the request's raw body, not JSON (a video is megabytes), with the path, percent-encoded, in a `path`
+/// header. Only a WebM, to a path ending in .webm.
+#[tauri::command]
+pub fn save_video(request: tauri::ipc::Request<'_>) -> CmdResult<()> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("No video came with the request".into());
+    };
+    let path = request
+        .headers()
+        .get("path")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .ok_or("No file name came with the video")?;
+    const EBML: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
+    if !path.to_ascii_lowercase().ends_with(".webm") || !data.starts_with(&EBML) {
+        return Err("That isn't a WebM video".into());
+    }
+    std::fs::write(&path, data).map_err(|e| format!("Couldn't save {path}: {e}"))
+}
+
+/// Undo encodeURIComponent: %XX bytes back, then read as UTF-8.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Where each of these calls' countries is, as (latitude, longitude), for the map of your log; none for one that isn't known.
@@ -2348,6 +2831,15 @@ mod tests {
         // The QTCs score as points, and aren't contacts.
         let e = log.evaluation(&cty).clone();
         assert_eq!((e.score.qsos, e.score.qtcs), (5, 2));
+    }
+
+    #[test]
+    fn decodes_a_percent_encoded_path() {
+        assert_eq!(percent_decode("C%3A%5CUsers%5Ce%5CVideos%5Clog.webm"), r"C:\Users\e\Videos\log.webm");
+        // Non-ASCII, as encodeURIComponent writes it (UTF-8 bytes).
+        assert_eq!(percent_decode("caf%C3%A9.webm"), "café.webm");
+        // A stray % is left as it is.
+        assert_eq!(percent_decode("100%.webm"), "100%.webm");
     }
 
     #[test]

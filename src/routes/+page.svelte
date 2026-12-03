@@ -7,6 +7,7 @@
     applyChange,
     emptyStation,
     errorText,
+    modeClass,
     formatFreq,
     pad,
     dayBound,
@@ -23,10 +24,14 @@
     OPEN_SETTINGS_EVENT,
     USE_SPOT_EVENT,
     CLUBLOG_ERROR_EVENT,
+    CLUBLOG_SENT_EVENT,
+    UPLOAD_PROGRESS_EVENT,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
     HEARD_REPORTS_EVENT,
     HEARD_STATUS_EVENT,
+    WSJTX_QSO_EVENT,
+    type WsjtxQso,
     type HeardReport,
     type HeardStatus,
     type Changed,
@@ -47,23 +52,34 @@
     type DatabaseState,
     type ClusterStatus,
     type Spot,
+    type CabrilloFinding,
   } from "$lib/api";
   import EntryLine from "$lib/components/EntryLine.svelte";
+  import BandSpectrum from "$lib/components/BandSpectrum.svelte";
+  import { PLANS } from "$lib/bandplan";
   import LogTable from "$lib/components/LogTable.svelte";
-  import ScorePanel, { PANEL_TITLES, type PanelId } from "$lib/components/ScorePanel.svelte";
+  import ScorePanel, { PANEL_TITLES, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
   import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { emit } from "@tauri-apps/api/event";
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
   import type { SettingsSection } from "$lib/components/LookupSettings.svelte";
   import MoveDialog from "$lib/components/MoveDialog.svelte";
+  import NewOneBanner, { MILESTONES, type Celebration } from "$lib/components/NewOneBanner.svelte";
+  import TimelapseDialog from "$lib/components/TimelapseDialog.svelte";
+  import YearReviewDialog from "$lib/components/YearReviewDialog.svelte";
+  import DxccAwardDialog from "$lib/components/DxccAwardDialog.svelte";
+  import BandOpeningsDialog from "$lib/components/BandOpeningsDialog.svelte";
+  import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
   import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
   import CabrilloDialog from "$lib/components/CabrilloDialog.svelte";
   import AboutDialog from "$lib/components/AboutDialog.svelte";
+  import WelcomeWizard from "$lib/components/WelcomeWizard.svelte";
   import { setHue, setTheme, theme } from "$lib/theme.svelte";
   import AdifDialog from "$lib/components/AdifDialog.svelte";
   import Brand from "$lib/components/Brand.svelte";
+  import WindowControls from "$lib/components/WindowControls.svelte";
   import Clock from "$lib/components/Clock.svelte";
   import LogChooser from "$lib/components/LogChooser.svelte";
   import Modal from "$lib/components/Modal.svelte";
@@ -74,6 +90,7 @@
   import { handlers as remoteHandlers, leave as leaveRemote, remote } from "$lib/remote.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { spotAllowed } from "$lib/spotfilter";
+  import { checkForUpdate, installUpdate, updates } from "$lib/updates.svelte";
 
   /** The operator's database and the logs in it: the start screen and the chooser show these. */
   let database = $state<DatabaseState | null>(null);
@@ -116,15 +133,45 @@
   let rigDialog = $state(false);
   let keyerDialog = $state(false);
   let aboutDialog = $state(false);
+  /** The first-launch setup guide (or run again from About). */
+  let welcomeWizard = $state(false);
   let editRow = $state<QsoRow | null>(null);
   let cabrillo = $state<string | null>(null);
+  /** What the Cabrillo check found in the log being exported. */
+  let cabrilloFindings = $state<CabrilloFinding[]>([]);
   let adifDialog = $state<{ kind: "import" | "export"; file?: string } | null>(null);
   /** Dates the log is shown between, in general logs. */
   let range = $state<DateRange>({ from: "", to: "" });
 
   let entry: EntryLine | undefined = $state();
+  /** The title bar's drop-downs: which is open, and where it hangs (under its button). */
+  let menuOpen = $state<"log" | "share" | null>(null);
+  let menuAt = $state({ x: 0, y: 0 });
+  function toggleMenu(which: "log" | "share", e: MouseEvent) {
+    if (menuOpen === which) {
+      menuOpen = null;
+      return;
+    }
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menuAt = { x: Math.min(r.left, innerWidth - 240), y: r.bottom + 4 };
+    menuOpen = which;
+  }
+  /** A menu item: close the menu, then do it. */
+  function menuDo(f: () => unknown) {
+    menuOpen = null;
+    f();
+  }
 
-  let worked = $derived(new Set(view?.qsos.map((q) => q.call) ?? []));
+  /** The DXCC award's progress, opened from the DXCC tile. */
+  let awardOpen = $state(false);
+  /** The log replayed on a world map, from the DXCC tile. */
+  let timelapseOpen = $state(false);
+  /** The year in review, from the DXCC tile. */
+  let yearOpen = $state(false);
+  /** The chart of when the bands open, from the By band tile. */
+  let openingsOpen = $state(false);
+
+  let worked = $derived(view ? logIndex(view.qsos).calls : new Set<string>());
   let general = $derived(!!view?.contest.general);
   let rangeRows = $derived.by(() => {
     if (!view || !general) return [];
@@ -135,6 +182,7 @@
   function say(text: string, isError = false) {
     notice = text;
     noticeIsError = isError;
+    noticeAt = now = Date.now();
   }
 
   /** The station being looked up, from a right-click on a spot. */
@@ -178,22 +226,59 @@
   const dxpedAlerted = new Map<string, number>();
   const DXPED_REALERT_MS = 30 * 60_000;
 
-  /** Say when a DXpedition to a country, or on a band, not yet in the log is spotted. */
+  /** DXpeditions spotted in the last half hour, the latest spot of each: the toolbar's notice
+   * goes round them in turn when it has nothing else to say. Needed ones come first. */
+  type DxTick = { spot: Spot; need: "country" | "band" | null };
+  let dxTicker = $state<DxTick[]>([]);
+  let tickerIndex = $state(0);
+  const DXPED_SHOW_MS = 30 * 60_000;
+  /** How long a message holds the notice before the DXpeditions come back. */
+  const NOTICE_MS = 12_000;
+  const NOTICE_ERROR_MS = 30_000;
+  let noticeAt = $state(0);
+  let now = $state(Date.now());
+  let showNotice = $derived(!!notice && now - noticeAt < (noticeIsError ? NOTICE_ERROR_MS : NOTICE_MS));
+  let dxTick = $derived(dxTicker.length ? dxTicker[tickerIndex % dxTicker.length] : null);
+
+  /** Keep the DXpedition list for the notice: add (or refresh) a DXpedition when it's spotted, and
+   * bring one to a country, or on a band, not yet in the log to the front at once. */
   function alertDxpedition(s: Spot) {
-    const d = s.dxpedition;
-    if (!d || !view?.contest.general || s.dxcc == null) return;
+    if (!s.dxpedition) return;
     if (settings && !spotAllowed(s, settings.cluster, myCall())) return;
-    const country = !view.qsos.some((q) => q.dxcc === s.dxcc);
-    const band = !country && !!s.band && !view.qsos.some((q) => q.dxcc === s.dxcc && q.band === s.band);
-    if (!country && !band) return;
+    let need: DxTick["need"] = null;
+    if (view?.contest.general && s.dxcc != null) {
+      const ix = logIndex(view.qsos);
+      if (!ix.dxcc.has(s.dxcc)) need = "country";
+      else if (s.band && !ix.dxccBand.has(`${s.dxcc}|${s.band}`)) need = "band";
+    }
+    const rest = dxTicker.filter((t) => t.spot.call !== s.call);
+    const item = { spot: s, need };
+    dxTicker = need ? [item, ...rest.filter((t) => t.need), ...rest.filter((t) => !t.need)] : [...rest, item];
+    if (!need) return;
     const k = `${s.call}|${s.band}`;
     if (Date.now() - (dxpedAlerted.get(k) ?? 0) < DXPED_REALERT_MS) return;
     dxpedAlerted.set(k, Date.now());
-    say(
-      `DXpedition ${s.call} (${d.entity}) on ${s.freq_khz.toFixed(1)} ${s.band ?? ""}: ` +
-        (country ? "a new country" : `new on ${s.band}`),
-    );
+    // Newly needed: shown now, over any message.
+    tickerIndex = 0;
+    noticeAt = 0;
   }
+
+  /** Every few seconds: drop DXpeditions not spotted lately, and show the next. */
+  function turnTicker() {
+    now = Date.now();
+    const cutoff = now - DXPED_SHOW_MS;
+    const kept = dxTicker.filter((t) => new Date(t.spot.time).getTime() >= cutoff);
+    if (kept.length !== dxTicker.length) dxTicker = kept;
+    if (!showNotice && dxTicker.length > 1) tickerIndex = (tickerIndex + 1) % dxTicker.length;
+  }
+
+  function tickText(t: DxTick): string {
+    const s = t.spot;
+    const need = t.need === "country" ? " · NEW COUNTRY" : t.need === "band" ? ` · NEW ON ${s.band}` : "";
+    return `${s.call} ${s.dxpedition?.entity ?? ""} · ${s.freq_khz.toFixed(1)} ${s.band ?? ""} at ${hhmmUtc(s.time)}${need}`;
+  }
+
+  const hhmmUtc = (iso: string) => new Date(iso).toISOString().slice(11, 16) + "Z";
 
   /** Show `v`. `change`, when it's all that changed (a contact logged, edited or deleted), goes to
    * popped-out windows in place of the whole log, which they'd otherwise fetch again each time. */
@@ -239,6 +324,14 @@
     const place = check?.place ?? null;
     if (popped.includes("map")) emit(TYPED_PLACE_EVENT, place).catch(() => {});
   });
+
+  /** Mission control: a dashboard in a window of its own, for a second screen or a projector. */
+  async function openMission() {
+    const open = await WebviewWindow.getByLabel("panel-mission");
+    if (open) return open.setFocus();
+    const win = new WebviewWindow("panel-mission", { url: "index.html?panel=mission", title: "QSOXchange · Mission control", width: 1500, height: 900 });
+    win.once("tauri://error", (e) => say(`Couldn't open mission control: ${e.payload}`, true));
+  }
 
   async function popOut(id: PanelId) {
     const label = `panel-${id}`;
@@ -333,6 +426,13 @@
     const unlistenHeard = listen<HeardReport[]>(HEARD_REPORTS_EVENT, (e) => (heard = [...heard, ...e.payload].slice(-5000)));
     const unlistenHeardStatus = listen<HeardStatus>(HEARD_STATUS_EVENT, (e) => (heardStatus = e.payload));
     const unlistenClubLog = listen<string>(CLUBLOG_ERROR_EVENT, (e) => say(e.payload, true));
+    // A contact sent to Club Log as it was logged: mark it in the log.
+    const unlistenClubLogSent = listen<number[]>(CLUBLOG_SENT_EVENT, (e) => {
+      if (!view) return;
+      const sent = new Set(e.payload);
+      if (!view.qsos.some((r) => sent.has(r.id))) return;
+      setView({ ...view, qsos: view.qsos.map((r) => (sent.has(r.id) ? { ...r, clublog_sent: true } : r)) });
+    });
     const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
     const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
     const unlistenLookup = listen<Spot>(LOOKUP_SPOT_EVENT, (e) => (lookupSpot = e.payload));
@@ -343,6 +443,8 @@
       if (view) setView(applyChange(view, change), change);
     });
     const unlistenOnline = listen<string[]>(SHARED_ONLINE_EVENT, (e) => (sharedOperators = e.payload));
+    const unlistenWsjtx = listen<WsjtxQso>(WSJTX_QSO_EVENT, (e) => logWsjtx(e.payload));
+    const ticker = setInterval(turnTicker, 6000);
     api.shareStatus().then((s) => (sharedOperators = s.operators)).catch(() => {});
     // Joined to another computer's log: its changes arrive here.
     remoteHandlers.changed = (raw) => {
@@ -368,35 +470,57 @@
     };
     (async () => {
       try {
-        const list = await api.listContests();
+        // All asked for at once: none waits on another.
+        const [list, loaded, ver, rigNow, clusterNow, spotsNow, heardNow, heardStatusNow, db, current, handed] = await Promise.all([
+          api.listContests(),
+          api.getSettings(),
+          api.appVersion(),
+          api.rigStatus(),
+          api.clusterStatus(),
+          api.clusterSpots(),
+          api.heardReports(),
+          api.heardStatus(),
+          api.databaseStatus(),
+          api.getLog(),
+          api.takePendingOpen(),
+        ]);
         contests = list.contests;
         contestErrors = list.errors;
-        settings = await api.getSettings();
-        version = await api.appVersion();
-        rig = await api.rigStatus();
-        clusterStatus = await api.clusterStatus();
-        spots = await api.clusterSpots();
-        heard = await api.heardReports();
-        heardStatus = await api.heardStatus();
+        settings = loaded;
+        // A new install: the setup guide first.
+        if (!settings.welcome_done) welcomeWizard = true;
+        version = ver;
+        rig = rigNow;
+        clusterStatus = clusterNow;
+        spots = spotsNow;
+        heard = heardNow;
+        heardStatus = heardStatusNow;
         // Spots of your call from before the app opened show in the info tile, without an alert.
         ownSpots = spots.filter((o) => isMyCall(o.call, myCall())).slice(-50);
-        database = await api.databaseStatus();
-        const current = await api.getLog();
-        const handed = await api.takePendingOpen();
+        database = db;
         if (handed) {
           // A file double-clicked to start QSOXchange comes first.
           await openPath(handed);
         } else if (current) {
           setView(current);
+        } else if (database?.last_path && !navigator.userAgent.includes("Mac")) {
+          // Straight back to work: the database used last time, and its most recently used log.
+          // Not on macOS, which asks before an app touches Documents: there that happens
+          // when you choose, on the start screen.
+          await openDatabase(database.last_path, false);
+          const last = database?.path ? database.logs[0] : undefined;
+          if (last) await openLogById(last.id);
         }
-        // Otherwise the start screen: the database, then the log in it, are chosen
-        // there, not opened here. They're usually in Documents, and macOS asks
-        // before an app touches that folder, which should happen when you choose.
         refocus();
       } catch (e) {
         say(errorText(e), true);
       }
       refreshLookupFiles();
+      // DXpeditions spotted before the app opened, for the notice (no older than it shows).
+      const recent = Date.now() - DXPED_SHOW_MS;
+      for (const s of spots) if (s.dxpedition && new Date(s.time).getTime() >= recent) alertDxpedition(s);
+      // A little after starting, so it doesn't hold anything up.
+      if (settings?.check_updates) setTimeout(() => checkForUpdate(true), 8000);
     })();
     return () => {
       unlisten.then((f) => f());
@@ -404,6 +528,7 @@
       unlistenSpots.then((f) => f());
       unlistenCluster.then((f) => f());
       unlistenClubLog.then((f) => f());
+      unlistenClubLogSent.then((f) => f());
       unlistenHeard.then((f) => f());
       unlistenHeardStatus.then((f) => f());
       unlistenUseSpot.then((f) => f());
@@ -412,6 +537,8 @@
       unlistenSettings.then((f) => f());
       unlistenShared.then((f) => f());
       unlistenOnline.then((f) => f());
+      unlistenWsjtx.then((f) => f());
+      clearInterval(ticker);
       remoteHandlers.changed = remoteHandlers.reload = remoteHandlers.closed = remoteHandlers.lost = undefined;
     };
   });
@@ -679,7 +806,42 @@
     say(`Open or create your database, and ${fileName(path)} will be imported into it`);
   }
 
+  /** A new country, band or mode just logged, being celebrated. */
+  let celebration = $state<Celebration | null>(null);
+  /** The last celebration's country, for the map's burst: a new object each time, so the map knows it's new. */
+  let mapBurst = $state<{ dxcc: number; big: boolean } | null>(null);
+
+  /** Whether `r` is a first with its country, its country on a band, or on a mode (Phone, CW, Data), against `before`. */
+  function celebrate(before: QsoRow[], r: QsoRow) {
+    if (!view?.contest.general || r.dxcc == null || r.qtc) return;
+    const cls = modeClass(r.mode);
+    let country = true;
+    let band = true;
+    let mode = true;
+    for (const q of before) {
+      if (q.dxcc !== r.dxcc) continue;
+      country = false;
+      if (q.band === r.band) band = false;
+      if (modeClass(q.mode) === cls) mode = false;
+      if (!band && !mode) return;
+    }
+    const kind = country ? "country" : band ? "band" : "mode";
+    const total = logIndex(before).dxcc.size + (country ? 1 : 0);
+    celebration = {
+      kind,
+      call: r.call,
+      country: r.country ?? `DXCC ${r.dxcc}`,
+      dxcc: r.dxcc,
+      band: r.band,
+      modeName: { PH: "Phone", CW: "CW", DG: "Data" }[cls],
+      total,
+      milestone: country && MILESTONES.includes(total) ? total : null,
+    };
+    mapBurst = { dxcc: r.dxcc, big: country };
+  }
+
   async function logQso(input: QsoInput) {
+    const before = view?.qsos ?? [];
     const logged = await api.logQso(input);
     if (logged.kind === "view") {
       setView(logged.view);
@@ -690,6 +852,48 @@
           ? { kind: "rows", rows: logged.rows, removed: null, score: logged.score }
           : { kind: "rows", rows: [logged.row], removed: null };
       setView(applyChange(view, change), change);
+      if (logged.kind === "row") celebrate(before, logged.row);
+    }
+  }
+
+  /** A contact WSJT-X (or JTDX) logged: log it here too, as if it had been typed in. */
+  async function logWsjtx(q: WsjtxQso) {
+    const from = q.program || "WSJT-X";
+    if (!view) {
+      say(`${from} logged ${q.call}, but no log is open to log it in`, true);
+      return;
+    }
+    const mode = view.contest.general ? q.mode : q.contest_mode;
+    if (!view.contest.bands.includes(q.band) || !view.contest.modes.includes(mode)) {
+      say(`${from} logged ${q.call} on ${q.band} ${q.mode}, which this log doesn't take`, true);
+      return;
+    }
+    // Already in the log (the same station, band and mode within two minutes): sent twice, or logged by hand.
+    const at = new Date(q.time).getTime();
+    const already = view.qsos.some(
+      (r) => r.call === q.call && r.band === q.band && r.mode === mode && Math.abs(new Date(r.time).getTime() - at) < 120_000,
+    );
+    if (already) return;
+    try {
+      await logQso({
+        time: q.time,
+        call: q.call,
+        band: q.band,
+        mode,
+        freq_khz: q.freq_khz,
+        sent_rst: q.sent_rst,
+        rcvd_rst: q.rcvd_rst,
+        rcvd_nr: q.rcvd_nr,
+        sent_exch: q.sent_exch,
+        rcvd_exch: q.rcvd_exch,
+        rcvd_locator: q.locator,
+        name: q.name,
+        qth: "",
+        comment: q.comment,
+      });
+      say(`Logged ${q.call} from ${from}`);
+    } catch (e) {
+      say(`${from} logged ${q.call}, but it couldn't be logged here: ${errorText(e)}`, true);
     }
   }
 
@@ -753,9 +957,57 @@
     }
   }
 
+  /** An upload from the log under way, or how it went: shown along the top of the log. */
+  let upload = $state<{ text: string; state: "busy" | "ok" | "bad"; done?: number; total?: number } | null>(null);
+  let uploadTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Send contacts chosen in the log to an online log, with this computer's settings for it. */
+  async function uploadRows(rows: QsoRow[], to: "qrz" | "clublog" | "lotw") {
+    if (!settings || !rows.length) return;
+    if (upload?.state === "busy") {
+      say("An upload is already under way: wait for it to finish", true);
+      return;
+    }
+    const ids = rows.map((r) => r.id);
+    const what = rows.length === 1 ? rows[0].call : `${rows.length} contacts`;
+    const name = { qrz: "the QRZ Logbook", clublog: "Club Log", lotw: "LoTW" }[to];
+    clearTimeout(uploadTimer);
+    upload = {
+      text: to === "lotw" ? `Signing ${what} with TQSL and sending them to LoTW…` : `Sending ${what} to ${name}…`,
+      state: "busy",
+      ...(to === "qrz" ? { done: 0, total: Math.min(ids.length, 500) } : {}),
+    };
+    const unlisten = to === "qrz" ? await listen<[number, number]>(UPLOAD_PROGRESS_EVENT, (e) => {
+      if (upload?.state === "busy") upload = { ...upload, done: e.payload[0], total: e.payload[1] };
+    }) : null;
+    try {
+      let r: { message: string; view: LogView };
+      if (to === "qrz") {
+        if (!settings.qrz.logbook_key.trim()) throw new Error("Add your QRZ Logbook API key in Settings › QRZ.com first");
+        r = await api.qrzUpload(settings.qrz.logbook_key, ids);
+      } else if (to === "clublog") {
+        const config = { ...settings.clublog, callsign: settings.clublog.callsign.trim() || myCall() };
+        if (!config.token.trim()) throw new Error("Add your Club Log API token in Settings › Club Log first");
+        r = await api.clublogUpload(config, false, ids);
+      } else {
+        if (!settings.lotw.station_location.trim()) throw new Error("Choose your TQSL Station Location in Settings › LoTW first");
+        r = await api.lotwUpload(settings.lotw, ids);
+      }
+      setView(r.view);
+      upload = { text: r.message, state: "ok" };
+      uploadTimer = setTimeout(() => (upload = null), 12_000);
+    } catch (e) {
+      upload = { text: `${name}: ${errorText(e)}`, state: "bad" };
+    } finally {
+      unlisten?.();
+    }
+  }
+
   async function showCabrillo() {
     try {
-      cabrillo = await api.cabrilloText();
+      const [text, findings] = await Promise.all([api.cabrilloText(), api.cabrilloCheck()]);
+      cabrilloFindings = findings;
+      cabrillo = text;
     } catch (e) {
       say(errorText(e), true);
     }
@@ -839,6 +1091,9 @@
         settings.cluster = lookups.cluster;
         settings.clublog = lookups.clublog;
         settings.chat = lookups.chat;
+        settings.wsjtx = lookups.wsjtx;
+        settings.backup = lookups.backup;
+        settings.lotw = lookups.lotw;
         await api.saveSettings($state.snapshot(settings) as Settings);
         clusterStatus = await api.clusterConnect(lookups.cluster);
         heardStatus = await api.heardStatus();
@@ -863,6 +1118,31 @@
     }
   }
 
+  /** The setup guide is done or skipped: keep what was filled in, and use it now. */
+  async function finishWelcome(next: Settings) {
+    welcomeWizard = false;
+    try {
+      settings = next;
+      await api.saveSettings($state.snapshot(next) as Settings);
+      clusterStatus = await api.clusterConnect(next.cluster);
+      heardStatus = await api.heardStatus();
+      if (next.station.callsign) say(`Welcome, ${next.station.callsign}!`);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+    refocus();
+  }
+
+  async function saveCheckUpdates(on: boolean) {
+    if (!settings) return;
+    try {
+      settings.check_updates = on;
+      await api.saveSettings($state.snapshot(settings) as Settings);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
   async function connectRig(config: Settings["rig"]) {
     try {
       await api.rigConnect(config);
@@ -875,25 +1155,162 @@
   }
   /** Ctrl+Z opens the QTC window in a contest with QTCs (WAE), as it does in N1MM+. */
   function onWindowKeydown(e: KeyboardEvent) {
+    // Esc closes a title-bar menu first.
+    if (menuOpen && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      menuOpen = null;
+      return;
+    }
     const hasQtc = (view?.contest.scoring.qtc_points ?? 0) > 0;
     if (hasQtc && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyZ" && !qtcDialog && !document.querySelector("[role=dialog]")) {
       e.preventDefault();
       qtcDialog = true;
     }
   }
+
+  // ---- The left column's blocks (spectrum, entry line, log): reordered by their grips. ----
+  type LeftBlock = "spectrum" | "entry" | "log";
+  const LEFT_DEFAULT: LeftBlock[] = ["spectrum", "entry", "log"];
+  const LEFT_KEY = "qsoxchange.left.order";
+  function savedLeftOrder(): LeftBlock[] {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LEFT_KEY) ?? "[]");
+      const known = Array.isArray(saved) ? saved.filter((b): b is LeftBlock => LEFT_DEFAULT.includes(b)) : [];
+      return [...new Set([...known, ...LEFT_DEFAULT])];
+    } catch {
+      return [...LEFT_DEFAULT];
+    }
+  }
+  let leftOrder = $state<LeftBlock[]>(savedLeftOrder());
+  /** Changed to draw the side panel afresh, in its first order. */
+  let tilesKey = $state(0);
+
+  /** Both columns back in their first order, and the side panel its first width. */
+  function resetLayout() {
+    try {
+      for (const key of [LEFT_KEY, TILE_ORDER_KEY, SIDE_KEY]) localStorage.removeItem(key);
+    } catch {
+      // Nothing kept to forget.
+    }
+    leftOrder = [...LEFT_DEFAULT];
+    sideWidth = SIDE_MIN;
+    tilesKey++;
+    say("Panels back where they started");
+  }
+  /** The radio's frequency as the entry line follows it, for the spectrum. */
+  let entryFreq = $state<number | null>(null);
+  let leftColumn = $state<HTMLElement>();
+  let leftDragging = $state<LeftBlock | null>(null);
+  let leftDropAt = $state(0);
+  let leftDropY = $state(0);
+
+  /** Drag a left-column block by its grip; a line shows where it will go. */
+  function grabLeft(e: PointerEvent, id: LeftBlock) {
+    if (e.button !== 0 || !leftColumn) return;
+    e.preventDefault();
+    const col = leftColumn;
+    const startY = e.clientY;
+    let moved = false;
+    const shown = () => leftOrder.filter((b) => col.querySelector(`[data-block="${b}"]`));
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientY - startY) < 5) return;
+      moved = true;
+      leftDragging = id;
+      const ids = shown();
+      const rects = ids.map((b) => col.querySelector(`[data-block="${b}"]`)!.getBoundingClientRect());
+      let at = rects.findIndex((r) => ev.clientY < r.top + r.height / 2);
+      if (at < 0) at = rects.length;
+      leftDropAt = at;
+      const top = col.getBoundingClientRect().top;
+      leftDropY = (at < rects.length ? rects[at].top - 6 : rects[rects.length - 1].bottom + 6) - top;
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (moved) {
+        const ids = shown();
+        const before = ids[leftDropAt];
+        if (before !== id) {
+          const rest = leftOrder.filter((b) => b !== id);
+          const last = ids.filter((b) => b !== id).at(-1);
+          const i = before ? rest.indexOf(before) : last ? rest.indexOf(last) + 1 : rest.length;
+          rest.splice(i, 0, id);
+          leftOrder = rest;
+          try {
+            localStorage.setItem(LEFT_KEY, JSON.stringify(leftOrder));
+          } catch {
+            // Not kept: the order lasts until QSOXchange closes.
+          }
+        }
+      }
+      leftDragging = null;
+      refocus();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+
 </script>
 
 <svelte:window onkeydown={onWindowKeydown} />
 
 <div class="app">
-  <header>
-    <div class="title">
+  <!-- The window has no frame: the header is its title bar, dragged by any part that isn't a control. -->
+  <header data-tauri-drag-region>
+    <div class="title" data-tauri-drag-region>
       <Brand />
+      {#if version}<span class="version" data-tauri-drag-region>v{version}</span>{/if}
       {#if view}
         <span class="contest" title="The log's name in your database: {view.name}">{view.name}</span>
         <span class="mono call">{view.setup.station.callsign}</span>
       {/if}
     </div>
+    <nav data-tauri-drag-region aria-label="Menu">
+      <button class="menubtn" class:open={menuOpen === "log"} onclick={(e) => toggleMenu("log", e)} aria-haspopup="menu" aria-expanded={menuOpen === "log"} title="New, open, import and export logs">Log ▾</button>
+      <button class="menubtn" class:open={menuOpen === "share"} onclick={(e) => toggleMenu("share", e)} aria-haspopup="menu" aria-expanded={menuOpen === "share"} title="Share this log with other computers, or join one">{joined ? `Shared with ${remote.hostCall}` : sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share"} ▾</button>
+      <button
+        onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null })}
+        disabled={!settings}
+        title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial"
+        >Settings</button
+      >
+      <button onclick={() => (rigDialog = true)}>Radio…</button>
+      <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
+        >Keyer…</button
+      >
+      <button onclick={() => (aboutDialog = true)}>About</button>
+      <button onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission control</button>
+      {#if updates.available}
+        <button
+          class="update"
+          onclick={installUpdate}
+          disabled={updates.installing}
+          title="Download QSOXchange {updates.available.version}, install it and restart"
+          >{updates.installing
+            ? `Updating${updates.progress != null ? ` ${Math.round(updates.progress * 100)}%` : "…"}`
+            : `Update to ${updates.available.version}`}</button
+        >
+      {/if}
+      {#if showNotice || (notice && !dxTick)}
+        <span class="notice" class:error={noticeIsError} title={notice}>{notice}</span>
+      {:else if dxTick}
+        {#key dxTick.spot.call}
+          <button
+            class="notice ticker"
+            class:need={!!dxTick.need}
+            onclick={() => dxTick && entry?.workSpot(dxTick.spot)}
+            title="DXpedition spotted by {dxTick.spot.spotter}{dxTick.spot.comment ? `: ${dxTick.spot.comment}` : ''}. Click to work it."
+          >
+            <span class="label">DXpedition{dxTicker.length > 1 ? ` ${(tickerIndex % dxTicker.length) + 1}/${dxTicker.length}` : ""}</span>
+            {tickText(dxTick)}
+          </button>
+        {/key}
+      {/if}
+    </nav>
     <div class="readout rig" class:on={rig.connected}>
       <span class="led" title={rig.connected ? "Radio connected" : "No radio"}></span>
       {#if rig.connected && rig.freq_hz == null}
@@ -936,99 +1353,84 @@
         {/if}
       </svg>
     </button>
+    <WindowControls />
   </header>
 
-  <nav>
-    <button onclick={newLog} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log</button>
-    <button onclick={openLog} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log</button>
-    {#if joined}
-      <span class="joined" title="You're logging into {remote.hostCall}'s log. Joined: {remote.operators.join(', ')}">
-        {#if remote.status === "reconnecting"}
-          Lost {remote.hostCall} · rejoining (try {remote.attempt})…
-        {:else}
-          Shared with {remote.hostCall} · you are {remote.you} · {remote.operators.length} on
-        {/if}
-      </span>
-      <button onclick={leaveShared}>Leave</button>
-    {:else}
-      <button onclick={() => (joinDialog = true)} title="Log into a log another computer is sharing, as in a multi-operator station">Join shared log…</button>
-      {#if view}
-        <button onclick={() => (shareDialog = true)} title="Let other computers log into this log">
-          {sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share log…"}
-        </button>
-      {/if}
-    {/if}
-    <button
-      onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null })}
-      disabled={!settings}
-      title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial"
-      >Settings</button
-    >
-    <span class="sep"></span>
-    {#if !general}
-      <button onclick={showCabrillo} disabled={!view || joined} title={joined ? "The host makes the Cabrillo file" : ""}>Cabrillo…</button>
-    {/if}
-    <button onclick={chooseAdifImport} disabled={!view || joined} title={joined ? "The host imports contacts" : "Add contacts from an ADIF file to this log"}>Import ADIF…</button>
-    <button onclick={() => (adifDialog = { kind: "export" })} disabled={!view || joined} title={joined ? "The host exports the log" : ""}>Export ADIF…</button>
-    {#if view && (view.contest.scoring.qtc_points ?? 0) > 0}
-      <button onclick={() => (qtcDialog = true)} title="Send QTCs: report earlier contacts to a European station for extra points (Ctrl+Z)">QTC…</button>
-    {/if}
-    {#if !general}
-      <button onclick={exportScoreSheet} disabled={!view || joined} title={joined ? "The host makes the score sheet" : "Per-band sheet with distance and points for each contact"}>
-        Score sheet
-      </button>
-    {/if}
-    <span class="sep"></span>
-    <button onclick={() => (rigDialog = true)}>Radio…</button>
-    <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice messages and CQ repeat (or right-click an F-key)"
-      >Voice keyer…</button
-    >
-    <button onclick={() => (aboutDialog = true)}>About</button>
-    {#if notice}
-      <span class="notice" class:error={noticeIsError} title={notice}>{notice}</span>
-    {/if}
-  </nav>
 
   {#if view}
     <main style:grid-template-columns="minmax(0, 1fr) 8px {sideWidth}px">
-      <div class="left">
-        <EntryLine
-          bind:this={entry}
-          bind:check
-          bind:call={typedCall}
-          spots={visibleSpots}
-          qsos={view.qsos}
-          bind:band={entryBand}
-          ongoband={goToBand}
-          onedit={editLast}
-          onnotice={say}
-          onlookup={(s) => (lookupSpot = s)}
-          contest={view.contest}
-          setup={view.setup}
-          {rig}
-          {logVersion}
-          {worked}
-          qrzEnabled={!!settings?.qrz.enabled}
-          keyer={settings?.keyer ?? null}
-          onkeyerchange={saveKeyer}
-          onkeyersettings={() => (keyerDialog = true)}
-          onlog={logQso}
-          onmove={() => (moveDialog = true)}
-        />
-        <div class="table">
-          <LogTable
-            rows={view.qsos}
-            contest={view.contest}
-            highlight={check?.previous[0]?.call ?? ""}
-            callFilter={typedCall}
-            bind:range
-            hostCall={joined ? remote.hostCall : sharedOperators.length ? settings?.station.callsign.trim().toUpperCase() || "HOST" : ""}
-            onedit={(r) => (editRow = r)}
-            ondelete={(r) => deleteQso(r.id)}
-            ondeleteMany={(rs) => deleteQsos(rs.map((r) => r.id))}
-            ondone={refocus}
-          />
-        </div>
+      <div class="left" class:moving={!!leftDragging} bind:this={leftColumn}>
+        {#each leftOrder as b (b)}
+          {#if b !== "spectrum" || (view.contest.general && entryBand in PLANS)}
+            <div class="block {b}" class:dragged={leftDragging === b} data-block={b}>
+              <button
+                class="grip"
+                aria-label="Move the {b === "spectrum" ? "band spectrum" : b === "entry" ? "entry line" : "log"}: drag it up or down"
+                title="Drag to move"
+                tabindex="-1"
+                onpointerdown={(e) => grabLeft(e, b)}
+              ></button>
+              {#if b === "spectrum"}
+                <div class="spectrum-panel">
+                  <BandSpectrum
+                    band={entryBand}
+                    freqKhz={rig.connected ? entryFreq : null}
+                    spots={visibleSpots}
+                    qsos={view.qsos}
+                    onspot={(s) => entry?.workSpot(s)}
+                    selected={typedCall}
+                    onclear={() => entry?.clear()}
+                    onlookup={(s) => (lookupSpot = s)}
+                  />
+                </div>
+              {:else if b === "entry"}
+                <EntryLine
+                  bind:this={entry}
+                  bind:check
+                  bind:call={typedCall}
+                  spots={visibleSpots}
+                  qsos={view.qsos}
+                  bind:band={entryBand}
+                  bind:freqKhz={entryFreq}
+                  ongoband={goToBand}
+                  onedit={editLast}
+                  onnotice={say}
+                  onlookup={(s) => (lookupSpot = s)}
+                  contest={view.contest}
+                  setup={view.setup}
+                  {rig}
+                  {logVersion}
+                  {worked}
+                  qrzEnabled={!!settings?.qrz.enabled}
+                  keyer={settings?.keyer ?? null}
+                  onkeyerchange={saveKeyer}
+                  onkeyersettings={() => (keyerDialog = true)}
+                  onlog={logQso}
+                  onmove={() => (moveDialog = true)}
+                />
+              {:else}
+                <div>
+                  <LogTable
+                    rows={view.qsos}
+                    contest={view.contest}
+                    highlight={check?.previous[0]?.call ?? ""}
+                    callFilter={typedCall}
+                    bind:range
+                    hostCall={joined ? remote.hostCall : sharedOperators.length ? settings?.station.callsign.trim().toUpperCase() || "HOST" : ""}
+                    onedit={(r) => (editRow = r)}
+                    ondelete={(r) => deleteQso(r.id)}
+                    ondeleteMany={(rs) => deleteQsos(rs.map((r) => r.id))}
+                    onupload={joined ? undefined : uploadRows}
+                    uploadStatus={upload}
+                    onuploadclose={() => (upload = null)}
+                    ondone={refocus}
+                  />
+                </div>
+              {/if}
+            </div>
+          {/if}
+        {/each}
+        {#if leftDragging}<div class="drop" style:top="{leftDropY}px" aria-hidden="true"></div>{/if}
       </div>
       <!-- A focusable separator is the ARIA pattern for a resize handle. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -1045,29 +1447,36 @@
         onpointerdown={dragSide}
         onkeydown={nudgeSide}
       ></div>
-      <ScorePanel
-        {view}
-        {check}
-        rows={rangeRows}
-        {range}
-        spots={visibleSpots}
-        {clusterStatus}
-        hidden={popped}
-        onpopout={joined ? undefined : popOut}
-        band={entryBand}
-        onband={goToBand}
-        chat={settings?.chat ?? null}
-        place={check?.place ?? null}
-        onlookup={(s) => (lookupSpot = s)}
-        onsettings={() => openSettings("cluster")}
-        alertSpotted={settings?.cluster.alert_spotted ?? true}
-        {ownSpots}
-        {heard}
-        {heardStatus}
-        stationCall={myCall()}
-        oncall={(c) => entry?.useSpot(c, null)}
-        onspot={(s) => entry?.workSpot(s)}
-      />
+      {#key tilesKey}
+        <ScorePanel
+          {view}
+          {check}
+          rows={rangeRows}
+          {range}
+          spots={visibleSpots}
+          {clusterStatus}
+          hidden={popped}
+          onpopout={joined ? undefined : popOut}
+          band={entryBand}
+          onband={goToBand}
+          chat={settings?.chat ?? null}
+          place={check?.place ?? null}
+          onlookup={(s) => (lookupSpot = s)}
+          onsettings={() => openSettings("cluster")}
+          alertSpotted={settings?.cluster.alert_spotted ?? true}
+          {ownSpots}
+          {heard}
+          {heardStatus}
+          stationCall={myCall()}
+          oncall={(c) => entry?.useSpot(c, null)}
+          onspot={(s) => entry?.workSpot(s)}
+          onaward={() => (awardOpen = true)}
+          ontimelapse={() => (timelapseOpen = true)}
+          onyear={() => (yearOpen = true)}
+          burst={mapBurst}
+          onopenings={() => (openingsOpen = true)}
+        />
+      {/key}
     </main>
   {:else}
     <section class="welcome">
@@ -1248,10 +1657,30 @@
 {#if aboutDialog}
   <AboutDialog
     {version}
+    checkUpdates={settings?.check_updates ?? true}
+    oncheckupdates={settings ? saveCheckUpdates : undefined}
+    onsetup={settings
+      ? () => {
+          aboutDialog = false;
+          welcomeWizard = true;
+        }
+      : undefined}
+    onresetlayout={() => {
+      aboutDialog = false;
+      resetLayout();
+    }}
     onclose={() => {
       aboutDialog = false;
       refocus();
     }}
+  />
+{/if}
+
+{#if welcomeWizard && settings}
+  <WelcomeWizard
+    {settings}
+    onfinish={finishWelcome}
+    onradio={() => (rigDialog = true)}
   />
 {/if}
 
@@ -1260,6 +1689,8 @@
     initial={settings.keyer}
     radioConnected={rig.connected}
     tci={settings.rig.kind === "tci"}
+    mycall={myCall()}
+    cwFirst={entry?.inCw() ?? false}
     onsave={saveKeyer}
     onclose={() => {
       keyerDialog = false;
@@ -1293,6 +1724,60 @@
   />
 {/if}
 
+{#if yearOpen && view}
+  <YearReviewDialog qsos={view.qsos} locator={view.setup.station.locator} call={view.setup.station.callsign} onclose={() => (yearOpen = false)} />
+{/if}
+{#if timelapseOpen && view}
+  <TimelapseDialog qsos={view.qsos} locator={view.setup.station.locator} call={view.setup.station.callsign} onclose={() => (timelapseOpen = false)} />
+{/if}
+{#if celebration}
+  {#key celebration}
+    <NewOneBanner what={celebration} onclose={() => (celebration = null)} />
+  {/key}
+{/if}
+{#if menuOpen}
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+  <div class="menuveil" onclick={() => (menuOpen = null)}></div>
+  <div class="dropmenu" role="menu" style:left="{menuAt.x}px" style:top="{menuAt.y}px">
+    {#if menuOpen === "log"}
+      <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
+      <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>
+      <hr />
+      <button role="menuitem" onclick={() => menuDo(chooseAdifImport)} disabled={!view || joined} title={joined ? "The host imports contacts" : "Add contacts from an ADIF file to this log"}>Import ADIF…</button>
+      <button role="menuitem" onclick={() => menuDo(() => (adifDialog = { kind: "export" }))} disabled={!view || joined} title={joined ? "The host exports the log" : ""}>Export ADIF…</button>
+      {#if !general}
+        <hr />
+        <button role="menuitem" onclick={() => menuDo(showCabrillo)} disabled={!view || joined} title={joined ? "The host makes the Cabrillo file" : ""}>Cabrillo…</button>
+        <button role="menuitem" onclick={() => menuDo(exportScoreSheet)} disabled={!view || joined} title={joined ? "The host makes the score sheet" : "Per-band sheet with distance and points for each contact"}>Score sheet</button>
+      {/if}
+      {#if view && (view.contest.scoring.qtc_points ?? 0) > 0}
+        <button role="menuitem" onclick={() => menuDo(() => (qtcDialog = true))} title="Send QTCs: report earlier contacts to a European station for extra points (Ctrl+Z)">QTC…</button>
+      {/if}
+    {:else}
+      {#if joined}
+        <p class="menunote">
+          {#if remote.status === "reconnecting"}
+            Lost {remote.hostCall} · rejoining (try {remote.attempt})…
+          {:else}
+            Logging into {remote.hostCall}'s log as {remote.you} · {remote.operators.length} on ({remote.operators.join(", ")})
+          {/if}
+        </p>
+        <button role="menuitem" onclick={() => menuDo(leaveShared)}>Leave the shared log</button>
+      {:else}
+        <button role="menuitem" onclick={() => menuDo(() => (joinDialog = true))} title="Log into a log another computer is sharing, as in a multi-operator station">Join shared log…</button>
+        <button role="menuitem" onclick={() => menuDo(() => (shareDialog = true))} disabled={!view} title="Let other computers log into this log">
+          {sharedOperators.length ? `Sharing (${sharedOperators.length})…` : "Share this log…"}
+        </button>
+      {/if}
+    {/if}
+  </div>
+{/if}
+{#if openingsOpen && view}
+  <BandOpeningsDialog qsos={view.qsos} onclose={() => (openingsOpen = false)} />
+{/if}
+{#if awardOpen && view}
+  <DxccAwardDialog qsos={view.qsos} onclose={() => (awardOpen = false)} />
+{/if}
 {#if adifDialog && view}
   <AdifDialog
     kind={adifDialog.kind}
@@ -1312,7 +1797,16 @@
 {#if cabrillo != null}
   <CabrilloDialog
     text={cabrillo}
+    findings={cabrilloFindings}
     onsave={saveCabrillo}
+    onedit={(n, call) => {
+      // The check counts contacts in log order, as the log view lists them.
+      const rows = view?.qsos ?? [];
+      const row = rows[n - 1]?.call.toUpperCase() === call ? rows[n - 1] : rows.find((r) => r.call.toUpperCase() === call);
+      if (!row) return;
+      cabrillo = null;
+      editRow = row;
+    }}
     onclose={() => {
       cabrillo = null;
       refocus();
@@ -1344,15 +1838,24 @@
     display: flex;
     gap: 14px;
     align-items: center;
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
+  }
+  .title .version {
+    font-size: 0.75rem;
+    color: var(--muted);
+    align-self: flex-end;
+    margin: 0 0 3px -6px;
   }
   .title .contest {
     padding-left: 14px;
     border-left: 1px solid var(--border);
     color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
   .title .call {
     font-weight: 700;
@@ -1369,7 +1872,7 @@
     border: 1px solid var(--readout-border);
     border-radius: var(--radius);
     box-shadow:
-      inset 0 2px 6px rgb(0 0 0 / 0.7),
+      var(--readout-inset),
       0 1px 0 rgb(255 255 255 / 0.05);
     color: var(--readout-fg);
     white-space: nowrap;
@@ -1447,11 +1950,11 @@
     border: 2px solid var(--fg);
     background: var(--accent);
   }
-  .joined {
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--accent);
-    padding: 0 6px;
+  .update {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--bg);
+    font-weight: 700;
   }
   .theme-toggle {
     display: flex;
@@ -1467,24 +1970,71 @@
     color: var(--accent);
     background: none;
   }
+  /* The menu, in the title bar: compact buttons, then the ticker or a message in what room is left. */
   nav {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex: 1 1 auto;
+    gap: 4px;
     align-items: center;
-    padding: 6px 14px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--border);
+    min-width: 0;
+    padding-left: 12px;
+    border-left: 1px solid var(--border);
   }
   nav > button {
-    font-size: 0.88rem;
-    padding: 4px 11px;
+    flex: none;
+    font-size: 0.82rem;
+    padding: 3px 9px;
+    white-space: nowrap;
   }
-  .sep {
-    width: 1px;
-    height: 20px;
-    background: var(--border);
-    margin: 0 4px;
+  nav > .menubtn.open {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .menuveil {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+  .dropmenu {
+    position: fixed;
+    z-index: 41;
+    min-width: 200px;
+    max-width: 320px;
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 22px rgb(0 0 0 / 0.4);
+  }
+  .dropmenu button {
+    all: unset;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 0.88rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .dropmenu button:hover:not(:disabled),
+  .dropmenu button:focus-visible {
+    background: var(--hover);
+  }
+  .dropmenu button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .dropmenu hr {
+    width: 100%;
+    margin: 3px 0;
+    border: none;
+    border-top: 1px solid var(--border);
+  }
+  .menunote {
+    margin: 4px 12px 6px;
+    font-size: 0.8rem;
+    color: var(--accent);
+    white-space: normal;
   }
   .notice {
     margin-left: auto;
@@ -1498,6 +2048,45 @@
   }
   .notice.error {
     color: var(--bad);
+  }
+  .notice.ticker {
+    all: unset;
+    margin-left: auto;
+    min-width: 0;
+    flex: 0 1 auto;
+    font-size: 0.85rem;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    padding: 2px 8px;
+    border-radius: var(--radius);
+    animation: tick-in 0.4s ease-out;
+  }
+  .notice.ticker:hover {
+    background: var(--hover);
+  }
+  .notice.ticker.need {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .ticker .label {
+    margin-right: 6px;
+    padding: 0 6px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    opacity: 0.8;
+  }
+  @keyframes tick-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
   }
   main {
     display: grid;
@@ -1539,9 +2128,79 @@
     min-height: 0;
     min-width: 0;
   }
-  .table {
+  .left {
+    position: relative;
+  }
+  .block {
+    position: relative;
+    flex: none;
+    min-width: 0;
+  }
+  /* The log takes the room the others leave. */
+  .block.log {
     flex: 1;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .block.log > div {
+    flex: 1;
+    min-height: 0;
+  }
+  .spectrum-panel {
+    padding: 8px 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-top: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    border-radius: var(--radius);
+    box-shadow: var(--bevel);
+  }
+  /* A handle on each block's top edge, to drag it up or down the column. */
+  .grip {
+    all: unset;
+    position: absolute;
+    top: -5px;
+    left: 50%;
+    z-index: 2;
+    width: 44px;
+    height: 9px;
+    margin-left: -22px;
+    border-radius: 5px;
+    background:
+      radial-gradient(circle, var(--muted) 1px, transparent 1.5px) 0 0 / 6px 4px,
+      var(--panel);
+    border: 1px solid var(--border);
+    cursor: grab;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .block:hover > .grip,
+  .grip:focus-visible,
+  .left.moving .grip {
+    opacity: 1;
+  }
+  .grip:hover {
+    border-color: var(--accent);
+  }
+  .left.moving,
+  .left.moving :global(*) {
+    cursor: grabbing !important;
+    user-select: none;
+  }
+  .block.dragged {
+    opacity: 0.45;
+  }
+  .left > .drop {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    margin-top: -1px;
+    border-radius: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 6px var(--accent);
+    pointer-events: none;
+    z-index: 3;
   }
   .welcome {
     display: flex;

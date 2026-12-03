@@ -40,9 +40,9 @@ function palette(mode: Theme, h: number): Record<string, string> {
         "--primary-border": hsl(100, 33),
         "--primary-hover": hsl(100, 34),
         "--highlight": hsl(75, 86),
-        "--readout-fg": hsl(100, 64),
-        "--readout-dim": hsl(28, 50),
-        "--glow": `0 0 6px ${hsl(100, 59, 0.35)}`,
+        "--readout-fg": hsl(100, 33),
+        "--readout-dim": hsl(30, 42),
+        "--glow": "none",
       };
 }
 

@@ -2,11 +2,27 @@
   import { untrack } from "svelte";
   import Modal from "./Modal.svelte";
   import LogSetupForm from "./LogSetupForm.svelte";
-  import LookupSettings, { SECTIONS, type SettingsSection } from "./LookupSettings.svelte";
-  import type { ChatConfig, ClubLogConfig, ClusterConfig, ContestDef, LogSetup, LogView, QrzConfig, Settings } from "$lib/api";
+  import LookupSettings, {
+    INTEGRATIONS,
+    SECTIONS,
+    isIntegration,
+    type Integration,
+    type SettingsSection,
+    type SettingsTab,
+  } from "./LookupSettings.svelte";
+  import { DEFAULT_CHAT_SERVER } from "$lib/api";
+  import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, ContestDef, LogSetup, LogView, LotwConfig, QrzConfig, Settings, WsjtxConfig } from "$lib/api";
 
   /** App-wide settings on the Lookups tab. */
-  export type Lookups = { qrz: QrzConfig; cluster: ClusterConfig; clublog: ClubLogConfig; chat: ChatConfig };
+  export type Lookups = {
+    qrz: QrzConfig;
+    cluster: ClusterConfig;
+    clublog: ClubLogConfig;
+    chat: ChatConfig;
+    wsjtx: WsjtxConfig;
+    backup: BackupConfig;
+    lotw: LotwConfig;
+  };
 
   let {
     contests,
@@ -35,10 +51,16 @@
   // A new log is set up on its own; lookups are for the logs you have.
   const hasLog = untrack(() => !!log);
   const hasLookups = untrack(() => !log?.isNew);
-  let tab = $state<"log" | SettingsSection>(
-    untrack(() => (!hasLookups ? "log" : firstTab === "log" && !hasLog ? "qrz" : firstTab)),
+  /** Which service the Integrations tab shows. */
+  let integration = $state<Integration>(untrack(() => (isIntegration(firstTab) ? firstTab : "qrz")));
+  let tab = $state<"log" | SettingsTab>(
+    untrack(() =>
+      !hasLookups ? "log" : (firstTab === "log" && !hasLog) || isIntegration(firstTab) ? "integrations" : firstTab,
+    ),
   );
-  let tabs = $derived<["log" | SettingsSection, string][]>([
+  /** The settings LookupSettings shows: the chosen service on the Integrations tab. */
+  let section = $derived<SettingsSection>(tab === "integrations" || tab === "log" ? integration : tab);
+  let tabs = $derived<["log" | SettingsTab, string][]>([
     ...(hasLog ? [["log", "Log setup"] as ["log", string]] : []),
     ...(hasLookups ? SECTIONS : []),
   ]);
@@ -58,6 +80,9 @@
   let cluster = $state(untrack(() => $state.snapshot(settings.cluster)) as ClusterConfig);
   let clublog = $state(untrack(() => $state.snapshot(settings.clublog)) as ClubLogConfig);
   let chat = $state(untrack(() => $state.snapshot(settings.chat)) as ChatConfig);
+  let wsjtx = $state(untrack(() => $state.snapshot(settings.wsjtx)) as WsjtxConfig);
+  let backup = $state(untrack(() => $state.snapshot(settings.backup)) as BackupConfig);
+  let lotw = $state(untrack(() => $state.snapshot(settings.lotw)) as LotwConfig);
 
   function save() {
     let setup: LogSetup | null = null;
@@ -74,7 +99,15 @@
           qrz: $state.snapshot(qrz) as QrzConfig,
           cluster: $state.snapshot(cluster) as ClusterConfig,
           clublog: { ...($state.snapshot(clublog) as ClubLogConfig), callsign: clublog.callsign.trim() || settings.station.callsign },
-          chat: { ...($state.snapshot(chat) as ChatConfig), server: chat.server.trim() },
+          chat: { ...($state.snapshot(chat) as ChatConfig), server: chat.server.trim() || DEFAULT_CHAT_SERVER },
+          wsjtx: { ...($state.snapshot(wsjtx) as WsjtxConfig), address: wsjtx.address.trim() || "127.0.0.1", port: Number(wsjtx.port) || 2237 },
+          backup: { ...($state.snapshot(backup) as BackupConfig), folder: backup.folder.trim(), keep: Math.max(1, Math.round(Number(backup.keep)) || 20) },
+          lotw: {
+            ...($state.snapshot(lotw) as LotwConfig),
+            callsign: lotw.callsign.trim().toUpperCase(),
+            station_location: lotw.station_location.trim(),
+            tqsl_path: lotw.tqsl_path.trim(),
+          },
         }
       : null;
     onsave(setup, lookups, logName.trim() || (setup ? suggestedName(setup) : ""));
@@ -110,12 +143,24 @@
     {/if}
     {#if hasLookups}
       <div hidden={tab === "log"}>
+        {#if tab === "integrations"}
+          <div class="subtabs" role="tablist" aria-label="Integrations">
+            {#each INTEGRATIONS as [id, label] (id)}
+              <button role="tab" aria-selected={integration === id} class:on={integration === id} onclick={() => (integration = id)}
+                >{label}</button
+              >
+            {/each}
+          </div>
+        {/if}
         <LookupSettings
-          section={tab === "log" ? "qrz" : tab}
+          {section}
           bind:qrz
           bind:cluster
           bind:clublog
           bind:chat
+          bind:wsjtx
+          bind:backup
+          bind:lotw
           stationCall={settings.station.callsign}
           logOpen={hasLog}
           {onlogchange}
@@ -149,6 +194,33 @@
     border: 1px solid var(--border);
     border-radius: var(--radius);
     flex-wrap: wrap;
+  }
+  .subtabs {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .subtabs button {
+    all: unset;
+    cursor: pointer;
+    padding: 4px 12px 6px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--muted);
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+  }
+  .subtabs button:hover {
+    color: var(--fg);
+  }
+  .subtabs button.on {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+  .subtabs button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
   .pane {
     height: min(560px, 62vh);

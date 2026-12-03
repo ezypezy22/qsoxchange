@@ -201,6 +201,14 @@ export interface Qso {
   eqsl_rcvd: string;
 }
 
+/** A current DXCC entity, from the country file. */
+export interface DxccEntity {
+  dxcc: number;
+  name: string;
+  prefix: string;
+  cont: string;
+}
+
 /** The country a station is in, from the country file. */
 export interface Country {
   dxcc: number;
@@ -229,6 +237,10 @@ export type QsoRow = Qso &
     new_dxcc: boolean;
     /** Confirmed by LoTW, a QSL card or QRZ Logbook (worked out by the backend). */
     confirmed: boolean;
+    /** Sent to Club Log. */
+    clublog_sent: boolean;
+    /** In the QRZ Logbook. */
+    qrz_sent: boolean;
     /** Set for a QTC (WAE), which reports earlier contacts instead of being one. */
     qtc?: QtcView;
   };
@@ -257,6 +269,8 @@ const ROW_DEFAULTS = {
   eqsl_rcvd: "",
   new_dxcc: false,
   confirmed: false,
+  clublog_sent: false,
+  qrz_sent: false,
 } as const;
 
 const RESULT_DEFAULTS: QsoResult = {
@@ -571,6 +585,64 @@ export interface KeyerConfig {
   /** Run and S&P messages, F1 to F12. */
   run: KeyerMessage[];
   sp: KeyerMessage[];
+  /** The CW messages, sent in CW instead of the recordings. */
+  cw: CwConfig;
+}
+
+/** A CW keyer message: its label and its text, with macros (see `expandCw`). */
+export interface CwMessage {
+  label: string;
+  text: string;
+}
+
+/** Where CW is made: the radio's own keyer, or a K1EL WinKeyer on a serial port. */
+export type CwMethod = "radio" | "winkeyer";
+
+export interface CwConfig {
+  method: CwMethod;
+  /** The WinKeyer's serial port. */
+  port: string;
+  wpm: number;
+  run: CwMessage[];
+  sp: CwMessage[];
+}
+
+export const CW_MIN_WPM = 5;
+export const CW_MAX_WPM = 60;
+
+/** What the CW macros stand for, from the entry line. */
+export interface CwMacros {
+  /** My callsign: `*`. */
+  mycall: string;
+  /** The call on the entry line: `!`. */
+  call: string;
+  /** The serial number to send: `#`. */
+  nr: string;
+  /** The exchange sent, as the entry line shows it: `{EXCH}`. */
+  exch: string;
+}
+
+/**
+ * A CW message with its macros filled in, as N1MM has them: `*` my call, `!` the call on the
+ * entry line, `#` the serial number, `{EXCH}` the exchange sent. `{MYCALL}`, `{CALL}` and
+ * `{NR}` are the same as `*`, `!` and `#`. A report of 599 is sent as 5NN, as is usual.
+ */
+export function expandCw(text: string, m: CwMacros): string {
+  const cut = (s: string) => s.replace(/\b599\b/g, "5NN");
+  return text
+    .replace(/\{EXCH\}/gi, () => cut(m.exch))
+    .replace(/\{MYCALL\}/gi, () => m.mycall)
+    .replace(/\{CALL\}/gi, () => m.call)
+    .replace(/\{NR\}/gi, () => m.nr)
+    .replace(/[*!#]/g, (c) => (c === "*" ? m.mycall : c === "!" ? m.call : m.nr))
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+}
+
+/** What a CW key is called in the keyer's status, e.g. "cw-run-F1". */
+export function cwKeyId(set: KeySet, key: number): string {
+  return `cw-${set}-F${key + 1}`;
 }
 
 export interface KeyerStatus {
@@ -646,6 +718,12 @@ export interface MergeSummary {
   updated: number;
   already: number;
   unmatched: number;
+  /** Contacts newly marked as on Club Log, from Club Log's own list. */
+  on_clublog: number;
+  /** Contacts newly marked as in the QRZ Logbook, from the logbook's own list. */
+  on_qrz: number;
+  /** Only confirmations since this day (YYYY-MM-DD) were fetched; empty when all were. */
+  since: string;
 }
 
 export interface SyncResult {
@@ -655,6 +733,10 @@ export interface SyncResult {
 
 /** A contact couldn't be sent to Club Log as it was logged. */
 export const CLUBLOG_ERROR_EVENT = "clublog-error";
+/** Contacts (their ids) just sent to Club Log. */
+export const CLUBLOG_SENT_EVENT = "clublog-sent";
+/** How far a QRZ Logbook upload has got: [sent so far, all to send]. */
+export const UPLOAD_PROGRESS_EVENT = "upload-progress";
 
 export interface ChatConfig {
   enabled: boolean;
@@ -663,6 +745,26 @@ export interface ChatConfig {
 }
 
 /** A message on the chat server. */
+/** The chat server used when none is set (as the app's settings have it). */
+export const DEFAULT_CHAT_SERVER = "wss://chat.vk2yi.com:23755/ws";
+
+/** Something that happened to a connection (Settings › Connections). */
+export interface ConnectionEntry {
+  time: string;
+  /** "cluster", "rbn", "psk" or "chat". */
+  service: string;
+  ok: boolean;
+  text: string;
+}
+
+/** Something the Cabrillo check found: `qso` (from 1) and `call` when it's about a contact. */
+export interface CabrilloFinding {
+  level: "error" | "warning";
+  text: string;
+  qso?: number;
+  call?: string;
+}
+
 export interface ChatMessage {
   id: number;
   room: string;
@@ -680,7 +782,81 @@ export interface Settings {
   cluster: ClusterConfig;
   clublog: ClubLogConfig;
   chat: ChatConfig;
+  wsjtx: WsjtxConfig;
+  backup: BackupConfig;
+  lotw: LotwConfig;
+  /** Look for a new version when QSOXchange starts. */
+  check_updates: boolean;
+  /** The first-launch setup guide has been gone through or skipped. */
+  welcome_done: boolean;
   last_log: string | null;
+}
+
+/** Contacts logged in WSJT-X (or JTDX), logged here too. */
+export interface WsjtxConfig {
+  enabled: boolean;
+  /** Where WSJT-X sends (its UDP Server): 127.0.0.1, or a multicast group such as 224.0.0.1. */
+  address: string;
+  port: number;
+}
+
+export interface WsjtxStatus {
+  listening: boolean;
+  /** The program last heard from, e.g. "WSJT-X" or "JTDX". */
+  program: string | null;
+  error: string | null;
+}
+
+/** A contact WSJT-X logged. */
+export interface WsjtxQso {
+  time: string;
+  call: string;
+  band: string;
+  /** As a general log keeps it, e.g. "FT8". */
+  mode: string;
+  /** As a contest log keeps it, e.g. "DG". */
+  contest_mode: string;
+  freq_khz: number | null;
+  sent_rst: string;
+  rcvd_rst: string;
+  locator: string;
+  name: string;
+  comment: string;
+  sent_exch: string;
+  rcvd_exch: string;
+  rcvd_nr: string;
+  program: string;
+}
+
+export const WSJTX_QSO_EVENT = "wsjtx-qso";
+export const WSJTX_STATUS_EVENT = "wsjtx-status";
+
+/** ARRL Logbook of The World. */
+export interface LotwConfig {
+  /** The LoTW login; empty uses the station callsign. */
+  callsign: string;
+  /** The LoTW website password. */
+  password: string;
+  /** TQSL's Station Location to sign uploads with. */
+  station_location: string;
+  /** TQSL itself; empty looks in the usual places. */
+  tqsl_path: string;
+}
+
+export interface BackupConfig {
+  /** Back up by itself: when the database opens, hourly while it's open, and on closing, if it has changed. */
+  enabled: boolean;
+  /** Where backups go; empty is a Backups folder beside the database. */
+  folder: string;
+  /** How many to keep; the oldest beyond that are removed. */
+  keep: number;
+}
+
+export interface BackupStatus {
+  folder: string;
+  count: number;
+  latest: string | null;
+  latest_time: string | null;
 }
 
 export interface ClusterConfig {
@@ -699,6 +875,8 @@ export interface ClusterConfig {
   rbn: boolean;
   /** Ask PSK Reporter (digital modes) which stations hear your callsign. */
   psk: boolean;
+  /** Clusters the operator has added to the list to choose from, as "host:port". */
+  nodes: string[];
 }
 
 /** A station that heard you: from the Reverse Beacon Network or PSK Reporter. */
@@ -854,6 +1032,10 @@ export const api = {
   /** Several contacts at once: the whole log comes back, scored again. */
   deleteQsos: (ids: number[]) => routed<Changed>("delete_qsos", { ids }).then(fillChanged),
   cabrilloText: () => invoke<string>("cabrillo_text"),
+  cabrilloCheck: () => invoke<CabrilloFinding[]>("cabrillo_check"),
+  connectionLog: () => invoke<ConnectionEntry[]>("connection_log"),
+  /** Note what happened to the chat's connection, for Settings › Connections. */
+  noteChat: (ok: boolean, text: string) => invoke<void>("connection_log_note", { service: "chat", ok, text }).catch(() => {}),
   exportCabrillo: (path: string) => invoke<void>("export_cabrillo", { path }),
   /** Returns how many contacts were exported. */
   exportAdif: (path: string, from: string | null, to: string | null) =>
@@ -874,8 +1056,28 @@ export const api = {
   keyerInfo: () => invoke<KeyerInfo>("keyer_info"),
   /** Key the radio and play a message file. */
   keyerPlay: (file: string) => invoke<void>("keyer_play", { file }),
+  /** Send a CW message (macros filled in) through the radio's keyer or a WinKeyer; `id` names the key. */
+  keyerSendCw: (id: string, text: string) => invoke<void>("keyer_send_cw", { id, text }),
   /** Stop playing (unkeying the radio) or recording. */
   keyerStop: () => invoke<void>("keyer_stop"),
+  wsjtxStatus: () => invoke<WsjtxStatus>("wsjtx_status"),
+  /** The key a chat server gave this callsign when it registered it, if any. */
+  chatKey: (server: string, call: string) => invoke<string | null>("chat_key", { server, call }),
+  /** Keep (or, with null, forget) the key a chat server gave this callsign. */
+  chatKeySet: (server: string, call: string, key: string | null) => invoke<void>("chat_key_set", { server, call, key }),
+  /** Where TQSL is (from `path`, or the usual places), or null if it isn't. */
+  lotwTqsl: (path: string) => invoke<string | null>("lotw_tqsl", { path }),
+  /** Mark the contacts LoTW has confirmed as confirmed. */
+  /** LoTW's confirmations since the last fetch for this log, or with `all` every one. */
+  lotwSync: (config: LotwConfig, all = false) => invoke<SyncResult>("lotw_sync", { config, all }),
+  /** Sign the contacts not yet sent to LoTW with TQSL, upload them and mark them sent. */
+  /** Sign and send the contacts not yet sent to LoTW, or with `ids` those contacts. */
+  lotwUpload: (config: LotwConfig, ids?: number[]) =>
+    invoke<{ sent: number; message: string; view: LogView }>("lotw_upload", { config, ids: ids ?? null }).then((r) => ({ ...r, view: fillView(r.view) })),
+  /** Back up the open database now; returns the backup's path. */
+  backupNow: () => invoke<string>("backup_now"),
+  /** The open database's backups, with `config` (being edited) where given; null with no database open. */
+  backupStatus: (config?: BackupConfig) => invoke<BackupStatus | null>("backup_status", { config: config ?? null }),
   /** Record from the microphone into a file in the voice folder until stopped. */
   keyerRecord: (file: string) => invoke<void>("keyer_record", { file }),
   rigModels: () => invoke<RigModel[]>("rig_models"),
@@ -890,19 +1092,30 @@ export const api = {
   /** Where a call's country is, from the country file. */
   /** Where every country is: [DXCC number, latitude, longitude]. */
   dxccCoords: () => invoke<[number, number, number][]>("dxcc_coords"),
+  /** Every current DXCC entity, from the country file, by prefix. */
+  dxccEntities: () => invoke<DxccEntity[]>("dxcc_entities"),
   /** Save a PNG picture (its bytes) to a file. */
   savePng: (path: string, data: number[]) => invoke<void>("save_png", { path, data }),
+  /** NOAA's aurora forecast: [lon, lat, chance %] flat, and the time it's for. */
+  aurora: () => invoke<{ points: number[]; forecast: string }>("aurora"),
+  /** Save a recorded WebM video: its bytes go raw, the path in a header. */
+  saveVideo: (path: string, data: Uint8Array) => invoke<void>("save_video", data, { headers: { path: encodeURIComponent(path) } }),
   /** Where each call's country is, as [latitude, longitude]; null where it isn't known. */
   callPlaces: (calls: string[]) => invoke<([number, number] | null)[]>("call_places", { calls }),
   callPlace: (call: string) => invoke<Place | null>("call_place", { call }),
   qrzLookup: (call: string) => invoke<QrzInfo | null>("qrz_lookup", { call }),
+  /** Send the contacts not yet in the QRZ Logbook (500 at a time). */
+  qrzUpload: (key: string, ids?: number[]) =>
+    invoke<{ message: string; view: LogView }>("qrz_upload", { key, ids: ids ?? null }).then((r) => ({ ...r, view: fillView(r.view) })),
   qrzSync: (key: string) =>
     invoke<SyncResult>("qrz_sync", { key }).then((r) => ({ ...r, view: fillView(r.view) })),
   importConfirmations: (path: string) =>
     invoke<SyncResult>("import_confirmations", { path }).then((r) => ({ ...r, view: fillView(r.view) })),
   /** Check the token, and that the callsign is on its account. */
   clublogTest: (config: ClubLogConfig) => invoke<string>("clublog_test", { config }),
-  clublogUpload: (config: ClubLogConfig) => invoke<string>("clublog_upload", { config }),
+  /** Send the contacts not yet on Club Log, or with `all` every one. */
+  clublogUpload: (config: ClubLogConfig, all = false, ids?: number[]) =>
+    invoke<{ message: string; view: LogView }>("clublog_upload", { config, all, ids: ids ?? null }).then((r) => ({ ...r, view: fillView(r.view) })),
   clublogSync: (config: ClubLogConfig) =>
     invoke<SyncResult>("clublog_sync", { config }).then((r) => ({ ...r, view: fillView(r.view) })),
   /** Save the cluster settings and reconnect. */

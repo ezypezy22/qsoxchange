@@ -7,12 +7,15 @@
     children,
     footer,
     wide = false,
+    huge = false,
   }: {
     title: string;
     onclose: () => void;
     children: Snippet;
     footer?: Snippet;
     wide?: boolean;
+    /** Nearly the whole window: for a picture (the log time-lapse). */
+    huge?: boolean;
   } = $props();
 
   function onkeydown(e: KeyboardEvent) {
@@ -27,7 +30,7 @@
 <svelte:window {onkeydown} />
 
 <div class="backdrop">
-  <div class="modal" class:wide role="dialog" aria-modal="true" aria-label={title}>
+  <div class="modal" class:wide class:huge role="dialog" aria-modal="true" aria-label={title}>
     <header>
       <h2>{title}</h2>
       <button class="icon" onclick={onclose} aria-label="Close">×</button>
@@ -62,6 +65,10 @@
   }
   .modal.wide {
     width: min(900px, 94vw);
+  }
+  .modal.huge {
+    width: min(1340px, 96vw);
+    max-height: 96vh;
   }
   header {
     display: flex;

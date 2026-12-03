@@ -2,8 +2,39 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Brand from "./Brand.svelte";
   import Modal from "./Modal.svelte";
+  import { checkForUpdate, installUpdate, updates } from "$lib/updates.svelte";
 
-  let { version, onclose }: { version: string; onclose: () => void } = $props();
+  let {
+    version,
+    checkUpdates = true,
+    oncheckupdates,
+    onsetup,
+    onresetlayout,
+    onclose,
+  }: {
+    version: string;
+    /** Look for a new version at startup. */
+    checkUpdates?: boolean;
+    oncheckupdates?: (on: boolean) => void;
+    /** Run the setup guide again. */
+    onsetup?: () => void;
+    /** Put the panels back in their first order and size. */
+    onresetlayout?: () => void;
+    onclose: () => void;
+  } = $props();
+
+  /** A release's notes as plain text: what's new (not how to install), without the markdown. */
+  function plainNotes(body: string): string {
+    const text = body.replace(/\r\n/g, "\n");
+    const start = text.search(/^#+ What's new\s*$/m);
+    const end = text.search(/^The full list of changes/m);
+    return (start >= 0 ? text.slice(text.indexOf("\n", start) + 1, end > start ? end : undefined) : text)
+      .replace(/^#+\s*/gm, "")
+      .replace(/\*\*|`/g, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
 
   const github = "https://github.com/ezypezy22/qsoxchange";
   const openvkcl = "https://github.com/zl2brg/openvkcl";
@@ -15,6 +46,35 @@
     <h3><Brand size={30} /></h3>
     <p class="muted">Version {version}</p>
     <p>A contest and DX logger for amateur radio.</p>
+    <div class="updates">
+      {#if updates.available}
+        <button class="primary" onclick={installUpdate} disabled={updates.installing}>
+          {updates.installing ? "Updating…" : `Install ${updates.available.version} and restart`}
+        </button>
+      {:else}
+        <button onclick={() => checkForUpdate(false)} disabled={updates.checking}>
+          {updates.checking ? "Looking…" : "Check for updates"}
+        </button>
+      {/if}
+      {#if updates.message}<span class:bad={updates.error}>{updates.message}</span>{/if}
+    </div>
+    {#if updates.available?.body}<p class="notes small">{plainNotes(updates.available.body)}</p>{/if}
+    {#if oncheckupdates}
+      <label class="check small">
+        <input type="checkbox" checked={checkUpdates} onchange={(e) => oncheckupdates(e.currentTarget.checked)} />
+        Look for a new version when QSOXchange starts
+      </label>
+    {/if}
+    {#if onsetup || onresetlayout}
+      <p class="actions">
+        {#if onsetup}<button onclick={onsetup}>Run the setup guide…</button>{/if}
+        {#if onresetlayout}
+          <button onclick={onresetlayout} title="The tiles and the spectrum, entry line and log back in their first order, and the side panel its first width">
+            Reset panel layout
+          </button>
+        {/if}
+      </p>
+    {/if}
     <dl>
       <dt>Maintainer</dt>
       <dd>VK2YI</dd>
@@ -73,5 +133,32 @@
   }
   .small {
     font-size: 0.8rem;
+  }
+  .updates {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 6px;
+    font-size: 0.85rem;
+  }
+  .bad {
+    color: var(--bad);
+  }
+  .notes {
+    white-space: pre-line;
+    max-height: 8em;
+    overflow: auto;
+    color: var(--muted);
+  }
+  label.check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 </style>

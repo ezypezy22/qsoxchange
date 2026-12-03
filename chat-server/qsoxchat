@@ -1,0 +1,6 @@
+#!/bin/sh
+# The QSOXchange chat server's admin commands, without typing the docker part:
+#   qsoxchat list | approve CALL | remove CALL | block CALL | help
+# Install: sudo install -m 755 qsoxchat /usr/local/bin/qsoxchat
+[ $# -eq 0 ] && set -- help
+exec docker exec qsoxchange-chat qsoxchange-chat "$@"

@@ -79,15 +79,31 @@ Changes are listed in [CHANGELOG](CHANGELOG.md).
 - Radio control for any radio Hamlib supports (just pick the model and serial
   port), FLRig, TCI (cudaSDR, ExpertSDR, Thetis) or a FlexRadio over the
   network: band, mode and frequency follow the radio.
-- A voice keyer on F1–F12, as in N1MM, turned on with the **Voice keyer**
-  tick in the toolbar (off until you tick it). It has Run and Search & Pounce
-  sets of recorded messages, played to the radio's sound input with PTT
-  through the radio connection (or its VOX). F1 is CQ, and **Alt+R** repeats
-  it after a pause (**Ctrl+R** sets it) until you type a call or press
-  **Esc**, which also stops transmitting. **Ctrl+Shift+F-key** records a
-  message from the microphone; **Shift+F-key** plays the other set's key and
-  **Alt+U** switches sets. Set the sound devices and messages under
-  **Voice keyer…**, which appears next to the tick.
+- A keyer on F1–F12, as in N1MM, with Run and Search & Pounce sets of
+  messages. In phone modes it plays recorded messages to the radio's sound
+  input with PTT through the radio connection (or its VOX); in CW it sends
+  typed messages as Morse. F1 is CQ, and **Alt+R** repeats it after a pause
+  (**Ctrl+R** sets it) until you type a call or press **Esc**, which also
+  stops transmitting. **Ctrl+Shift+F-key** records a voice message from the
+  microphone; **Shift+F-key** plays the other set's key and **Alt+U**
+  switches sets. Set it up under **Keyer…**.
+- CW messages use N1MM's macros: `*` is your call, `!` the call on the entry
+  line, `#` the serial number and `{EXCH}` the exchange you send (599 goes
+  out as 5NN). They're sent by the radio's own keyer, through Hamlib (most
+  Icom, Kenwood, Yaesu and Elecraft radios), FLRig 1.4 or later, TCI or a
+  FlexRadio (CWX), or by a K1EL WinKeyer on a serial port. **PgUp** and
+  **PgDn** change the speed.
+- WSJT-X and JTDX: contacts logged there are logged in the open log here too,
+  with their time, band, mode, reports and grid square. Turn it on under
+  **Settings › WSJT-X** and point WSJT-X's UDP Server at it (127.0.0.1,
+  port 2237, or a multicast address such as 224.0.0.1 to share it with
+  JTAlert or GridTracker).
+- Backups of your database: a whole copy when it's opened, every hour while
+  it's open and when QSOXchange closes (whenever it has changed), the last 20
+  kept, in a Backups folder beside the database or one you choose. **Back up
+  now** is under **Settings › Backups**.
+- Updates: QSOXchange looks for a new version when it starts (and from
+  **About**), and installs it and restarts when you click **Update**.
 - Super Check Partial: matching calls from MASTER.SCP and your log, plus N+1
   (one character different) suggestions, as you type. Download the latest
   MASTER.SCP from **Lookups…** or import your own file. MASTER.SCP and the
@@ -262,6 +278,13 @@ Pushing a `v*` tag to GitHub builds installers for all three platforms
 (`.github/workflows/release.yml`) and attaches them to a draft release.
 macOS builds need an Apple Developer ID to be signed and notarised; unsigned
 builds will show a security warning when opened.
+
+The release also carries the update files and `latest.json`, which installed
+copies read (from the latest published release) to update themselves. They're
+signed with the updater key: its public half is in `tauri.conf.json`, and the
+private half goes in the repository secret `TAURI_SIGNING_PRIVATE_KEY`.
+Without that secret the release build fails. Installed copies can only fetch
+updates while the releases can be downloaded without signing in to GitHub.
 
 ### Platform notes
 

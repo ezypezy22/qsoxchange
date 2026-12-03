@@ -9,6 +9,124 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.8] - 2026-12-03
+
+### Added
+
+- **"New one!"** Log a first contact with a country, or with a country on a new band or mode (Phone, CW, Data), and it's celebrated: a banner (NEW ONE!, NEW BAND!, NEW MODE!) with a burst of sparks, and rings and sparks from the country on the world map. Reaching 100, 150, 200, 250, 275 or 300 countries, or the Honor Roll's 331, gets a bigger show. Click to dismiss. General logs only; just the banner when Windows is set to reduce animations.
+- **Your log as a time-lapse**: **▶ Time-lapse** on the DXCC tile replays the whole log on a world map: each contact leaves a glow where the station was, countries light up with their name as they're first worked, arcs fly out from you, and the month, contacts and DXCC count run along the top. Play, pause, jump with the slider, choose 20, 40 or 80 seconds, and **Save video** records it as a WebM to share.
+- **Aurora on the map**: the world map's **Aurora** layer shows NOAA SWPC's live OVATION forecast, a green glow where the aurora can be seen, stronger where it's likelier: polar paths through it fade and flutter. Fetched every ten minutes.
+- **Your year in review**: **Year in review** on the DXCC tile tells a year on the air in seven animated story cards (contacts, countries and the new ones, the furthest contact, the busiest day and hour, the favourite band and mode, the rarest catch, the year in numbers); they move on by themselves, or click or use the arrow keys, and **Save this card** saves it as a square picture to share.
+- **Mission control**: **Mission control** in the title bar opens a dashboard in a window of its own, for a second screen or a projector: the score (or today's contacts and countries), a rate gauge with your last and best hour, contacts by band in the last hour, the latest contacts sliding in, the contest's time to go, and the live world map. **Full screen** (or F11) fills the screen; Esc leaves it.
+
+### Changed
+
+- The light theme is light throughout: the readouts (the DXCC count, the solar figures, the radio and clock in the title bar), the Day and Night switch, the chat and the world map were kept dark like a radio's display, and are now a pale panel with dark figures, following the colour bar as before.
+- **A compact entry line, for more log.** Run and S&P, the twelve F-keys (each "F1 CQ" on one line), CQ repeat and the entry buttons (Stop, Wipe, Edit, QRZ, Spot) now share one row; on a narrow window the F-keys fold into two rows of six. Log It is gone, as the Log button does the same. What the keyer is doing (TX, recording, CQ repeat) shows at the end of the check line under the call instead of a line of its own, and the keyboard tips are behind a **?** by Call. The entry panel is about 120 px shorter, some five more rows of log.
+
+### Changed
+
+- **More room for the log.** The menu row is gone: its buttons are in the title bar, with **Log ▾** (new, open, import and export, and a contest's Cabrillo, score sheet and QTCs) and **Share ▾** (join or share a log, or leave one) as drop-downs, and the DXpedition ticker and messages after them. The band buttons go across the top of the entry panel instead of down its side, and each shows what's worked on that band underneath, for Phone, CW and Data: the call being entered worked (amber) or confirmed (green), or faintly its country; the mode you're on is the taller mark. That replaces the separate worked grid, and the row with the Band and Mode lists and Enter time is gone: the band row chooses the band; without radio control, a Mode list and a clock button (to log at a time you type, for a contact made earlier) sit at its end, and with the radio connected and followed neither shows, as the radio gives the mode and the time is now. Point at a band for the details.
+
+## [26.12.7] - 2026-12-03
+
+### Added
+
+- **When bands open**: on the By band tile, a chart of your contacts by band and UTC hour, shaded by how many, so it shows when each band has opened from your station. Filter by continent, mode and month of the year (for the seasons), shade each band by its own busiest hour or by the busiest overall, and point at an hour for its count and top countries; **Show numbers** puts the counts in the cells.
+- **Upload from the log**: right-click a contact, or a selection of them, for **Upload to QRZ Logbook**, **Upload to Club Log** and **Upload to LoTW**. The contacts chosen are sent whether or not they're marked as sent already (each service skips ones it has), with the key, token or Station Location in Settings, and marked Q, C or L when they're done. Beside the log's search box, a note shows the upload under way (how many of how many for the QRZ Logbook, which takes them one at a time), then how it went. Not offered in a log joined from another computer, as it uses this computer's settings.
+- **A live band spectrum**: the spectrum above the entry line now moves like a receiver's. The noise floor breathes, a faint peak-hold line sinks slowly behind the trace, and a new spot's peak grows out of the floor with a ripple while its callsign types in. Under the trace, a **waterfall** shows each spot's streak from when it was first spotted (in the last 30 minutes) to now, coloured as needed or worked. The radio's frequency glides to a new one and shades its passband (CW round it, data and phone on their sideband). The trace follows the app's colour (the colour bar at the top of the window) unless a fixed colour is picked from its dots. **Sweep** sends a band of light across every seven seconds that makes peaks flare, like a radar scan, for the look only (off to start with); **Waterfall** turns the waterfall off, and **Reset** puts both back. It's still when Windows is set to reduce animations, and isn't drawn while the window is hidden. Zooming no longer needs a mouse wheel: drag across a stretch of the spectrum to zoom into it, or use its **−** and **+** buttons (or the - and + keys, with 0 for the whole band), which suits a trackpad.
+- **DXCC on the world map**: the map's **DXCC** layer colours the land by DXCC entity: confirmed (by LoTW or card), worked, or not worked yet, with a count of each, and a dot for entities too small to show (islands, and the UN and ITU). Pick a band under the map to see it for that band; point at a country for its name and how it stands. The entities' land is worked out from Natural Earth's country outlines (public domain) and the country file (`scripts/make_dxccland.py`).
+- **Where you're heard**: **Heard chart** on the world map shows the stations hearing you, from the Reverse Beacon Network and PSK Reporter, by beam heading and distance from your station, shaded by signal strength, with the busiest directions. Choose how far back (15 minutes to everything kept), the band and the source; it updates as reports come in.
+- **Contest rate graph**: **Rate graph** in Contest info charts your contacts per 10 minutes or per hour through the whole contest, with your best 60 minutes (anywhere, not just on the hour) marked.
+- **DXCC over time**: the DXCC award window has an **Over time** view, a line of countries worked and one of countries confirmed, month by month, for the mode chosen, with DXCC's 100 marked. Point at a month for its counts.
+
+## [26.12.6] - 2026-12-03
+
+### Added
+
+- **LoTW and Club Log at a glance**: a LoTW·CL column in general logs. **L** is outlined when the contact is uploaded to LoTW and green with a tick when LoTW has confirmed it; **C** is outlined once it's been sent to Club Log. Click the header to sort by it. Contacts sent to Club Log (as they're logged, or with the whole log) are now marked as sent, also in ADIF exports (`CLUBLOG_QSO_UPLOAD_STATUS`). Club Log's **Fetch from Club Log** (was Fetch confirmations) now reads Club Log's whole list of your contacts and marks every one it holds as sent there (C), and ones it says are uploaded to LoTW (L), as well as LoTW's confirmations, and says how many it marked. A big log takes a few dozen of the 500 requests Club Log allows a day.
+- **Uploading to the QRZ Logbook**: Settings › QRZ.com has **Upload new contacts**, which sends the contacts not yet in your QRZ Logbook (500 at a time, as the logbook takes them one by one) and marks them with a **Q** in the LoTW·CL·QRZ column, along with ones it already had. **Fetch from QRZ** (was Fetch confirmations) now reads the whole logbook, marking every contact in it with a Q as well as its confirmations. Sent contacts carry `QRZCOM_QSO_UPLOAD_STATUS` in ADIF exports.
+- **DXCC award progress**: **Award progress** on the DXCC countries tile opens every current DXCC entity against your log, in Mixed, Phone, CW and Data: confirmed and worked counts, how many more for DXCC (100), the Honor Roll and #1 Honor Roll, the DXCC Challenge (band-countries, 160 to 6 m) and 5-Band DXCC. A grid shows each country on each band (W worked, ✓ confirmed), with a search, filters for what's not confirmed or not worked (on any band or one), and each band's confirmed count. Confirmed means by LoTW or QSL card, as ARRL counts it; QRZ.com confirmations can be added with a tick.
+- **Managing the chat from QSOXchange**: the chat server's operators (`QSOX_CHAT_ADMINS` on the server) get a **Callsigns** button in the chat, with who's waiting, approved and blocked, and Approve, Remove and Block (Remove and Block ask for a second click). It shows a count, and pulses, when someone is waiting, and says so as soon as someone new asks to join.
+
+### Changed
+
+- Club Log's **Test token** no longer fails when Club Log can't say how many requests have been used today (its usage count has been failing on Club Log's side); it checks the token by reading the log instead. **Fetch from Club Log** tries a page again once when Club Log's server has a fault, instead of stopping.
+- Right-clicking where QSOXchange has no menu of its own no longer opens the web view's (Back, Refresh, Print), where Refresh would reload the app. Text boxes and selected text keep theirs, for cut, copy and paste.
+- Fixed: in the log, the LoTW·CL·QRZ badges of rows scrolled under the column headings showed through them.
+- Fixed: the spectrum's summary ("hover the dots, or zoom") ran under its Reset button; it now shortens to fit.
+- Fixed: a build could show a blank window, when the page and its code were given different version stamps.
+- QSOXchange opens straight to the database and log used last time, instead of the start screen (not on macOS, which asks before an app opens Documents).
+- Club Log's **Upload whole log** is now **Upload new contacts**: it sends only the contacts without a C, so a log isn't sent twice. Club Log skips a contact it has only when the time matches to the second, so sending a log again (from another program, say, with times rounded to the minute) made copies there. **Re-send all** still sends everything, after a second click.
+- LoTW's **Fetch confirmations** asks only for confirmations since the last fetch for the open log, which is much quicker with a big log. **Fetch all** asks for every one again; importing contacts into a log does that on the next fetch too.
+- Faster with big logs: opening one takes about half as long. The log's rows are written straight from its contacts instead of every contact (with the ADIF fields it carries) being copied first, and the contacts' ADIF fields are read on all the computer's cores. The panels share one list of what's been worked instead of each making its own, and a DXpedition spot no longer looks through the whole log. Typing a call no longer redoes the log filter's work for every contact on each key, and start-up asks for everything it needs at once.
+
+## [26.12.5] - 2026-12-03
+
+### Added
+
+- **Settings › Connections**: when the DX cluster, the Reverse Beacon Network, PSK Reporter and the chat connected, dropped or were refused, and why, since QSOXchange started, newest first. **Copy** puts it on the clipboard, for asking for help.
+
+### Changed
+
+- The tiles can be put in any order. In the side panel (DX cluster, DXpeditions, chat, map, conditions, scores, Worked before and the rest), and in the main column (the band spectrum, the entry line and the log), drag a panel by the grip on its top edge, shown on hover; side panel tiles can also be dragged by their titles. A line shows where it will go, and the order is kept for next time. The band spectrum is now a panel of its own, above the entry line to start with. **About › Reset panel layout** puts both columns back in their first order, and the side panel back to its first width.
+- The DX cluster is chosen from a list (Settings › DX cluster, and the setup guide): the HRD cluster (WA9PIE) to start with, and **Add my own cluster…** for any other node, which stays in the list, with Remove to take it off.
+- A new install has the QSOXchange chat server (`wss://chat.vk2yi.com:23755/ws`) filled in; chat is still off until it's turned on.
+- When the DX cluster refuses the login (the callsign is logged in from another program, say), QSOXchange tries again five minutes later instead of giving up until it's restarted, and says so.
+
+## [26.12.4] - 2026-12-02
+
+### Added
+
+- **A setup guide on first launch.** A new install opens a short guide: your station (callsign, grid, name, email and address, which fill in new logs and Cabrillo headers), the online logbooks (QRZ.com, Club Log, LoTW), the DX cluster, the chat, backups and updates, then an offer to set up the radio. Any step can be skipped, or the whole guide; what's filled in is kept, and everything can be changed later in Settings. About has **Run the setup guide…** to go through it again. Existing installs don't see it; settings brought across from OpenVKCL do, filled in from them.
+
+### Changed
+
+- About shows an update's notes as plain text, just what's new.
+
+## [26.12.3] - 2026-12-02
+
+### Added
+
+- **A Cabrillo check.** Cabrillo… checks the log before you save it, and lists what it finds at the top: errors to fix first (no callsign, a category not chosen or not one of the contest's, a mode the contest doesn't have, a callsign that doesn't look like one, no contacts) and warnings worth a look (contacts that won't count or have an exchange problem, contacts out of time order, a serial number sent twice, dupes, no email or name, a multi-operator entry with no operators). Click a contact in the list to edit it. With errors, Save as… becomes Save anyway….
+
+### Changed
+
+- The chat server keeps the rooms' recent messages through a restart or an update, in `history.json` in its data volume (`QSOX_CHAT_SAVE_HISTORY=0` to keep them in memory only), and stops cleanly on `docker stop`.
+- The chat server's admin commands can be typed as `qsoxchat list`, `qsoxchat approve VK2ABC` and so on, with its `qsoxchat` script installed on the server; `reset` is now `remove`. Run without a command while the server is already running, it says so and lists the commands.
+
+### Fixed
+
+- The chat no longer gets stuck on "Connecting…" (26.12.2): waiting for approval, it asked the server again at once instead of every 30 seconds, ran into the server's limit of connections a minute, and stopped trying for a while.
+
+## [26.12.2] - 2026-12-02
+
+### Changed
+
+- **Callsigns in the chat are registered.** The first time you join a chat server, it registers your callsign to this computer with a secret key, which QSOXchange keeps in its settings; from then on no one else can chat as you. New callsigns wait for the server's operator to approve them: the chat says it's waiting and asks again every 30 seconds. A callsign registered to someone else is refused with a message saying to ask the operator to remove it. If the key never reaches QSOXchange, the server gives a new one to the same address for 10 minutes, and QSOXchange says so if it can't save the key. The chat server has `list`, `approve`, `remove` and `block` commands (typed as `qsoxchat approve VK2ABC` once its `qsoxchat` script is installed), and keeps the registrations in a volume.
+- A chat room with messages you haven't seen pulses until you open it, and its button says how many.
+- The chat server can email its operator (through Gmail or any SMTP account) when a new callsign is waiting for approval, at most 20 an hour.
+- The chat only connects to an encrypted (`wss://`) server; a plain `ws://` address is refused with a message saying so, except one on this computer, for trying a server out.
+- The chat server (`chat-server/`) limits each address to 5 connections at once and 10 a minute, and 8 messages in 10 seconds over all its connections; drops a connection not heard from in 75 seconds; removes invisible formatting characters (direction overrides, zero-width spaces) from messages; and logs connections, refusals and slow-downs (never what's said). Its README has a locked-down `docker run` and turns off Caddy's HTTP/3.
+
+## [26.12.1] - 2026-12-02
+
+### Added
+
+- **A CW keyer.** In CW the F-keys send typed messages as Morse, with N1MM's macros: `*` your call, `!` the call on the entry line, `#` the serial number and `{EXCH}` the exchange sent (599 goes out as 5NN). They're sent by the radio's own keyer, through Hamlib, FLRig (1.4 or later, with its CW keyer set up), TCI or a FlexRadio (CWX), or by a K1EL WinKeyer on a serial port. Run and S&P sets, F1 as CQ with CQ repeat, Esc to stop and the right-click to the settings all work as for voice. PgUp and PgDn change the speed by 2 wpm, and the speed shows beside CQ repeat. The messages are set under Keyer…, on its CW tab, with ▶ Send to try one.
+- **WSJT-X and JTDX.** A contact logged in WSJT-X (or JTDX) is logged in the open log here too, with its time, band, mode, reports, grid square and any contest exchange; one already in the log (same station, band and mode within two minutes) is skipped, and one the log doesn't take (a contest log on another band) is reported rather than logged. Turn it on under Settings › WSJT-X, which also says whether WSJT-X is running. A multicast address (such as 224.0.0.1) lets JTAlert or GridTracker listen too.
+- **Backups.** The database is copied whole into a Backups folder beside it (or a folder you choose) when it's opened, every hour while it's open and when QSOXchange closes, each time only if it has changed; the newest 20 are kept. Settings › Backups has Back up now, how many to keep and where, and the newest backup's time.
+- **Updates.** QSOXchange looks for a new version a few seconds after starting (this can be turned off in About), and an Update button appears in the toolbar when there is one: it downloads, installs and restarts. About also has Check for updates.
+
+- **LoTW.** Settings › LoTW uploads the open log's contacts not yet sent, signed by TQSL with your certificate and Station Location (contacts LoTW already has are skipped), and marks them sent. Fetch confirmations logs in to LoTW and marks the contacts it has confirmed; nothing is added to the log.
+- The DXpeditions spotted in the last half hour take turns in the toolbar's notice, a few seconds each, with the frequency, band and time of the latest spot; ones to a country or on a band not yet in the log come first, in the accent colour, and a newly needed one is shown at once. Click one to work it. Other messages still show first, for a few seconds.
+
+### Changed
+
+- The Voice keyer… button is now Keyer…, with Voice and CW tabs.
+- The main window has no frame: the header is its title bar (drag it to move the window, double-click it to maximise), with the version beside the name and minimise, maximise and close at the right.
+- The band spectrum starts taller (120 px rather than 60). A height you've set is kept.
+
 ## [26.11.20] - 2026-12-02
 
 ### Added

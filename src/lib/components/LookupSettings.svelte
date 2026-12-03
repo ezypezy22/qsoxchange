@@ -1,14 +1,26 @@
 <script lang="ts" module>
-  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat";
-  export const SECTIONS: [SettingsSection, string][] = [
+  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat" | "wsjtx" | "backup" | "lotw" | "connections";
+  /** The online services, together under one tab. */
+  export type Integration = "qrz" | "clublog" | "lotw";
+  export const INTEGRATIONS: [Integration, string][] = [
     ["qrz", "QRZ.com"],
     ["clublog", "Club Log"],
+    ["lotw", "LoTW"],
+  ];
+  export const isIntegration = (s: string): s is Integration => INTEGRATIONS.some(([id]) => id === s);
+  /** The Settings window's tabs, after Log setup: the integrations share one. */
+  export type SettingsTab = Exclude<SettingsSection, Integration> | "integrations";
+  export const SECTIONS: [SettingsTab, string][] = [
+    ["integrations", "Integrations"],
     ["confirm", "Confirmations"],
     ["cluster", "DX cluster"],
     ["chat", "Chat"],
+    ["wsjtx", "WSJT-X"],
+    ["backup", "Backups"],
     ["country", "Country file"],
     ["scp", "Check partial"],
     ["lists", "Code lists"],
+    ["connections", "Connections"],
   ];
 </script>
 
@@ -17,7 +29,8 @@
   import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, dateTimeText, errorText, zoneLabel, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type LogView, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus } from "$lib/api";
+  import { api, dateTimeText, errorText, zoneLabel, type BackupConfig, type BackupStatus, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type ConnectionEntry, type LogView, type LotwConfig, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus, type WsjtxConfig, type WsjtxStatus } from "$lib/api";
+  import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
   let {
     section,
@@ -25,6 +38,9 @@
     cluster = $bindable(),
     clublog = $bindable(),
     chat = $bindable(),
+    wsjtx = $bindable(),
+    backup = $bindable(),
+    lotw = $bindable(),
     stationCall,
     logOpen,
     onlogchange,
@@ -37,6 +53,9 @@
     cluster: ClusterConfig;
     clublog: ClubLogConfig;
     chat: ChatConfig;
+    wsjtx: WsjtxConfig;
+    backup: BackupConfig;
+    lotw: LotwConfig;
     /** Logs in to the cluster when no cluster callsign is set. */
     stationCall: string;
     /** Confirmations can only be fetched into an open log. */
@@ -67,7 +86,139 @@
   let testMessage = $state("");
   let testError = $state(false);
 
+  let wsjtxStatus = $state<WsjtxStatus | null>(null);
+
+  /** Clusters everyone can choose from; the operator adds their own (kept in `cluster.nodes`). */
+  const KNOWN_CLUSTERS: { node: string; name: string }[] = [{ node: "hrd.wa9pie.net:8000", name: "HRD cluster (WA9PIE)" }];
+  const ADD_CLUSTER = "+add";
+  /** The cluster chosen, as "host:port". */
+  let clusterNode = $derived(`${cluster.host.trim()}:${cluster.port}`);
+  /** The operator's own clusters: those added, and the one in use if it isn't listed. */
+  let ownClusters = $derived.by(() => {
+    const own = (cluster.nodes ?? []).filter((n) => !KNOWN_CLUSTERS.some((k) => k.node === n));
+    if (cluster.host.trim() && !KNOWN_CLUSTERS.some((k) => k.node === clusterNode) && !own.includes(clusterNode)) own.push(clusterNode);
+    return own;
+  });
+  let addingCluster = $state(false);
+  let newClusterHost = $state("");
+  let newClusterPort = $state(7300);
+  let newClusterProblem = $state("");
+
+  function chooseCluster(value: string) {
+    if (value === ADD_CLUSTER) {
+      addingCluster = true;
+      newClusterHost = "";
+      newClusterPort = 7300;
+      newClusterProblem = "";
+      return;
+    }
+    addingCluster = false;
+    const at = value.lastIndexOf(":");
+    cluster.host = value.slice(0, at);
+    cluster.port = Number(value.slice(at + 1));
+  }
+
+  function addCluster() {
+    const host = newClusterHost.trim().replace(/^telnet:\/\//i, "");
+    const port = Math.round(Number(newClusterPort));
+    if (!/^[a-z0-9.-]+$/i.test(host)) {
+      newClusterProblem = "Type the cluster's address, e.g. dxc.example.org";
+      return;
+    }
+    if (!(port >= 1 && port <= 65535)) {
+      newClusterProblem = "The port is a number from 1 to 65535";
+      return;
+    }
+    const node = `${host}:${port}`;
+    if (!KNOWN_CLUSTERS.some((k) => k.node === node) && !(cluster.nodes ?? []).includes(node)) cluster.nodes = [...(cluster.nodes ?? []), node];
+    cluster.host = host;
+    cluster.port = port;
+    addingCluster = false;
+  }
+
+  /** Take the chosen cluster off the list, and go back to the first known one. */
+  function removeCluster() {
+    cluster.nodes = (cluster.nodes ?? []).filter((n) => n !== clusterNode);
+    chooseCluster(KNOWN_CLUSTERS[0].node);
+  }
+
+  /** The connection log, newest first, kept fresh while it's showing. */
+  let connections = $state<ConnectionEntry[]>([]);
+  let connectionsCopied = $state(false);
+  const SERVICE_NAMES: Record<string, string> = { cluster: "DX cluster", rbn: "RBN", psk: "PSK Reporter", chat: "Chat" };
+  $effect(() => {
+    if (section !== "connections") return;
+    const load = () => api.connectionLog().then((all) => (connections = all.reverse())).catch(() => {});
+    load();
+    const timer = setInterval(load, 2000);
+    return () => clearInterval(timer);
+  });
+  /** When, in UTC: the time today, else the date too. */
+  function whenText(iso: string): string {
+    const t = new Date(iso);
+    const today = new Date().toISOString().slice(0, 10) === iso.slice(0, 10);
+    return today ? t.toISOString().slice(11, 19) : `${iso.slice(0, 10)} ${t.toISOString().slice(11, 19)}`;
+  }
+  async function copyConnections() {
+    const text = [...connections]
+      .reverse()
+      .map((e) => `${e.time.slice(0, 19).replace("T", " ")}Z  ${SERVICE_NAMES[e.service] ?? e.service}  ${e.ok ? "ok  " : "FAIL"}  ${e.text}`)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      connectionsCopied = true;
+      setTimeout(() => (connectionsCopied = false), 2000);
+    } catch {
+      // Not copied: the list is still there to read.
+    }
+  }
+  let backupStatus = $state<BackupStatus | null>(null);
+  let backupBusy = $state(false);
+  let backupMessage = $state<{ text: string; bad: boolean } | null>(null);
+
+  // The backup folder and count as the settings being edited would have them.
+  $effect(() => {
+    const cfg = $state.snapshot(backup) as BackupConfig;
+    if (section !== "backup") return;
+    const timer = setTimeout(() => api.backupStatus(cfg).then((s) => (backupStatus = s)).catch(() => {}), 200);
+    return () => clearTimeout(timer);
+  });
+
+  async function backUpNow() {
+    backupBusy = true;
+    backupMessage = null;
+    try {
+      const path = await api.backupNow();
+      backupMessage = { text: `Backed up to ${path}`, bad: false };
+      backupStatus = await api.backupStatus($state.snapshot(backup) as BackupConfig);
+    } catch (e) {
+      backupMessage = { text: errorText(e), bad: true };
+    } finally {
+      backupBusy = false;
+    }
+  }
+
+  /** Where TQSL is, as the settings being edited would find it. */
+  let tqslFound = $state<string | null | undefined>(undefined);
+  $effect(() => {
+    const path = lotw.tqsl_path;
+    if (section !== "lotw") return;
+    const timer = setTimeout(() => api.lotwTqsl(path).then((p) => (tqslFound = p)).catch(() => (tqslFound = null)), 200);
+    return () => clearTimeout(timer);
+  });
+
+  async function chooseTqsl() {
+    const path = await open({ multiple: false, directory: false, title: "Where is TQSL?" });
+    if (typeof path === "string") lotw.tqsl_path = path;
+  }
+
+  async function chooseBackupFolder() {
+    const dir = await open({ directory: true, multiple: false, title: "Folder for backups" });
+    if (typeof dir === "string") backup.folder = dir;
+  }
+
   onMount(async () => {
+    api.wsjtxStatus().then((s) => (wsjtxStatus = s)).catch(() => {});
     try {
       scp = await api.scpStatus();
       cty = await api.ctyStatus();
@@ -188,11 +339,15 @@
   }
 
   function confirmedText(s: MergeSummary): string {
-    if (!s.confirmed) return "No confirmed contacts found.";
+    const marked =
+      (s.on_clublog ? ` ${s.on_clublog.toLocaleString()} contacts marked as on Club Log (C).` : "") +
+      (s.on_qrz ? ` ${s.on_qrz.toLocaleString()} contacts marked as in the QRZ Logbook (Q).` : "");
+    const since = s.since ? ` since ${s.since}` : "";
+    if (!s.confirmed) return `No ${s.since ? "new " : ""}confirmed contacts found${since}.${marked}`;
     const parts = [`${s.updated.toLocaleString()} contacts newly confirmed`];
     if (s.already) parts.push(`${s.already.toLocaleString()} already confirmed`);
-    if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log`);
-    return `${s.confirmed.toLocaleString()} confirmations: ${parts.join(", ")}.`;
+    if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log (no contact with the same call and band within 30 minutes)`);
+    return `${s.confirmed.toLocaleString()} confirmations${since}: ${parts.join(", ")}.${marked}`;
   }
 
   async function sync(which: string, action: () => Promise<string>) {
@@ -222,6 +377,24 @@
     ...($state.snapshot(clublog) as ClubLogConfig),
     callsign: clublog.callsign.trim() || stationCall,
   });
+
+  /** Re-send everything to Club Log: clicked once it asks "Sure?", a second click within 4 s sends. */
+  let resendArmed = $state(false);
+  let resendTimer: ReturnType<typeof setTimeout> | undefined;
+  function uploadToClubLog(all: boolean) {
+    if (all && !resendArmed) {
+      resendArmed = true;
+      clearTimeout(resendTimer);
+      resendTimer = setTimeout(() => (resendArmed = false), 4000);
+      return;
+    }
+    resendArmed = false;
+    sync("clublog-up", async () => {
+      const r = await api.clublogUpload(clublogConfig(), all);
+      onlogchange(r.view);
+      return r.message;
+    });
+  }
 
   const fetchConfirmations = (which: string, fetch: () => Promise<{ summary: MergeSummary; view: LogView }>) =>
     sync(which, async () => {
@@ -355,19 +528,40 @@
         QRZ Logbook API key
         <input class="mono" bind:value={qrz.logbook_key} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" />
       </label>
+    </div>
+    <div class="row">
       <button
         onclick={() => fetchConfirmations("qrz", () => api.qrzSync(qrz.logbook_key))}
         disabled={!!syncBusy || !logOpen || !qrz.logbook_key.trim()}
-        title={logOpen ? "Mark contacts QRZ Logbook confirms as confirmed" : "Open a log first"}
+        title={logOpen
+          ? "Mark every contact in your QRZ Logbook as in it (Q), and the ones it confirms as confirmed"
+          : "Open a log first"}
       >
-        {syncBusy === "qrz" ? "Fetching…" : "Fetch confirmations"}
+        {syncBusy === "qrz" ? "Fetching…" : "Fetch from QRZ"}
+      </button>
+      <button
+        onclick={() =>
+          sync("qrz-up", async () => {
+            const r = await api.qrzUpload(qrz.logbook_key);
+            onlogchange(r.view);
+            return r.message;
+          })}
+        disabled={!!syncBusy || !logOpen || !qrz.logbook_key.trim()}
+        title={logOpen ? "Send the contacts in this log not yet in your QRZ Logbook (without a Q), 500 at a time" : "Open a log first"}
+      >
+        {syncBusy === "qrz-up" ? "Uploading…" : "Upload new contacts"}
       </button>
     </div>
-    {#if syncMessage.qrz?.text}<p class="status" class:bad={syncMessage.qrz.bad} class:ok={!syncMessage.qrz.bad}>{syncMessage.qrz.text}</p>{/if}
+    {#each ["qrz", "qrz-up"] as k (k)}
+      {#if syncMessage[k]?.text}<p class="status" class:bad={syncMessage[k].bad} class:ok={!syncMessage[k].bad}>{syncMessage[k].text}</p>{/if}
+    {/each}
     <p class="hint">
       The key is on the <a href="https://logbook.qrz.com/logbook" onclick={(e) => link(e, "https://logbook.qrz.com/logbook")}>QRZ Logbook</a>
-      page under Settings. Contacts confirmed on QRZ, by LoTW or by card are matched by callsign, band and time
-      (within 30 minutes) and counted as confirmed. Nothing is added to the log.
+      page under Settings. Fetch from QRZ marks every contact in your QRZ Logbook with a Q in the log, and the ones
+      confirmed on QRZ, by LoTW or by card as confirmed; contacts are matched by callsign, band and time (within 30
+      minutes), and nothing is added to the log. Upload new contacts sends the ones without a Q, 500 at a time (the
+      QRZ Logbook takes them one by one), and marks them; ones it already has are marked too. Fetch first if your
+      logbook was filled from another program.
     </p>
     {/if}
     {#if section === "clublog"}
@@ -409,18 +603,28 @@
     </label>
     <div class="row">
       <button
-        onclick={() => sync("clublog-up", () => api.clublogUpload(clublogConfig()))}
-        disabled={!!syncBusy || !logOpen}
-        title={logOpen ? "Send every contact in this log to Club Log" : "Open a log first"}
-      >
-        {syncBusy === "clublog-up" ? "Uploading…" : "Upload whole log"}
-      </button>
-      <button
         onclick={() => fetchConfirmations("clublog", () => api.clublogSync(clublogConfig()))}
         disabled={!!syncBusy || !logOpen}
-        title={logOpen ? "Mark contacts LoTW has confirmed, as Club Log knows them, as confirmed" : "Open a log first"}
+        title={logOpen
+          ? "Mark every contact Club Log has as on Club Log (C), and those LoTW has confirmed there as confirmed"
+          : "Open a log first"}
       >
-        {syncBusy === "clublog" ? "Fetching…" : "Fetch confirmations"}
+        {syncBusy === "clublog" ? "Fetching…" : "Fetch from Club Log"}
+      </button>
+      <button
+        onclick={() => uploadToClubLog(false)}
+        disabled={!!syncBusy || !logOpen}
+        title={logOpen ? "Send the contacts in this log not yet on Club Log (without a C)" : "Open a log first"}
+      >
+        {syncBusy === "clublog-up" ? "Uploading…" : "Upload new contacts"}
+      </button>
+      <button
+        class:arm={resendArmed}
+        onclick={() => uploadToClubLog(true)}
+        disabled={!!syncBusy || !logOpen}
+        title="Send every contact again, even ones Club Log has. It can make copies there if the times differ by seconds"
+      >
+        {resendArmed ? "Sure? It can make copies" : "Re-send all"}
       </button>
     </div>
     {#each ["clublog-test", "clublog-up", "clublog"] as k (k)}
@@ -431,9 +635,89 @@
       <a href="https://clublog.org/" onclick={(e) => link(e, "https://clublog.org/")}>clublog.org</a>, open Settings, then the
       API tab, give it a label such as QSOXchange and click Create token. Club Log shows the token once, so copy it
       straight into the box above. It starts with <b>cl_</b>. No password is needed, and the token only reaches the
-      callsigns on your account. Upload whole log adds your log to the one Club Log has, skipping contacts it already
-      holds. Fetch confirmations marks the contacts Club Log has matched with LoTW. Tokens aren't kept in your log
-      files.
+      callsigns on your account. Fetch from Club Log marks every contact Club Log holds with a C in the log, and the ones
+      it has matched with LoTW as confirmed; a big log takes a few dozen of the 500 requests Club Log allows a day. Upload
+      new contacts sends only the ones without a C, so fetch first if your log was sent from another program. Re-send all
+      sends everything: Club Log skips a contact only when its time matches to the second, so it can make copies. Tokens
+      aren't kept in your log files.
+    </p>
+    {/if}
+    {#if section === "lotw"}
+    <h3>Logbook of The World</h3>
+    <h4>Upload (push)</h4>
+    <div class="row">
+      <label class="grow">
+        TQSL Station Location
+        <input bind:value={lotw.station_location} placeholder="As named in TQSL, e.g. Home" autocomplete="off" spellcheck="false" />
+      </label>
+    </div>
+    <div class="row">
+      <label class="grow">
+        TQSL program
+        <input bind:value={lotw.tqsl_path} placeholder={tqslFound ?? "Found by itself where it's installed"} autocomplete="off" spellcheck="false" />
+      </label>
+      <button onclick={chooseTqsl}>Choose…</button>
+    </div>
+    <p class="status" class:ok={!!tqslFound} class:bad={tqslFound === null}>
+      {tqslFound ? `TQSL: ${tqslFound}` : tqslFound === null ? "TQSL isn't installed here (or isn't where it says above)" : ""}
+    </p>
+    <div class="row">
+      <button
+        onclick={() =>
+          sync("lotw-up", async () => {
+            const r = await api.lotwUpload($state.snapshot(lotw) as LotwConfig);
+            onlogchange(r.view);
+            return r.message;
+          })}
+        disabled={!!syncBusy || !logOpen || !tqslFound || !lotw.station_location.trim()}
+        title={logOpen ? "Sign the contacts not yet sent with TQSL and upload them" : "Open a log first"}
+      >
+        {syncBusy === "lotw-up" ? "Signing and uploading…" : "Upload new contacts"}
+      </button>
+    </div>
+    {#if syncMessage["lotw-up"]?.text}<p class="status" class:bad={syncMessage["lotw-up"].bad} class:ok={!syncMessage["lotw-up"].bad}>{syncMessage["lotw-up"].text}</p>{/if}
+
+    <h4>Confirmations (pull)</h4>
+    <div class="row">
+      <label>
+        LoTW callsign
+        <input
+          class="mono"
+          bind:value={lotw.callsign}
+          oninput={() => (lotw.callsign = lotw.callsign.toUpperCase())}
+          placeholder={stationCall}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </label>
+      <label>
+        LoTW password
+        <input type="password" bind:value={lotw.password} autocomplete="off" />
+      </label>
+      <button
+        onclick={() => fetchConfirmations("lotw", () => api.lotwSync($state.snapshot(lotw) as LotwConfig))}
+        disabled={!!syncBusy || !logOpen || !lotw.password}
+        title={logOpen ? "Mark the contacts LoTW has confirmed since the last fetch as confirmed" : "Open a log first"}
+      >
+        {syncBusy === "lotw" ? "Fetching…" : "Fetch confirmations"}
+      </button>
+      <button
+        onclick={() => fetchConfirmations("lotw", () => api.lotwSync($state.snapshot(lotw) as LotwConfig, true))}
+        disabled={!!syncBusy || !logOpen || !lotw.password}
+        title={logOpen ? "Fetch every confirmation LoTW has, not just the new ones" : "Open a log first"}
+      >
+        Fetch all
+      </button>
+    </div>
+    {#if syncMessage.lotw?.text}<p class="status" class:bad={syncMessage.lotw.bad} class:ok={!syncMessage.lotw.bad}>{syncMessage.lotw.text}</p>{/if}
+    <p class="hint">
+      Uploads go through ARRL's TQSL, which signs them with your certificate: install it from
+      <a href="https://lotw.arrl.org" onclick={(e) => link(e, "https://lotw.arrl.org")}>lotw.arrl.org</a>, load your
+      certificate, and make a Station Location for this callsign; type its name above. Upload new contacts sends the
+      open log's contacts not yet sent, skipping any LoTW already has, and marks them sent. Fetch confirmations logs in
+      to the LoTW website with the callsign and password above and marks the contacts LoTW has matched as confirmed;
+      nothing is added to the log. After the first time it asks only for confirmations since the last fetch for this log,
+      which is much quicker; Fetch all asks for every one again (importing contacts into the log does that next time too). The password is kept in QSOXchange's settings on this computer, not in your logs.
     </p>
     {/if}
     {#if section === "confirm"}
@@ -470,8 +754,23 @@
       Show spots of countries I still need, in general logs
     </label>
     <div class="row">
-      <label class="host">Cluster <input bind:value={cluster.host} autocomplete="off" spellcheck="false" /></label>
-      <label class="port">Port <input type="number" bind:value={cluster.port} min="1" max="65535" /></label>
+      <label class="host">
+        Cluster
+        <select value={addingCluster ? ADD_CLUSTER : clusterNode} onchange={(e) => chooseCluster(e.currentTarget.value)}>
+          {#each KNOWN_CLUSTERS as k (k.node)}
+            <option value={k.node}>{k.name}: {k.node}</option>
+          {/each}
+          {#if ownClusters.length}
+            <optgroup label="Your clusters">
+              {#each ownClusters as n (n)}<option value={n}>{n}</option>{/each}
+            </optgroup>
+          {/if}
+          <option value={ADD_CLUSTER}>Add my own cluster…</option>
+        </select>
+      </label>
+      {#if !addingCluster && ownClusters.includes(clusterNode)}
+        <button class="remove" onclick={removeCluster} title="Take {clusterNode} off the list">Remove</button>
+      {/if}
       <label>
         Login callsign
         <input
@@ -484,6 +783,19 @@
         />
       </label>
     </div>
+    {#if addingCluster}
+      <div class="row add-cluster">
+        <label class="host">
+          Address
+          <input bind:value={newClusterHost} placeholder="dxc.example.org" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="port">Port <input type="number" bind:value={newClusterPort} min="1" max="65535" /></label>
+        <button class="primary" onclick={addCluster}>Add</button>
+        <button onclick={() => (addingCluster = false)}>Cancel</button>
+      </div>
+      {#if newClusterProblem}<p class="status bad">{newClusterProblem}</p>{/if}
+      <p class="hint">Any DX Spider, AR-Cluster or CC Cluster node that takes telnet logins. Its address and port are on its web page or in cluster lists such as ng3k.com.</p>
+    {/if}
     <label class="check">
       <input type="checkbox" bind:checked={cluster.alert_spotted} />
       Mark my own callsign in the list, flashing, when it's spotted
@@ -541,12 +853,107 @@
     </label>
     <label>
       Server
-      <input class="mono" bind:value={chat.server} placeholder="wss://chat.example.org/ws" autocomplete="off" spellcheck="false" />
+      <input class="mono" bind:value={chat.server} placeholder="Blank for the QSOXchange chat server" autocomplete="off" spellcheck="false" />
     </label>
     <p class="hint">
       You chat as {stationCall || "the callsign in your log setup"}. The chat shows in the side panels and can be popped
       out into its own window; click a callsign in it to put it on the entry line.
     </p>
+    <p class="hint">
+      The first time you join a server, it registers your callsign to this computer, so no one else can chat as you,
+      and the server's operator may need to approve it first: the chat says when it's waiting. To chat from another
+      computer, ask the operator to remove your callsign, then join from the new one.
+    </p>
+    {/if}
+    {#if section === "wsjtx"}
+    <h3>WSJT-X</h3>
+    <label class="check">
+      <input type="checkbox" bind:checked={wsjtx.enabled} />
+      Log contacts here as WSJT-X (or JTDX) logs them
+    </label>
+    <div class="row">
+      <label class="host">
+        UDP Server address
+        <input class="mono" bind:value={wsjtx.address} placeholder="127.0.0.1" autocomplete="off" spellcheck="false" />
+      </label>
+      <label class="port">Port <input type="number" bind:value={wsjtx.port} min="1" max="65535" /></label>
+    </div>
+    {#if wsjtxStatus?.error}
+      <p class="status bad">{wsjtxStatus.error}</p>
+    {:else if wsjtxStatus?.listening}
+      <p class="status ok">Listening{wsjtxStatus.program ? `: ${wsjtxStatus.program} is running` : ", but nothing has been heard from WSJT-X yet"}</p>
+    {/if}
+    <p class="hint">
+      In WSJT-X, open File › Settings › Reporting: set the UDP Server and port to the same as here, tick "Accept UDP
+      requests", and tick "Prompt me to log QSO" or "Log automatically". When you log a contact there, it's logged in the
+      open log here, with its time, band, mode, report and grid square. One already in the log is skipped.
+    </p>
+    <p class="hint">
+      If JTAlert, GridTracker or another program is listening to WSJT-X too, set WSJT-X's UDP Server to a multicast address
+      such as 224.0.0.1 and use the same here, so all of them hear it. Changes take effect when you save.
+    </p>
+    {/if}
+    {#if section === "backup"}
+    <h3>Backups</h3>
+    <label class="check">
+      <input type="checkbox" bind:checked={backup.enabled} />
+      Back up my database when it's opened, every hour while it's open, and when QSOXchange closes (only when it has changed)
+    </label>
+    <div class="row">
+      <label class="grow">
+        Folder
+        <input bind:value={backup.folder} placeholder="A Backups folder beside the database" autocomplete="off" spellcheck="false" />
+      </label>
+      <button onclick={chooseBackupFolder}>Choose…</button>
+      <label class="port">Keep <input type="number" bind:value={backup.keep} min="1" max="1000" /></label>
+    </div>
+    {#if backupStatus}
+      <p class="status">
+        {backupStatus.count
+          ? `${backupStatus.count} backup${backupStatus.count === 1 ? "" : "s"} in ${backupStatus.folder}; the newest from ${backupStatus.latest_time ? dateTimeText(backupStatus.latest_time) : "?"} (${zoneLabel()})`
+          : `No backups yet in ${backupStatus.folder}`}
+      </p>
+    {:else}
+      <p class="status">Open your database to back it up.</p>
+    {/if}
+    <div class="row">
+      <button onclick={backUpNow} disabled={backupBusy || !backupStatus}>{backupBusy ? "Backing up…" : "Back up now"}</button>
+      <button onclick={() => backupStatus?.latest && revealItemInDir(backupStatus.latest)} disabled={!backupStatus?.latest}>Show backups</button>
+    </div>
+    {#if backupMessage}<p class="status" class:bad={backupMessage.bad} class:ok={!backupMessage.bad}>{backupMessage.text}</p>{/if}
+    <p class="hint">
+      Each backup is a whole copy of the database, named with the date and time it was made, and the oldest are removed
+      past the number to keep. To go back to one, choose Open log, then open the backup as your database (or close
+      QSOXchange and copy it over your database). A folder on another drive or a synced folder (OneDrive, Dropbox) keeps
+      them safe if this computer's disk fails. Back up now uses the folder and number saved, so save first after changing them.
+    </p>
+    {/if}
+    {#if section === "connections"}
+    <h3>Connections</h3>
+    <p class="hint">
+      When the DX cluster, the Reverse Beacon Network, PSK Reporter and the chat connected, dropped or were refused, and
+      why, since QSOXchange started (newest first, times in UTC). Worth a look when something won't connect, and worth
+      copying into an email when asking for help.
+    </p>
+    <div class="row">
+      <button onclick={copyConnections} disabled={!connections.length}>{connectionsCopied ? "Copied" : "Copy"}</button>
+    </div>
+    {#if connections.length}
+      <table class="netlog">
+        <tbody>
+          {#each connections as e, i (i)}
+            <tr class:fail={!e.ok}>
+              <td class="mono when">{whenText(e.time)}</td>
+              <td class="svc">{SERVICE_NAMES[e.service] ?? e.service}</td>
+              <td class="mark" aria-label={e.ok ? "ok" : "failed"}>{e.ok ? "✓" : "✗"}</td>
+              <td>{e.text}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {:else}
+      <p class="status">Nothing yet: connections show here as they're made.</p>
+    {/if}
     {/if}
   </div>
 
@@ -606,10 +1013,17 @@
   .row label.port {
     flex: 0 0 6em;
   }
+  .row label.grow {
+    flex: 1;
+  }
   .hint {
     font-size: 0.8rem;
     color: var(--muted);
     margin: 0;
+  }
+  button.arm {
+    border-color: var(--bad);
+    color: var(--bad);
   }
   .status {
     margin: 0;
@@ -619,6 +1033,39 @@
     color: var(--ok);
   }
   .bad {
+    color: var(--bad);
+  }
+  .row .remove {
+    align-self: flex-end;
+  }
+  .add-cluster button {
+    align-self: flex-end;
+  }
+  .netlog {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .netlog td {
+    padding: 3px 6px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .netlog .when {
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  .netlog .svc {
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .netlog .mark {
+    color: var(--ok);
+    font-weight: 700;
+  }
+  .netlog tr.fail .mark {
     color: var(--bad);
   }
 </style>
