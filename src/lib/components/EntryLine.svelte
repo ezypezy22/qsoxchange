@@ -3,6 +3,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { namedMode, spotMode } from "$lib/bandplan";
   import KeyerBar from "./KeyerBar.svelte";
+  import LevelMeter from "./LevelMeter.svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
   import {
     api,
@@ -340,6 +341,15 @@
     return `${go}\n${parts.join("\n")}`;
   }
 
+  /** What the keyer is doing (sending, recording, CQ repeat), shown at the end of the status line. */
+  let keyerState = $state<{ kind: "rec" | "tx" | "repeat" | "note"; text: string } | null>(null);
+  /** The keyboard's tips, behind the ? by Call. */
+  let keyHints = $derived(
+    (general
+      ? "Space moves between call and report fields · Tab also reaches name, comment and the Log button"
+      : "Space or Tab moves between fields · Tab also reaches the Log button") + " · Enter logs · Esc clears · Alt+arrows change band and mode",
+  );
+
   function openQrzPage() {
     if (callKey) openUrl(`https://www.qrz.com/db/${encodeURIComponent(callKey)}`);
   }
@@ -604,7 +614,7 @@
   <div class="workmain">
   <div class="fields">
     <label class="call">
-      Call
+      <span>Call<span class="keyhint" title={keyHints} aria-label="Keyboard: {keyHints}">?</span></span>
       <input
         class="mono"
         bind:this={callInput}
@@ -784,15 +794,35 @@
       <span class="warn" title={contest.number_list_error}
         >{contest.number_label} codes can't be checked: {contest.number_list_error}</span
       >
-    {:else}
-      <span class="muted"
-        >{general
-          ? "Space moves between call and report fields · Tab also reaches name, comment and the Log Button"
-          : "Space or Tab moves between fields · Tab also reaches the Log Button"} · Enter logs · Esc clears · Alt+arrows change
-        band/mode</span
-      >
+    {/if}
+    {#if keyerState}
+      <span class="kstate {keyerState.kind}">
+        {#if keyerState.kind === "tx"}<b class="tx">TX</b>{/if}{keyerState.text}
+        {#if keyerState.kind === "rec"}<LevelMeter />{/if}
+      </span>
     {/if}
   </div>
+
+  {#snippet entryTools()}
+    {#if keyer}
+      <button class="tool" tabindex="-1" onclick={stopSending} title="Stop sending (voice or CW) and any CQ repeat (Esc)">Stop</button>
+    {/if}
+    <button class="tool" tabindex="-1" onclick={clear} title="Clear the call and fields (Esc)">Wipe</button>
+    <button class="tool" tabindex="-1" onclick={() => onedit?.()} disabled={!onedit} title="Edit the most recent contact">Edit</button>
+    <button class="tool" tabindex="-1" onclick={openQrzPage} disabled={!plausible} title="Look the call up on QRZ.com">QRZ</button>
+    <button
+      class="tool"
+      tabindex="-1"
+      class:armed={spotArmed}
+      onclick={spotIt}
+      disabled={!canSpot}
+      title={canSpot
+        ? `Spot ${callKey} on ${((rig.freq_hz ?? 0) / 1000).toFixed(1)} to the DX cluster: click twice`
+        : "Needs a callsign and the radio's frequency"}
+    >
+      {spotArmed ? `Spot ${callKey} on ${((rig.freq_hz ?? 0) / 1000).toFixed(1)}?` : "Spot"}
+    </button>
+  {/snippet}
 
   {#if keyer}
     <KeyerBar
@@ -804,29 +834,12 @@
       freqHz={rig.connected ? rig.freq_hz : null}
       onchange={onkeyerchange}
       onsettings={onkeyersettings}
+      tools={entryTools}
+      bind:activity={keyerState}
     />
+  {:else}
+    <div class="funcs" role="group" aria-label="Entry functions">{@render entryTools()}</div>
   {/if}
-
-  <div class="funcs" role="group" aria-label="Entry functions">
-    {#if keyer}
-      <button tabindex="-1" onclick={stopSending} title="Stop sending (voice or CW) and any CQ repeat">Stop</button>
-    {/if}
-    <button tabindex="-1" onclick={clear} title="Clear the call and fields (Esc)">Wipe</button>
-    <button tabindex="-1" onclick={submit} disabled={busy || !call.trim()} title="Log the contact (Enter)">Log It</button>
-    <button tabindex="-1" onclick={() => onedit?.()} disabled={!onedit} title="Edit the most recent contact">Edit</button>
-    <button tabindex="-1" onclick={openQrzPage} disabled={!plausible} title="Look the call up on QRZ.com">QRZ</button>
-    <button
-      tabindex="-1"
-      class:armed={spotArmed}
-      onclick={spotIt}
-      disabled={!canSpot}
-      title={canSpot
-        ? `Spot ${callKey} on ${((rig.freq_hz ?? 0) / 1000).toFixed(1)} to the DX cluster: click twice`
-        : "Needs a callsign and the radio's frequency"}
-    >
-      {spotArmed ? `Spot ${callKey} on ${((rig.freq_hz ?? 0) / 1000).toFixed(1)}?` : "Spot It"}
-    </button>
-  </div>
 
   {#if callKey && scp && !scp.exact && (scp.partial.length || scp.near.length)}
     <div class="scp mono" aria-label="Super Check Partial">
@@ -977,24 +990,62 @@
     box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent);
   }
   /* Quick buttons for what the keyboard does, as in N1MM. */
+  /* The entry buttons: compact, at the end of the keyer's row (or a short row of their own with no keyer). */
   .funcs {
     display: flex;
-    gap: 6px;
+    gap: 4px;
+    justify-content: flex-end;
   }
-  .funcs button {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 5px 4px;
-    font-size: 0.85rem;
+  .tool {
+    font-size: 0.78rem;
+    padding: 3px 9px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
-  .funcs button.armed {
-    flex: 2 1 0;
+  .tool.armed {
     background: var(--bad);
     border-color: var(--bad);
     color: #fff;
+  }
+  /* The keyboard tips: a small ? by Call. */
+  .keyhint {
+    display: inline-grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    margin-left: 6px;
+    border-radius: 50%;
+    border: 1px solid var(--muted);
+    color: var(--muted);
+    font-size: 0.62rem;
+    font-weight: 700;
+    vertical-align: 1px;
+    cursor: help;
+  }
+  /* What the keyer is doing, at the end of the status line. */
+  .kstate {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+  .kstate.repeat {
+    color: var(--muted);
+  }
+  .kstate.rec {
+    color: var(--bad);
+    font-weight: 600;
+  }
+  .kstate.note {
+    color: var(--warn);
+  }
+  .kstate .tx {
+    padding: 0 6px;
+    border-radius: 3px;
+    background: var(--bad);
+    color: var(--bg);
+    font-weight: 700;
   }
   /* Mode and the time, at the end of the band row: only without radio control. */
   .rowend {

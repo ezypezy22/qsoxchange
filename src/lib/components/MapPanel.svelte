@@ -1495,7 +1495,7 @@
 
 <style>
   section {
-    /* The DXCC layer's ordinal steps (one hue, blue): more is brighter, on the map's dark background in either theme. */
+    /* The DXCC layer's ordinal steps (one hue, blue): more is brighter on the dark map, darker on the light one. */
     --dxcc-worked: #2a78d6;
     --dxcc-confirmed: #9ec5f4;
     background: var(--panel);
@@ -1729,5 +1729,9 @@
   }
   .dxkey .no {
     background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  :global(:root[data-theme="light"]) section {
+    --dxcc-worked: #86b6ef;
+    --dxcc-confirmed: #1c5cab;
   }
 </style>

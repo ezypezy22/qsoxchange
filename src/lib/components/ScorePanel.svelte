@@ -635,7 +635,7 @@
     background: var(--readout-bg);
     border: 1px solid var(--readout-border);
     border-radius: var(--radius);
-    box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.6);
+    box-shadow: var(--readout-inset);
     padding: 2px 10px;
     margin-bottom: 6px;
   }

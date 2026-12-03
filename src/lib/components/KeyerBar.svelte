@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, untrack, type Snippet } from "svelte";
   import { listen } from "@tauri-apps/api/event";
-  import LevelMeter from "./LevelMeter.svelte";
   import {
     api,
     cwKeyId,
@@ -26,6 +25,8 @@
     freqHz = null,
     onchange,
     onsettings,
+    tools,
+    activity = $bindable(null),
   }: {
     config: KeyerConfig;
     /** Voice messages only play in phone modes. */
@@ -43,6 +44,10 @@
     onchange: (config: KeyerConfig) => void;
     /** Open the voice keyer settings: a right-click on an F-key. */
     onsettings?: () => void;
+    /** More buttons at the end of the row (the entry line's Stop, Wipe and the rest). */
+    tools?: Snippet;
+    /** What the keyer is doing, for the entry line's status line to show: none when it's idle. */
+    activity?: { kind: "rec" | "tx" | "repeat" | "note"; text: string } | null;
   } = $props();
 
   let set = $state<KeySet>("run");
@@ -97,6 +102,19 @@
   /** What the status calls the CQ key while it plays: CQ repeat waits for it to finish. */
   let cqFile = $derived(keysOf("run")[0]?.id ?? "");
   let active = $derived(phone || cw);
+  // What the keyer is doing, handed to the entry line's status line.
+  $effect(() => {
+    activity = status.recording
+      ? { kind: "rec", text: `● Recording ${set === "run" ? "Run" : "S&P"} key: press Ctrl+Shift+F-key or Esc to stop` }
+      : status.playing
+        ? { kind: "tx", text: `${cw ? "sending" : "playing"} ${playingLabel} · Esc stops` }
+        : repeat
+          ? { kind: "repeat", text: `${nextCq ? "CQ again shortly" : "CQ repeat on: F1 to start"} · Esc or typing a call stops it` }
+          : note
+            ? { kind: "note", text: note }
+            : null;
+  });
+
   let playingLabel = $derived.by(() => {
     const p = status.playing;
     if (!p) return "";
@@ -332,44 +350,47 @@
       />wpm
     </label>
   {/if}
-</div>
-<div class="state">
-  {#if status.recording}
-    <span class="rec">● Recording {set === "run" ? "Run" : "S&P"} key: press Ctrl+Shift+F-key or Esc to stop</span>
-    <LevelMeter />
-  {:else if status.playing}
-    <span class="tx">TX</span> <span>{cw ? "sending" : "playing"} {playingLabel} · Esc stops</span>
-  {:else if repeat}
-    <span class="muted">{nextCq ? "CQ again shortly" : "CQ repeat on: F1 to start"} · Esc or typing a call stops it</span>
-  {:else if note}
-    <span class="warn">{note}</span>
-  {/if}
+  {#if tools}<div class="tools">{@render tools()}</div>{/if}
 </div>
 
 <style>
-  /* Run and S&P along the top, the F-keys and CQ repeat below them, as in N1MM. */
+  /* Everything in one row, as in N1MM's compact layout: Run and S&P, the twelve F-keys, CQ repeat, then the tools.
+     On a narrow window the keys fold into two rows of six. */
   .bar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
-    grid-template-areas:
-      "sets sets sets sets"
-      "keys repeat every wpm";
-    gap: 6px;
+    container-type: inline-size;
+    display: flex;
+    gap: 5px;
     align-items: stretch;
   }
   .sets {
-    grid-area: sets;
+    flex: none;
     display: flex;
-    gap: 6px;
+    gap: 4px;
+    align-items: center;
   }
   .bar.off .keys {
     opacity: 0.55;
   }
   .keys {
-    grid-area: keys;
+    flex: 1 1 auto;
+    min-width: 0;
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(12, minmax(0, 1fr));
     gap: 4px;
+  }
+  @container (max-width: 1100px) {
+    .keys {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+  }
+  .tools {
+    flex: none;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    margin-left: 4px;
+    padding-left: 8px;
+    border-left: 1px solid var(--border);
   }
   button {
     font-size: 0.78rem;
@@ -377,10 +398,11 @@
   }
   .key {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
+    gap: 4px;
     min-width: 0;
-    line-height: 1.15;
+    line-height: 1.2;
+    padding: 4px 6px;
   }
   .key .f {
     font-size: 0.68rem;
@@ -447,8 +469,8 @@
   }
   .set {
     flex: 0 0 auto;
-    min-width: 4.5em;
-    padding: 3px 14px;
+    min-width: 3.6em;
+    padding: 3px 10px;
     font-weight: 700;
     border-radius: 10px;
     --key: var(--accent);
@@ -463,8 +485,10 @@
     box-shadow: 0 0 10px 2px color-mix(in srgb, var(--key) 60%, transparent);
   }
   .repeat {
-    grid-area: repeat;
+    flex: none;
+    align-self: center;
     border-radius: 10px;
+    white-space: nowrap;
   }
   .repeat.on {
     background: color-mix(in srgb, var(--warn) 28%, var(--panel));
@@ -473,40 +497,16 @@
     animation: glow 1.6s ease-in-out infinite;
   }
   .every {
-    grid-area: every;
+    flex: none;
     display: flex;
     align-items: center;
     gap: 2px;
     font-size: 0.78rem;
     color: var(--muted);
   }
-  .every.wpm {
-    grid-area: wpm;
-  }
   .every input {
     width: 3.6em;
     padding: 2px 4px;
     font-size: 0.78rem;
-  }
-  .state {
-    min-height: 1.1rem;
-    font-size: 0.82rem;
-  }
-  .tx {
-    padding: 0 6px;
-    border-radius: 3px;
-    background: var(--bad);
-    color: var(--bg);
-    font-weight: 700;
-  }
-  .rec {
-    color: var(--bad);
-    font-weight: 600;
-  }
-  .warn {
-    color: var(--warn);
-  }
-  .muted {
-    color: var(--muted);
   }
 </style>

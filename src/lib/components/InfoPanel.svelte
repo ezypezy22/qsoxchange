@@ -297,7 +297,7 @@
     background: var(--readout-bg);
     border: 1px solid var(--readout-border);
     border-radius: var(--radius);
-    box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.5);
+    box-shadow: var(--readout-inset);
     cursor: help;
   }
   .tile b {

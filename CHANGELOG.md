@@ -11,6 +11,11 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Changed
 
+- The light theme is light throughout: the readouts (the DXCC count, the solar figures, the radio and clock in the title bar), the Day and Night switch, the chat and the world map were kept dark like a radio's display, and are now a pale panel with dark figures, following the colour bar as before.
+- **A compact entry line, for more log.** Run and S&P, the twelve F-keys (each "F1 CQ" on one line), CQ repeat and the entry buttons (Stop, Wipe, Edit, QRZ, Spot) now share one row; on a narrow window the F-keys fold into two rows of six. Log It is gone, as the Log button does the same. What the keyer is doing (TX, recording, CQ repeat) shows at the end of the check line under the call instead of a line of its own, and the keyboard tips are behind a **?** by Call. The entry panel is about 120 px shorter, some five more rows of log.
+
+### Changed
+
 - **More room for the log.** The menu row is gone: its buttons are in the title bar, with **Log ▾** (new, open, import and export, and a contest's Cabrillo, score sheet and QTCs) and **Share ▾** (join or share a log, or leave one) as drop-downs, and the DXpedition ticker and messages after them. The band buttons go across the top of the entry panel instead of down its side, and each shows what's worked on that band underneath, for Phone, CW and Data: the call being entered worked (amber) or confirmed (green), or faintly its country; the mode you're on is the taller mark. That replaces the separate worked grid, and the row with the Band and Mode lists and Enter time is gone: the band row chooses the band; without radio control, a Mode list and a clock button (to log at a time you type, for a contact made earlier) sit at its end, and with the radio connected and followed neither shows, as the radio gives the mode and the time is now. Point at a band for the details.
 
 ## [26.12.7] - 2026-12-03

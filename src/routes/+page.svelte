@@ -1805,7 +1805,7 @@
     border: 1px solid var(--readout-border);
     border-radius: var(--radius);
     box-shadow:
-      inset 0 2px 6px rgb(0 0 0 / 0.7),
+      var(--readout-inset),
       0 1px 0 rgb(255 255 255 / 0.05);
     color: var(--readout-fg);
     white-space: nowrap;

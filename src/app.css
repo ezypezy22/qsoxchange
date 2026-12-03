@@ -17,12 +17,14 @@
   --primary-border: #ffa630;
   --primary-hover: #f79a2c;
   --primary-fg: #1a1206;
-  /* The recessed LCD readouts stay dark in both themes. */
+  /* The recessed LCD readouts: dark here, and a pale panel with dark figures in the light theme. */
   --readout-bg: #0a0a08;
   --readout-border: #000;
   --readout-fg: #ffb347;
   --readout-dim: #8a6a3e;
   --glow: 0 0 8px rgb(255 166 48 / 0.45);
+  /* How deep a readout is set into its panel. */
+  --readout-inset: inset 0 2px 6px rgb(0 0 0 / 0.6);
   --key-top: #2a2e33;
   --key-bottom: #1c1f23;
   --bevel: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.5);
@@ -53,11 +55,12 @@
   --primary-border: #a85a00;
   --primary-hover: #ad5d00;
   --primary-fg: #fff;
-  --readout-bg: #1b1a17;
-  --readout-border: #8f877a;
-  --readout-fg: #ffb347;
-  --readout-dim: #9c7c50;
-  --glow: 0 0 6px rgb(255 166 48 / 0.35);
+  --readout-bg: #efeae0;
+  --readout-border: #c2baac;
+  --readout-fg: #a85400;
+  --readout-dim: #8a7a60;
+  --glow: none;
+  --readout-inset: inset 0 1px 3px rgb(0 0 0 / 0.14);
   --key-top: #fdfcf9;
   --key-bottom: #e7e2d8;
   --bevel: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 1px 1px rgb(0 0 0 / 0.12);
