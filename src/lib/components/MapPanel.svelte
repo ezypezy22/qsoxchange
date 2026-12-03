@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { logIndex } from "$lib/logindex";
   import { save } from "@tauri-apps/plugin-dialog";
   import PopOutButton from "./PopOutButton.svelte";
   import { api, type HeardReport, type HeardStatus, type Place, type QsoRow, type Spot } from "$lib/api";
@@ -581,7 +582,7 @@
   let coordsReady = $state(false);
   /** Why nothing can be placed, when that's so. */
   let problem = $state("");
-  let worked = $derived(new Set(general ? qsos.flatMap((q) => (q.dxcc != null ? [q.dxcc] : [])) : []));
+  let worked = $derived(general ? logIndex(qsos).dxcc : new Set<number>());
 
   function spotArc(s: Spot, at: number) {
     if (s.dxcc == null) return;

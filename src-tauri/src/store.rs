@@ -2,6 +2,7 @@ use crate::bands;
 use crate::model::{LogSetup, Qso, QsoDetails};
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Single-log `.qsox` files: what QSOXchange used before databases. They are only
@@ -104,11 +105,24 @@ pub(crate) fn time_str(t: &DateTime<Utc>) -> String {
 }
 
 pub(crate) fn row_to_qso(row: &Row) -> rusqlite::Result<Qso> {
+    let (mut q, adif) = row_to_qso_raw(row)?;
+    q.details.adif = parse_adif_json(&adif);
+    Ok(q)
+}
+
+/// A contact's other ADIF fields, from how they're stored (JSON; empty for none).
+pub(crate) fn parse_adif_json(json: &str) -> BTreeMap<String, String> {
+    if json.is_empty() { BTreeMap::new() } else { serde_json::from_str(json).unwrap_or_default() }
+}
+
+/// A contact from its row, without its other ADIF fields, which come back as stored (JSON):
+/// reading those is most of the time a big log takes to read, so it can be shared out.
+pub(crate) fn row_to_qso_raw(row: &Row) -> rusqlite::Result<(Qso, String)> {
     let time: String = row.get(1)?;
     let time = DateTime::parse_from_rfc3339(&time)
         .map(|t| t.with_timezone(&Utc))
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e)))?;
-    Ok(Qso {
+    let q = Qso {
         id: row.get(0)?,
         time,
         call: row.get(2)?,
@@ -135,9 +149,10 @@ pub(crate) fn row_to_qso(row: &Row) -> rusqlite::Result<Qso> {
             lotw_rcvd: row.get(22)?,
             eqsl_sent: row.get(23)?,
             eqsl_rcvd: row.get(24)?,
-            adif: serde_json::from_str(&row.get::<_, String>(25)?).unwrap_or_default(),
+            adif: BTreeMap::new(),
         },
-    })
+    };
+    Ok((q, row.get(25)?))
 }
 
 pub(crate) fn adif_json(d: &QsoDetails) -> String {

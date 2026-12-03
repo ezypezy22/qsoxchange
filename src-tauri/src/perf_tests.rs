@@ -141,3 +141,33 @@ fn perf_big_general_log() {
     }
     std::fs::remove_dir_all(&base).ok();
 }
+
+/// Timings on a copy of a real database (`QSOX_PERF_DB`): each step of opening its first log.
+#[test]
+#[ignore]
+fn perf_real_database() {
+    let (Some(real), Ok(path)) = (real_config(), std::env::var("QSOX_PERF_DB")) else {
+        println!("set QSOX_PERF_DB to a copy of a database: skipped");
+        return;
+    };
+    let base = std::env::temp_dir().join(format!("qsox-perf-real-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let config = base.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::copy(real.join("cty.csv"), config.join("cty.csv")).unwrap();
+    let state = AppState::new(&config, &base);
+    let db = Database::open(std::path::Path::new(&path)).unwrap();
+    let id = db.logs().unwrap()[0].id;
+    let (store, _, _) = db.open_log(id).unwrap();
+    let qsos = time("reading the contacts", || store.qsos().unwrap());
+    let fields: usize = qsos.iter().map(|q| q.details.adif.len()).sum();
+    println!("            {} contacts, {:.1} ADIF fields each on average", qsos.len(), fields as f64 / qsos.len() as f64);
+    time("cloning them all", || qsos.clone());
+    for _ in 0..2 {
+        time("opening the log (all of it)", || start_log(&state, &db, id).unwrap());
+    }
+    let v = time("get_log (the view of the open log)", || crate::commands::get_log_inner(&state).unwrap());
+    time("  as JSON", || serde_json::to_string(&v).unwrap());
+    crate::commands::time_view_parts(&state);
+    std::fs::remove_dir_all(&base).ok();
+}

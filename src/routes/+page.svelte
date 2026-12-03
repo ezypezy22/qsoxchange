@@ -62,6 +62,8 @@
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
   import type { SettingsSection } from "$lib/components/LookupSettings.svelte";
   import MoveDialog from "$lib/components/MoveDialog.svelte";
+  import DxccAwardDialog from "$lib/components/DxccAwardDialog.svelte";
+  import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
   import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
@@ -136,8 +138,10 @@
   let range = $state<DateRange>({ from: "", to: "" });
 
   let entry: EntryLine | undefined = $state();
+  /** The DXCC award's progress, opened from the DXCC tile. */
+  let awardOpen = $state(false);
 
-  let worked = $derived(new Set(view?.qsos.map((q) => q.call) ?? []));
+  let worked = $derived(view ? logIndex(view.qsos).calls : new Set<string>());
   let general = $derived(!!view?.contest.general);
   let rangeRows = $derived.by(() => {
     if (!view || !general) return [];
@@ -213,8 +217,9 @@
     if (settings && !spotAllowed(s, settings.cluster, myCall())) return;
     let need: DxTick["need"] = null;
     if (view?.contest.general && s.dxcc != null) {
-      if (!view.qsos.some((q) => q.dxcc === s.dxcc)) need = "country";
-      else if (s.band && !view.qsos.some((q) => q.dxcc === s.dxcc && q.band === s.band)) need = "band";
+      const ix = logIndex(view.qsos);
+      if (!ix.dxcc.has(s.dxcc)) need = "country";
+      else if (s.band && !ix.dxccBand.has(`${s.dxcc}|${s.band}`)) need = "band";
     }
     const rest = dxTicker.filter((t) => t.spot.call !== s.call);
     const item = { spot: s, need };
@@ -1366,6 +1371,7 @@
           stationCall={myCall()}
           oncall={(c) => entry?.useSpot(c, null)}
           onspot={(s) => entry?.workSpot(s)}
+          onaward={() => (awardOpen = true)}
         />
       {/key}
     </main>
@@ -1615,6 +1621,9 @@
   />
 {/if}
 
+{#if awardOpen && view}
+  <DxccAwardDialog qsos={view.qsos} onclose={() => (awardOpen = false)} />
+{/if}
 {#if adifDialog && view}
   <AdifDialog
     kind={adifDialog.kind}

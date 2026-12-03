@@ -380,6 +380,28 @@ pub struct LogStore {
 }
 
 impl LogStore {
+    /// A note kept with this log (where the last LoTW fetch got to, say).
+    pub fn note(&self, key: &str) -> Result<Option<String>, String> {
+        self.conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [format!("log:{}:{key}", self.log_id)], |r| r.get(0))
+            .optional()
+            .map_err(err)
+    }
+
+    /// Keep a note with this log; an empty value removes it.
+    pub fn set_note(&self, key: &str, value: &str) -> Result<(), String> {
+        let key = format!("log:{}:{key}", self.log_id);
+        let done = if value.is_empty() {
+            self.conn.execute("DELETE FROM meta WHERE key = ?1", [key])
+        } else {
+            self.conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+        };
+        done.map(|_| ()).map_err(err)
+    }
+
     pub fn save_setup(&self, setup: &LogSetup) -> Result<(), String> {
         let setup = serde_json::to_string(setup).map_err(err)?;
         self.conn
@@ -393,10 +415,25 @@ impl LogStore {
             .conn
             .prepare(&format!("SELECT {COLUMNS} FROM qso WHERE log_id = ?1 AND deleted = 0 ORDER BY time, id"))
             .map_err(err)?;
-        stmt.query_map([self.log_id], row_to_qso)
+        let mut rows = stmt
+            .query_map([self.log_id], store::row_to_qso_raw)
             .map_err(err)?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(err)
+            .map_err(err)?;
+        // Each contact's other ADIF fields (imported ones carry a score of them), read on all
+        // the computer's cores at once: on one, they're most of the time a big log takes.
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+        let chunk = rows.len().div_ceil(cores).max(2000);
+        std::thread::scope(|s| {
+            for part in rows.chunks_mut(chunk) {
+                s.spawn(move || {
+                    for (q, adif) in part {
+                        q.details.adif = store::parse_adif_json(adif);
+                    }
+                });
+            }
+        });
+        Ok(rows.into_iter().map(|(q, _)| q).collect())
     }
 
     pub fn insert(&self, q: &Qso) -> Result<i64, String> {

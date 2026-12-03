@@ -202,8 +202,9 @@
     const s = lotwState(r);
     return s === "cfm" ? "LoTW: confirmed" : s === "sent" ? "LoTW: uploaded, not confirmed yet" : "LoTW: not uploaded";
   }
-  /** For sorting the column: confirmed, then uploaded, then Club Log alone, then nothing. */
-  const onlineRank = (r: QsoRow) => ({ cfm: 4, sent: 2, "": 0 })[lotwState(r)] + (r.clublog_sent ? 1 : 0);
+  /** For sorting the column: confirmed, then uploaded, then by Club Log and QRZ, then nothing. */
+  const onlineRank = (r: QsoRow) =>
+    ({ cfm: 8, sent: 4, "": 0 })[lotwState(r)] + (r.clublog_sent ? 2 : 0) + (r.qrz_sent ? 1 : 0);
 
   let timeLabel = $derived(zoneLabel() === "UTC" ? "UTC" : "Local");
   /** Where the contact was, as a frequency in kHz, or its band when the frequency isn't known. */
@@ -224,7 +225,7 @@
     // (or Name does, in a window too narrow for comments).
     { key: "country", label: "Country", width: "11rem", value: (r) => text(r.country ?? "") },
     { key: "name", label: "Name", width: showComment ? "13rem" : undefined, value: (r) => text(r.name) },
-    { key: "online", label: "LoTW·CL", width: "6.2rem", value: (r) => onlineRank(r) },
+    { key: "online", label: "LoTW·CL·QRZ", width: "7.4rem", value: (r) => onlineRank(r) },
     { key: "comment", label: "Comment", optional: true, value: (r) => text(r.comment) },
     ...(showOperator ? [{ key: "operator", label: "Op", width: "5.5rem", value: (r: QsoRow) => operatorOf(r) }] : []),
   ]);
@@ -703,6 +704,7 @@
               <td class="online">
                 <span class="badge {lotwState(r)}" title={lotwTitle(r)}>L{lotwState(r) === "cfm" ? "✓" : ""}</span>
                 <span class="badge" class:sent={r.clublog_sent} title={r.clublog_sent ? "Club Log: sent" : "Club Log: not sent"}>C</span>
+                <span class="badge" class:sent={r.qrz_sent} title={r.qrz_sent ? "QRZ Logbook: in it" : "QRZ Logbook: not sent"}>Q</span>
               </td>
               {#if showComment}<td class="muted" title={r.comment}>{r.comment}</td>{/if}
               {#if showOperator}<td class="mono">{operatorOf(r)}</td>{/if}

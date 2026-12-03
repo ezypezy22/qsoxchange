@@ -57,6 +57,7 @@
     chat = null,
     stationCall = "",
     oncall,
+    onaward,
     band = "",
     onband,
     place = null,
@@ -86,6 +87,8 @@
     stationCall?: string;
     /** A callsign clicked in the chat. */
     oncall?: (call: string) => void;
+    /** Open the DXCC award's progress, from the DXCC tile. */
+    onaward?: () => void;
     /** The band on the entry line, outlined in the conditions. */
     band?: string;
     /** A band clicked in the conditions: go there. */
@@ -315,6 +318,9 @@
         <span class="muted">· {dx.all.qsos.toLocaleString()} QSOs</span>
       </p>
       <p class="muted">{rangeText}</p>
+      {#if onaward}
+        <p><button class="award" onclick={onaward} title="Every country, by band and mode, against the DXCC awards">Award progress</button></p>
+      {/if}
       {#if dx.classes.length}
         <table>
           <thead>
@@ -585,6 +591,10 @@
   }
   aside.alone :global(ul) {
     max-height: none;
+  }
+  .award {
+    font-size: 0.75rem;
+    padding: 2px 10px;
   }
   .head {
     display: flex;

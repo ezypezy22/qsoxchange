@@ -201,6 +201,14 @@ export interface Qso {
   eqsl_rcvd: string;
 }
 
+/** A current DXCC entity, from the country file. */
+export interface DxccEntity {
+  dxcc: number;
+  name: string;
+  prefix: string;
+  cont: string;
+}
+
 /** The country a station is in, from the country file. */
 export interface Country {
   dxcc: number;
@@ -231,6 +239,8 @@ export type QsoRow = Qso &
     confirmed: boolean;
     /** Sent to Club Log. */
     clublog_sent: boolean;
+    /** In the QRZ Logbook. */
+    qrz_sent: boolean;
     /** Set for a QTC (WAE), which reports earlier contacts instead of being one. */
     qtc?: QtcView;
   };
@@ -260,6 +270,7 @@ const ROW_DEFAULTS = {
   new_dxcc: false,
   confirmed: false,
   clublog_sent: false,
+  qrz_sent: false,
 } as const;
 
 const RESULT_DEFAULTS: QsoResult = {
@@ -709,6 +720,10 @@ export interface MergeSummary {
   unmatched: number;
   /** Contacts newly marked as on Club Log, from Club Log's own list. */
   on_clublog: number;
+  /** Contacts newly marked as in the QRZ Logbook, from the logbook's own list. */
+  on_qrz: number;
+  /** Only confirmations since this day (YYYY-MM-DD) were fetched; empty when all were. */
+  since: string;
 }
 
 export interface SyncResult {
@@ -1051,7 +1066,8 @@ export const api = {
   /** Where TQSL is (from `path`, or the usual places), or null if it isn't. */
   lotwTqsl: (path: string) => invoke<string | null>("lotw_tqsl", { path }),
   /** Mark the contacts LoTW has confirmed as confirmed. */
-  lotwSync: (config: LotwConfig) => invoke<SyncResult>("lotw_sync", { config }),
+  /** LoTW's confirmations since the last fetch for this log, or with `all` every one. */
+  lotwSync: (config: LotwConfig, all = false) => invoke<SyncResult>("lotw_sync", { config, all }),
   /** Sign the contacts not yet sent to LoTW with TQSL, upload them and mark them sent. */
   lotwUpload: (config: LotwConfig) => invoke<{ sent: number; message: string; view: LogView }>("lotw_upload", { config }),
   /** Back up the open database now; returns the backup's path. */
@@ -1072,12 +1088,17 @@ export const api = {
   /** Where a call's country is, from the country file. */
   /** Where every country is: [DXCC number, latitude, longitude]. */
   dxccCoords: () => invoke<[number, number, number][]>("dxcc_coords"),
+  /** Every current DXCC entity, from the country file, by prefix. */
+  dxccEntities: () => invoke<DxccEntity[]>("dxcc_entities"),
   /** Save a PNG picture (its bytes) to a file. */
   savePng: (path: string, data: number[]) => invoke<void>("save_png", { path, data }),
   /** Where each call's country is, as [latitude, longitude]; null where it isn't known. */
   callPlaces: (calls: string[]) => invoke<([number, number] | null)[]>("call_places", { calls }),
   callPlace: (call: string) => invoke<Place | null>("call_place", { call }),
   qrzLookup: (call: string) => invoke<QrzInfo | null>("qrz_lookup", { call }),
+  /** Send the contacts not yet in the QRZ Logbook (500 at a time). */
+  qrzUpload: (key: string) =>
+    invoke<{ message: string; view: LogView }>("qrz_upload", { key }).then((r) => ({ ...r, view: fillView(r.view) })),
   qrzSync: (key: string) =>
     invoke<SyncResult>("qrz_sync", { key }).then((r) => ({ ...r, view: fillView(r.view) })),
   importConfirmations: (path: string) =>

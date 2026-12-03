@@ -283,8 +283,72 @@ pub fn form(pairs: &[(&str, &str)]) -> String {
     pairs.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
 }
 
-/// Every confirmed contact in the QRZ Logbook that `key` opens, as ADIF records.
-pub async fn fetch_confirmed(key: &str, agent: &str) -> Result<Vec<crate::import::Record>, String> {
+/// The ADIF field that says a contact has been sent to the QRZ Logbook.
+pub const SENT_FIELD: &str = "QRZCOM_QSO_UPLOAD_STATUS";
+
+/// Marks a record as a contact the QRZ Logbook holds.
+pub const ON_QRZ: &str = "APP_QSOX_ON_QRZ";
+
+/// Whether this contact is in the QRZ Logbook (sent from here, or found there).
+pub fn was_sent(q: &crate::model::Qso) -> bool {
+    q.details.adif.get(SENT_FIELD).is_some_and(|v| v.eq_ignore_ascii_case("Y"))
+}
+
+/// Mark a contact as in the QRZ Logbook, today.
+pub fn mark_sent(q: &mut crate::model::Qso) {
+    q.details.adif.insert(SENT_FIELD.into(), "Y".into());
+    q.details.adif.insert("QRZCOM_QSO_UPLOAD_DATE".into(), chrono::Utc::now().format("%Y%m%d").to_string());
+}
+
+/// What the QRZ Logbook made of one contact sent to it.
+#[derive(Debug, PartialEq)]
+pub enum Inserted {
+    /// Added to the logbook.
+    Added,
+    /// The logbook already had it.
+    Already,
+    /// Refused, for a reason that's only this contact's.
+    Refused(String),
+}
+
+/// Read an INSERT reply. An error is one that every other contact would get too (the key, or
+/// the logbook being for another callsign), so sending should stop.
+fn inserted(reply: &str) -> Result<Inserted, String> {
+    let result = reply_field(reply, "RESULT").unwrap_or_default();
+    let reason = reply_field(reply, "REASON").unwrap_or_default();
+    let lower = reason.to_ascii_lowercase();
+    match result.as_str() {
+        "OK" | "REPLACE" => Ok(Inserted::Added),
+        _ if lower.contains("duplicate") => Ok(Inserted::Already),
+        "AUTH" => Err("the QRZ Logbook didn't accept the API key: copy it again from the logbook's Settings".into()),
+        _ if lower.contains("station_callsign") || lower.contains("api key") || lower.contains("invalid key") => {
+            Err(format!("the QRZ Logbook refused it: {reason}"))
+        }
+        _ if reason.is_empty() => Ok(Inserted::Refused("refused, with no reason given".into())),
+        _ => Ok(Inserted::Refused(reason)),
+    }
+}
+
+/// Send one contact (an ADIF record) to the QRZ Logbook that `key` opens.
+pub async fn insert(client: &reqwest::Client, key: &str, agent: &str, record: &str) -> Result<Inserted, String> {
+    let reply = client
+        .post(LOGBOOK_URL)
+        .header(reqwest::header::USER_AGENT, agent)
+        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(form(&[("KEY", key.trim()), ("ACTION", "INSERT"), ("ADIF", record)]))
+        .timeout(std::time::Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| format!("QRZ Logbook: {e}"))?
+        .text()
+        .await
+        .map_err(|e| format!("QRZ Logbook: {e}"))?;
+    inserted(&reply).map_err(|e| format!("QRZ Logbook: {e}"))
+}
+
+/// Every contact in the QRZ Logbook that `key` opens, as ADIF records marked as in the
+/// logbook, with QRZ's confirmation where there is one.
+pub async fn fetch_log(key: &str, agent: &str) -> Result<Vec<crate::import::Record>, String> {
     let key = key.trim();
     if key.is_empty() {
         return Err("Enter your QRZ Logbook API key in Settings".into());
@@ -293,7 +357,7 @@ pub async fn fetch_confirmed(key: &str, agent: &str) -> Result<Vec<crate::import
     let mut records = Vec::new();
     let mut after: u64 = 0;
     loop {
-        let option = format!("STATUS:CONFIRMED,MAX:{LOGBOOK_PAGE},AFTERLOGID:{after}");
+        let option = format!("ALL,MAX:{LOGBOOK_PAGE},AFTERLOGID:{after}");
         let reply = client
             .post(LOGBOOK_URL)
             .header(reqwest::header::USER_AGENT, agent)
@@ -318,12 +382,17 @@ pub async fn fetch_confirmed(key: &str, agent: &str) -> Result<Vec<crate::import
             let partial = if records.is_empty() { String::new() } else { format!(" after {} records", records.len()) };
             return Err(format!("QRZ Logbook{partial}: {}", if reason.is_empty() { "request refused" } else { &reason }));
         }
-        let page = crate::import::parse(reply_field(&reply, "ADIF").unwrap_or_default().as_bytes());
+        let mut page = crate::import::parse(reply_field(&reply, "ADIF").unwrap_or_default().as_bytes());
         let last = page
             .iter()
             .filter_map(|r| r.get("APP_QRZLOG_LOGID")?.parse::<u64>().ok())
             .max();
         let full = page.len() >= LOGBOOK_PAGE;
+        for r in &mut page {
+            r.insert(ON_QRZ.into(), "Y".into());
+            // What a logbook says was sent to LoTW is only what someone typed into it.
+            r.remove("LOTW_QSL_SENT");
+        }
         records.extend(page);
         match last {
             Some(id) if full && id >= after => after = id + 1,
@@ -336,6 +405,18 @@ pub async fn fetch_confirmed(key: &str, agent: &str) -> Result<Vec<crate::import
 #[cfg(test)]
 mod logbook_tests {
     use super::*;
+
+    #[test]
+    fn reads_insert_replies() {
+        assert_eq!(inserted("RESULT=OK&LOGID=130877825&COUNT=1"), Ok(Inserted::Added));
+        assert_eq!(
+            inserted("RESULT=FAIL&REASON=Unable to add QSO to database: duplicate&EXTENDED="),
+            Ok(Inserted::Already)
+        );
+        assert_eq!(inserted("RESULT=FAIL&REASON=missing band&EXTENDED="), Ok(Inserted::Refused("missing band".into())));
+        assert!(inserted("RESULT=AUTH&REASON=invalid api key").unwrap_err().contains("API key"));
+        assert!(inserted("RESULT=FAIL&REASON=wrong station_callsign for this logbook VK2YI").is_err());
+    }
 
     #[test]
     fn reads_logbook_reply() {

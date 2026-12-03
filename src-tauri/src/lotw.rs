@@ -99,8 +99,26 @@ fn as_lotw(mut records: Vec<Record>) -> Vec<Record> {
     records
 }
 
-/// Every contact LoTW has confirmed for `login`.
-pub async fn fetch_confirmations(login: &str, password: &str, agent: &str) -> Result<Vec<Record>, String> {
+/// The date of the newest confirmation in a report (its header's APP_LoTW_LASTQSL), as
+/// YYYY-MM-DD: where the next fetch can start.
+fn last_qsl(report: &str) -> Option<String> {
+    let header = &report[..report.to_ascii_lowercase().find("<eoh>")?];
+    let at = header.to_ascii_lowercase().find("<app_lotw_lastqsl:")?;
+    let rest = &header[at + "<app_lotw_lastqsl:".len()..];
+    let (len, value) = rest.split_once('>')?;
+    let len: usize = len.split(':').next()?.trim().parse().ok()?;
+    let date: String = value.chars().take(len).take(10).collect();
+    (date.len() == 10 && date.as_bytes()[4] == b'-').then_some(date)
+}
+
+/// The contacts LoTW has confirmed for `login`: every one, or with `since` (YYYY-MM-DD)
+/// only those confirmed since that day. Also the day to ask from next time.
+pub async fn fetch_confirmations(
+    login: &str,
+    password: &str,
+    agent: &str,
+    since: Option<&str>,
+) -> Result<(Vec<Record>, Option<String>), String> {
     let (login, password) = (login.trim(), password.trim());
     if login.is_empty() || password.is_empty() {
         return Err("Enter your LoTW callsign and password under Settings › LoTW".into());
@@ -114,7 +132,7 @@ pub async fn fetch_confirmations(login: &str, password: &str, agent: &str) -> Re
             ("qso_query", "1"),
             ("qso_qsl", "yes"),
             ("qso_qsldetail", "yes"),
-            ("qso_qslsince", "1900-01-01"),
+            ("qso_qslsince", since.unwrap_or("1900-01-01")),
         ])
         .timeout(Duration::from_secs(180))
         .send()
@@ -132,7 +150,8 @@ pub async fn fetch_confirmations(login: &str, password: &str, agent: &str) -> Re
             "LoTW didn't send a report: try again later".into()
         });
     }
-    Ok(as_lotw(import::parse(reply.as_bytes())))
+    let next = last_qsl(&reply);
+    Ok((as_lotw(import::parse(reply.as_bytes())), next))
 }
 
 #[cfg(test)]
@@ -162,5 +181,13 @@ mod tests {
     #[test]
     fn a_set_tqsl_must_be_there() {
         assert_eq!(find_tqsl("/no/such/tqsl"), None);
+    }
+
+    #[test]
+    fn reads_where_to_start_next_time() {
+        let report = "ARRL Logbook of the World Status Report\n<PROGRAMID:4>LoTW\n<APP_LoTW_LASTQSL:19>2026-11-30 08:12:44\n<eoh>\n<CALL:4>W1AW<eor>";
+        assert_eq!(last_qsl(report).as_deref(), Some("2026-11-30"));
+        assert_eq!(last_qsl("<eoh><CALL:4>W1AW<eor>"), None);
+        assert_eq!(last_qsl("no report"), None);
     }
 }

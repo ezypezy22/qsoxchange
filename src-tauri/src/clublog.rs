@@ -101,40 +101,49 @@ fn api_error(status: u16, body: &str, retry_after: Option<&str>) -> String {
 
 /// Send `req` with the token; the status and body of the reply, or Club Log's error as text.
 async fn send(cfg: &ClubLogConfig, req: reqwest::RequestBuilder) -> Result<(u16, String), String> {
+    send_status(cfg, req).await.map_err(|(_, e)| e)
+}
+
+/// As `send`, with the status of a failure too (0 when Club Log wasn't reached).
+async fn send_status(cfg: &ClubLogConfig, req: reqwest::RequestBuilder) -> Result<(u16, String), (u16, String)> {
     let resp = req
         .bearer_auth(cfg.token.trim())
         .send()
         .await
-        .map_err(|e| format!("Club Log: {e}"))?;
+        .map_err(|e| (0, format!("Club Log: {e}")))?;
     let status = resp.status().as_u16();
     let retry = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
-    let body = resp.text().await.map_err(|e| format!("Club Log: {e}"))?;
+    let body = resp.text().await.map_err(|e| (0, format!("Club Log: {e}")))?;
     if (200..300).contains(&status) {
         return Ok((status, body));
     }
     if status == 401 || status == 403 {
         REFUSED.store(true, Ordering::Relaxed);
     }
-    Err(api_error(status, &body, retry.as_deref()))
+    Err((status, api_error(status, &body, retry.as_deref())))
 }
 
 /// Check the token and that the callsign is on its account.
 pub async fn test(cfg: &ClubLogConfig) -> Result<String, String> {
     cfg.check()?;
     let http = client(Duration::from_secs(20))?;
-    let (_, usage) = send(cfg, http.get(format!("{API}/me/usage?days=1"))).await?;
-    let used = serde_json::from_str::<Value>(&usage)
-        .ok()
-        .map(|v| {
-            format!(
-                " Today: {} of {} requests, {} of {} contact uploads.",
-                v["today"]["general"]["used"], v["today"]["general"]["limit"], v["today"]["qso_uploads"]["used"], v["today"]["qso_uploads"]["limit"]
-            )
-        })
-        .unwrap_or_default();
-    // The token is good; is the callsign the account's?
-    send(cfg, http.get(format!("{API}/logs/{}/qsos?limit=1", cfg.call()))).await?;
+    // Reading one contact of the log proves both: the token, and the callsign being the account's.
     reset_refused();
+    send(cfg, http.get(format!("{API}/logs/{}/qsos?limit=1", cfg.call()))).await?;
+    // Today's use, when Club Log says: only extra, so a fault there (it has failed on its own) doesn't fail the test.
+    let used = match send(cfg, http.get(format!("{API}/me/usage?days=1"))).await {
+        Ok((_, usage)) => serde_json::from_str::<Value>(&usage)
+            .ok()
+            .filter(|v| v["today"].is_object())
+            .map(|v| {
+                format!(
+                    " Today: {} of {} requests, {} of {} contact uploads.",
+                    v["today"]["general"]["used"], v["today"]["general"]["limit"], v["today"]["qso_uploads"]["used"], v["today"]["qso_uploads"]["limit"]
+                )
+            })
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    };
     Ok(format!("Club Log accepted the token, and {} is on the account.{used}", cfg.call()))
 }
 
@@ -272,7 +281,14 @@ async fn fetch_pages(cfg: &ClubLogConfig, http: &reqwest::Client, what: &str) ->
         if let Some(c) = &cursor {
             url.push_str(&format!("&cursor={c}"));
         }
-        let (_, body) = send(cfg, http.get(&url)).await?;
+        // A fault on Club Log's side (a 5xx) is tried once more before the fetch gives up.
+        let (_, body) = match send_status(cfg, http.get(&url)).await {
+            Err((status, _)) if status >= 500 => {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                send(cfg, http.get(&url)).await?
+            }
+            other => other.map_err(|(_, e)| e)?,
+        };
         let page: Value = serde_json::from_str(&body).map_err(|_| "Club Log's reply wasn't what was expected".to_string())?;
         let (mut found, next) = states_in(&page);
         records.append(&mut found);

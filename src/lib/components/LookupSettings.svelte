@@ -339,12 +339,15 @@
   }
 
   function confirmedText(s: MergeSummary): string {
-    const clublog = s.on_clublog ? ` ${s.on_clublog.toLocaleString()} contacts marked as on Club Log (C).` : "";
-    if (!s.confirmed) return `No confirmed contacts found.${clublog}`;
+    const marked =
+      (s.on_clublog ? ` ${s.on_clublog.toLocaleString()} contacts marked as on Club Log (C).` : "") +
+      (s.on_qrz ? ` ${s.on_qrz.toLocaleString()} contacts marked as in the QRZ Logbook (Q).` : "");
+    const since = s.since ? ` since ${s.since}` : "";
+    if (!s.confirmed) return `No ${s.since ? "new " : ""}confirmed contacts found${since}.${marked}`;
     const parts = [`${s.updated.toLocaleString()} contacts newly confirmed`];
     if (s.already) parts.push(`${s.already.toLocaleString()} already confirmed`);
     if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log (no contact with the same call and band within 30 minutes)`);
-    return `${s.confirmed.toLocaleString()} confirmations: ${parts.join(", ")}.${clublog}`;
+    return `${s.confirmed.toLocaleString()} confirmations${since}: ${parts.join(", ")}.${marked}`;
   }
 
   async function sync(which: string, action: () => Promise<string>) {
@@ -525,19 +528,40 @@
         QRZ Logbook API key
         <input class="mono" bind:value={qrz.logbook_key} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" />
       </label>
+    </div>
+    <div class="row">
       <button
         onclick={() => fetchConfirmations("qrz", () => api.qrzSync(qrz.logbook_key))}
         disabled={!!syncBusy || !logOpen || !qrz.logbook_key.trim()}
-        title={logOpen ? "Mark contacts QRZ Logbook confirms as confirmed" : "Open a log first"}
+        title={logOpen
+          ? "Mark every contact in your QRZ Logbook as in it (Q), and the ones it confirms as confirmed"
+          : "Open a log first"}
       >
-        {syncBusy === "qrz" ? "Fetching…" : "Fetch confirmations"}
+        {syncBusy === "qrz" ? "Fetching…" : "Fetch from QRZ"}
+      </button>
+      <button
+        onclick={() =>
+          sync("qrz-up", async () => {
+            const r = await api.qrzUpload(qrz.logbook_key);
+            onlogchange(r.view);
+            return r.message;
+          })}
+        disabled={!!syncBusy || !logOpen || !qrz.logbook_key.trim()}
+        title={logOpen ? "Send the contacts in this log not yet in your QRZ Logbook (without a Q), 500 at a time" : "Open a log first"}
+      >
+        {syncBusy === "qrz-up" ? "Uploading…" : "Upload new contacts"}
       </button>
     </div>
-    {#if syncMessage.qrz?.text}<p class="status" class:bad={syncMessage.qrz.bad} class:ok={!syncMessage.qrz.bad}>{syncMessage.qrz.text}</p>{/if}
+    {#each ["qrz", "qrz-up"] as k (k)}
+      {#if syncMessage[k]?.text}<p class="status" class:bad={syncMessage[k].bad} class:ok={!syncMessage[k].bad}>{syncMessage[k].text}</p>{/if}
+    {/each}
     <p class="hint">
       The key is on the <a href="https://logbook.qrz.com/logbook" onclick={(e) => link(e, "https://logbook.qrz.com/logbook")}>QRZ Logbook</a>
-      page under Settings. Contacts confirmed on QRZ, by LoTW or by card are matched by callsign, band and time
-      (within 30 minutes) and counted as confirmed. Nothing is added to the log.
+      page under Settings. Fetch from QRZ marks every contact in your QRZ Logbook with a Q in the log, and the ones
+      confirmed on QRZ, by LoTW or by card as confirmed; contacts are matched by callsign, band and time (within 30
+      minutes), and nothing is added to the log. Upload new contacts sends the ones without a Q, 500 at a time (the
+      QRZ Logbook takes them one by one), and marks them; ones it already has are marked too. Fetch first if your
+      logbook was filled from another program.
     </p>
     {/if}
     {#if section === "clublog"}
@@ -673,9 +697,16 @@
       <button
         onclick={() => fetchConfirmations("lotw", () => api.lotwSync($state.snapshot(lotw) as LotwConfig))}
         disabled={!!syncBusy || !logOpen || !lotw.password}
-        title={logOpen ? "Mark the contacts LoTW has confirmed as confirmed" : "Open a log first"}
+        title={logOpen ? "Mark the contacts LoTW has confirmed since the last fetch as confirmed" : "Open a log first"}
       >
         {syncBusy === "lotw" ? "Fetching…" : "Fetch confirmations"}
+      </button>
+      <button
+        onclick={() => fetchConfirmations("lotw", () => api.lotwSync($state.snapshot(lotw) as LotwConfig, true))}
+        disabled={!!syncBusy || !logOpen || !lotw.password}
+        title={logOpen ? "Fetch every confirmation LoTW has, not just the new ones" : "Open a log first"}
+      >
+        Fetch all
       </button>
     </div>
     {#if syncMessage.lotw?.text}<p class="status" class:bad={syncMessage.lotw.bad} class:ok={!syncMessage.lotw.bad}>{syncMessage.lotw.text}</p>{/if}
@@ -685,7 +716,8 @@
       certificate, and make a Station Location for this callsign; type its name above. Upload new contacts sends the
       open log's contacts not yet sent, skipping any LoTW already has, and marks them sent. Fetch confirmations logs in
       to the LoTW website with the callsign and password above and marks the contacts LoTW has matched as confirmed;
-      nothing is added to the log. The password is kept in QSOXchange's settings on this computer, not in your logs.
+      nothing is added to the log. After the first time it asks only for confirmations since the last fetch for this log,
+      which is much quicker; Fetch all asks for every one again (importing contacts into the log does that next time too). The password is kept in QSOXchange's settings on this computer, not in your logs.
     </p>
     {/if}
     {#if section === "confirm"}

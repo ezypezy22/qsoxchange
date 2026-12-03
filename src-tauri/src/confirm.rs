@@ -26,6 +26,10 @@ pub struct MergeSummary {
     pub unmatched: usize,
     /// Contacts newly marked as on Club Log (sent there), from Club Log's own list.
     pub on_clublog: usize,
+    /// Contacts newly marked as in the QRZ Logbook, from the logbook's own list.
+    pub on_qrz: usize,
+    /// Only confirmations since this day (YYYY-MM-DD) were asked for; empty when all were.
+    pub since: String,
 }
 
 /// Whether a contact is confirmed by LoTW, a QSL card or QRZ Logbook.
@@ -41,6 +45,9 @@ fn apply(q: &mut Qso, rec: &Record) {
     // Club Log has it, so it's been sent there; and LoTW has it if Club Log says so.
     if yes(crate::clublog::ON_CLUBLOG) && !crate::clublog::was_sent(q) {
         crate::clublog::mark_sent(q);
+    }
+    if yes(crate::qrz::ON_QRZ) && !crate::qrz::was_sent(q) {
+        crate::qrz::mark_sent(q);
     }
     let d = &mut q.details;
     if yes("LOTW_QSL_SENT") && d.lotw_sent != "Y" {
@@ -120,6 +127,7 @@ pub fn merge(qsos: &[Qso], records: &[Record]) -> (Vec<Qso>, MergeSummary) {
     summary.updated = changed.iter().filter(|(i, q)| !confirmed(&qsos[**i]) && confirmed(q)).count();
     summary.on_clublog =
         changed.iter().filter(|(i, q)| !crate::clublog::was_sent(&qsos[**i]) && crate::clublog::was_sent(q)).count();
+    summary.on_qrz = changed.iter().filter(|(i, q)| !crate::qrz::was_sent(&qsos[**i]) && crate::qrz::was_sent(q)).count();
     let mut out: Vec<Qso> = changed.into_iter().filter(|(i, q)| q.details != qsos[*i].details).map(|(_, q)| q).collect();
     out.sort_by_key(|q| q.id);
     (out, summary)

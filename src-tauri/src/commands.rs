@@ -259,12 +259,14 @@ fn qtc_view(q: &Qso) -> Option<QtcView> {
     })
 }
 
+/// A contact as the log shows it. It owns its contact and result, except in the whole log's
+/// view, which borrows them (`Q` and `R` are references there) rather than copying every contact.
 #[derive(Serialize)]
-pub struct QsoRow {
+pub struct QsoRow<Q = Qso, R = QsoResult> {
     #[serde(flatten)]
-    qso: Qso,
+    qso: Q,
     #[serde(flatten)]
-    result: QsoResult,
+    result: R,
     /// In general logs: the station's country, if the country file knows it.
     #[serde(flatten)]
     country: Option<Country>,
@@ -280,6 +282,9 @@ pub struct QsoRow {
     /// Sent to Club Log.
     #[serde(skip_serializing_if = "engine::is_false")]
     clublog_sent: bool,
+    /// In the QRZ Logbook.
+    #[serde(skip_serializing_if = "engine::is_false")]
+    qrz_sent: bool,
 }
 
 /// What logging a contact changed: in a general log, usually just the new row
@@ -304,7 +309,9 @@ pub struct LogView {
     name: String,
     setup: LogSetup,
     contest: ContestDef,
-    qsos: Vec<QsoRow>,
+    /// The rows, written out while the log is locked, straight from its contacts: a big log's
+    /// contacts (with the ADIF fields they carry) would otherwise all be copied first.
+    qsos: Box<serde_json::value::RawValue>,
     score: Score,
 }
 
@@ -438,6 +445,7 @@ fn general_row(cty: &Cty, q: &Qso, new_dxcc: bool) -> QsoRow {
         country: country_of(cty, q),
         confirmed: confirmed(q),
         clublog_sent: clublog::was_sent(q),
+        qrz_sent: crate::qrz::was_sent(q),
         qtc: qtc_view(q),
         qso: q.clone(),
         result: QsoResult::default(),
@@ -463,19 +471,19 @@ fn country_of(cty: &Cty, q: &Qso) -> Option<Country> {
 use crate::confirm::confirmed;
 
 /// Rows for the log, with countries in general logs.
-fn rows(log: &OpenLog, cty: &Cty, results: &[QsoResult]) -> Vec<QsoRow> {
+fn rows<'a>(log: &'a OpenLog, cty: &Cty, results: &'a [QsoResult]) -> Vec<QsoRow<&'a Qso, &'a QsoResult>> {
     let mut seen = std::collections::HashSet::new();
     log.qsos
         .iter()
-        .cloned()
-        .zip(results.iter().cloned())
+        .zip(results)
         .map(|(qso, result)| {
-            let country = if log.def.general { country_of(cty, &qso) } else { None };
+            let country = if log.def.general { country_of(cty, qso) } else { None };
             let new_dxcc = country.as_ref().is_some_and(|c| seen.insert(c.dxcc));
             QsoRow {
-                confirmed: confirmed(&qso),
-                clublog_sent: clublog::was_sent(&qso),
-                qtc: qtc_view(&qso),
+                confirmed: confirmed(qso),
+                clublog_sent: clublog::was_sent(qso),
+                qrz_sent: crate::qrz::was_sent(qso),
+                qtc: qtc_view(qso),
                 qso,
                 result,
                 country,
@@ -517,10 +525,30 @@ fn dx_check(log: &OpenLog, cty: &Cty, draft: &Qso) -> Option<DxCheck> {
     })
 }
 
+/// For the timing tests: how long each part of making the open log's view takes.
+#[cfg(test)]
+pub(crate) fn time_view_parts(state: &AppState) {
+    let t = |what: &str, s: std::time::Instant| println!("{:>8.1} ms    {what}", s.elapsed().as_secs_f64() * 1000.0);
+    let mut guard = state.log.guard();
+    let log = guard.as_mut().unwrap();
+    let cty = state.cty.guard();
+    log.changed();
+    let s = std::time::Instant::now();
+    log.evaluation(&cty);
+    t("evaluating (scoring) it", s);
+    let s = std::time::Instant::now();
+    let r = rows(log, &cty, &log.eval.as_ref().unwrap().results);
+    t("making the rows", s);
+    let s = std::time::Instant::now();
+    let _ = serde_json::value::to_raw_value(&r).unwrap();
+    t("writing them out", s);
+}
+
 fn view(log: &mut OpenLog, cty: &Cty) -> LogView {
     let score = log.evaluation(cty).score.clone();
     let log = &*log;
-    let qsos = rows(log, cty, &log.eval.as_ref().unwrap().results);
+    let qsos = serde_json::value::to_raw_value(&rows(log, cty, &log.eval.as_ref().unwrap().results))
+        .unwrap_or_else(|_| serde_json::value::to_raw_value(&[0u8; 0]).unwrap());
     LogView {
         path: format!("{}#{}", log.path.display(), log.log_id),
         name: log.name.clone(),
@@ -1291,6 +1319,7 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
                 country: log.def.general.then(|| country_of(&cty, qso)).flatten(),
                 confirmed: confirmed(qso),
                 clublog_sent: clublog::was_sent(qso),
+                qrz_sent: crate::qrz::was_sent(qso),
                 qtc: qtc_view(qso),
                 qso: qso.clone(),
                 result,
@@ -1401,6 +1430,7 @@ pub fn log_qso_inner(
                 row: Box::new(QsoRow {
                     confirmed: confirmed(&q),
                     clublog_sent: clublog::was_sent(&q),
+                    qrz_sent: crate::qrz::was_sent(&q),
                     qtc: qtc_view(&q),
                     qso: q,
                     result: QsoResult::default(),
@@ -1538,6 +1568,7 @@ fn scored_changes(
         .map(|(q, r)| QsoRow {
             confirmed: confirmed(q),
             clublog_sent: clublog::was_sent(q),
+            qrz_sent: crate::qrz::was_sent(q),
             qtc: qtc_view(q),
             qso: q.clone(),
             result: r.clone(),
@@ -1666,14 +1697,19 @@ pub fn export_adif(
 
 /// Mark contacts (`ids`, in log `log_id` if it's still the open one) as sent to Club Log.
 fn mark_clublog_sent(state: &AppState, log_id: i64, ids: &[i64]) -> CmdResult<()> {
+    mark_online(state, log_id, ids, clublog::was_sent, clublog::mark_sent)
+}
+
+/// Mark contacts (`ids`, in log `log_id` if it's still the open one) as sent to an online log.
+fn mark_online(state: &AppState, log_id: i64, ids: &[i64], was_sent: fn(&Qso) -> bool, mark_sent: fn(&mut Qso)) -> CmdResult<()> {
     with_log(state, |log| {
         if log.log_id != log_id {
             return Err("Another log is open now".into());
         }
         let wanted: std::collections::HashSet<i64> = ids.iter().copied().collect();
         let mut changed = Vec::new();
-        for q in log.qsos.iter_mut().filter(|q| wanted.contains(&q.id) && !clublog::was_sent(q)) {
-            clublog::mark_sent(q);
+        for q in log.qsos.iter_mut().filter(|q| wanted.contains(&q.id) && !was_sent(q)) {
+            mark_sent(q);
             changed.push(q.clone());
         }
         if !changed.is_empty() {
@@ -1751,6 +1787,10 @@ pub fn import_adif(
             }
         }
         log.store.insert_all(&mut qsos)?;
+        // Older contacts may have been confirmed before the last LoTW fetch: fetch them all next time.
+        if !qsos.is_empty() {
+            log.store.set_note(LOTW_SINCE, "")?;
+        }
         log.qsos.extend(qsos);
         log.qsos.sort_by_key(|q| (q.time, q.id));
         log.changed();
@@ -2153,11 +2193,103 @@ pub async fn qrz_test(state: State<'_, AppState>, config: QrzConfig) -> CmdResul
     state.qrz.test(&config, &qrz_agent()).await
 }
 
-/// Mark the contacts the QRZ Logbook confirms (QRZ, LoTW or card) as confirmed.
+/// Mark every contact in the QRZ Logbook as in it (Q), and the ones it confirms (QRZ, LoTW
+/// or card) as confirmed.
 #[tauri::command]
 pub async fn qrz_sync(state: State<'_, AppState>, key: String) -> CmdResult<SyncResult> {
-    let records = crate::qrz::fetch_confirmed(&key, &qrz_agent()).await?;
+    let records = crate::qrz::fetch_log(&key, &qrz_agent()).await?;
     merge_confirmations(&state, &records)
+}
+
+/// The most contacts sent to the QRZ Logbook in one go: its API takes them one at a time.
+const QRZ_BATCH: usize = 500;
+
+#[derive(Serialize)]
+pub struct QrzUpload {
+    message: String,
+    view: LogView,
+}
+
+/// Send the open log's contacts not yet in the QRZ Logbook (up to `QRZ_BATCH` of them, oldest
+/// first), and mark the ones it took or already had.
+#[tauri::command]
+pub async fn qrz_upload(state: State<'_, AppState>, key: String) -> CmdResult<QrzUpload> {
+    if key.trim().is_empty() {
+        return Err("Enter your QRZ Logbook API key".into());
+    }
+    let (log_id, records, waiting) = with_log(&state, |log| {
+        let cty = state.cty.guard();
+        let unsent: Vec<&Qso> = log
+            .qsos
+            .iter()
+            .filter(|q| !crate::qrz::was_sent(q) && !q.details.adif.contains_key("APP_QSOX_QTC_SERIES"))
+            .collect();
+        let records: Vec<(i64, String)> = unsent
+            .iter()
+            .take(QRZ_BATCH)
+            .map(|q| {
+                let text = adif::render(&log.def, &log.setup, std::slice::from_ref(*q), &cty, VERSION);
+                (q.id, text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string())
+            })
+            .collect();
+        Ok((log.log_id, records, unsent.len()))
+    })?;
+    if records.is_empty() {
+        return Err("Every contact in this log is already in your QRZ Logbook (marked Q): there's nothing new to send".into());
+    }
+    let client = reqwest::Client::new();
+    let agent = qrz_agent();
+    let (mut added, mut already, mut refused) = (0, 0, 0);
+    let mut first_refusal = String::new();
+    let mut done = Vec::new();
+    let mut stopped = None;
+    for (id, record) in &records {
+        match crate::qrz::insert(&client, &key, &agent, record).await {
+            Ok(crate::qrz::Inserted::Added) => {
+                added += 1;
+                done.push(*id);
+            }
+            Ok(crate::qrz::Inserted::Already) => {
+                already += 1;
+                done.push(*id);
+            }
+            Ok(crate::qrz::Inserted::Refused(why)) => {
+                refused += 1;
+                if first_refusal.is_empty() {
+                    first_refusal = why;
+                }
+            }
+            Err(e) => {
+                stopped = Some(e);
+                break;
+            }
+        }
+    }
+    let _ = mark_online(&state, log_id, &done, crate::qrz::was_sent, crate::qrz::mark_sent);
+    // Stopped before any went: say why, as an error.
+    if let Some(e) = &stopped
+        && done.is_empty()
+        && refused == 0
+    {
+        return Err(e.clone());
+    }
+    let mut message = format!("Sent {} to the QRZ Logbook: {added} added", added + already + refused);
+    if already > 0 {
+        message.push_str(&format!(", {already} it already had"));
+    }
+    if refused > 0 {
+        message.push_str(&format!(", {refused} it refused (first: {first_refusal})"));
+    }
+    message.push('.');
+    if let Some(e) = stopped {
+        message.push_str(&format!(" Stopped: {e}."));
+    }
+    let left = waiting - done.len();
+    if left > 0 {
+        message.push_str(&format!(" {left} still to send: click Upload new contacts again."));
+    }
+    let view = with_log(&state, |log| Ok(view(log, &state.cty.guard())))?;
+    Ok(QrzUpload { message, view })
 }
 
 /// Where TQSL is, from `path` (settings being edited) or the usual places.
@@ -2166,15 +2298,29 @@ pub fn lotw_tqsl(path: String) -> Option<String> {
     crate::lotw::find_tqsl(&path).map(|p| p.display().to_string())
 }
 
-/// Mark the contacts LoTW has confirmed as confirmed, logging in with `config` (which may not be saved yet).
+/// Where the last LoTW fetch for a log got to, kept with the log.
+const LOTW_SINCE: &str = "lotw_since";
+
+/// Mark the contacts LoTW has confirmed as confirmed, logging in with `config` (which may not
+/// be saved yet): those confirmed since the last fetch for this log, or with `all` every one.
 #[tauri::command]
-pub async fn lotw_sync(state: State<'_, AppState>, config: crate::lotw::LotwConfig) -> CmdResult<SyncResult> {
+pub async fn lotw_sync(state: State<'_, AppState>, config: crate::lotw::LotwConfig, all: Option<bool>) -> CmdResult<SyncResult> {
     let login = match config.callsign.trim() {
         "" => state.settings.guard().station.callsign.clone(),
         c => c.to_string(),
     };
-    let records = crate::lotw::fetch_confirmations(&login, &config.password, &qrz_agent()).await?;
-    merge_confirmations(&state, &records)
+    let (log_id, since) = with_log(&state, |log| {
+        let since = if all.unwrap_or(false) { None } else { log.store.note(LOTW_SINCE)?.filter(|s| !s.is_empty()) };
+        Ok((log.log_id, since))
+    })?;
+    let (records, next) = crate::lotw::fetch_confirmations(&login, &config.password, &qrz_agent(), since.as_deref()).await?;
+    let mut result = merge_confirmations(&state, &records)?;
+    result.summary.since = since.clone().unwrap_or_default();
+    // Next time, from the newest confirmation in this report (or where this one started).
+    if let Some(next) = next.or(since) {
+        with_log(&state, |log| if log.log_id == log_id { log.store.set_note(LOTW_SINCE, &next) } else { Ok(()) })?;
+    }
+    Ok(result)
 }
 
 #[derive(Serialize)]
@@ -2267,6 +2413,12 @@ fn merge_confirmations(state: &AppState, records: &[import::Record]) -> CmdResul
 
 /// Where a call's country is, from the country file: the fallback when QRZ.com
 /// gives no coordinates for a station.
+/// Every current DXCC entity, for the DXCC award's list.
+#[tauri::command]
+pub fn dxcc_entities(state: State<AppState>) -> Vec<crate::dxcc::EntityInfo> {
+    state.cty.guard().entities()
+}
+
 /// Where every country is, as (DXCC number, latitude, longitude): what the world map draws spots and contacts at.
 #[tauri::command]
 pub fn dxcc_coords(state: State<AppState>) -> Vec<(u32, f64, f64)> {

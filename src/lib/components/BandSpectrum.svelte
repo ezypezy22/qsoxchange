@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, errorText, hhmm, type QsoRow, type Spot } from "$lib/api";
+  import { logIndex } from "$lib/logindex";
   import { PLANS, type Segment } from "$lib/bandplan";
   import { theme as appTheme } from "$lib/theme.svelte";
   import SpotMenu from "./SpotMenu.svelte";
@@ -223,8 +224,8 @@
     return () => clearInterval(timer);
   });
 
-  let worked = $derived(new Set(qsos.flatMap((q) => (q.dxcc != null ? [q.dxcc] : []))));
-  let workedBand = $derived(new Set(qsos.flatMap((q) => (q.dxcc != null ? [`${q.dxcc}|${q.band}`] : []))));
+  let worked = $derived(logIndex(qsos).dxcc);
+  let workedBand = $derived(logIndex(qsos).dxccBand);
 
   type Kind = "new" | "band" | "worked";
   function kindOf(s: Spot): Kind {
