@@ -22,6 +22,8 @@ mod migrate;
 mod model;
 mod n1mm;
 mod netlog;
+#[cfg(test)]
+mod perf_tests;
 mod modes;
 mod open_file;
 mod qrz;

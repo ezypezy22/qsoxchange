@@ -229,6 +229,8 @@ export type QsoRow = Qso &
     new_dxcc: boolean;
     /** Confirmed by LoTW, a QSL card or QRZ Logbook (worked out by the backend). */
     confirmed: boolean;
+    /** Sent to Club Log. */
+    clublog_sent: boolean;
     /** Set for a QTC (WAE), which reports earlier contacts instead of being one. */
     qtc?: QtcView;
   };
@@ -257,6 +259,7 @@ const ROW_DEFAULTS = {
   eqsl_rcvd: "",
   new_dxcc: false,
   confirmed: false,
+  clublog_sent: false,
 } as const;
 
 const RESULT_DEFAULTS: QsoResult = {
@@ -704,6 +707,8 @@ export interface MergeSummary {
   updated: number;
   already: number;
   unmatched: number;
+  /** Contacts newly marked as on Club Log, from Club Log's own list. */
+  on_clublog: number;
 }
 
 export interface SyncResult {
@@ -713,6 +718,8 @@ export interface SyncResult {
 
 /** A contact couldn't be sent to Club Log as it was logged. */
 export const CLUBLOG_ERROR_EVENT = "clublog-error";
+/** Contacts (their ids) just sent to Club Log. */
+export const CLUBLOG_SENT_EVENT = "clublog-sent";
 
 export interface ChatConfig {
   enabled: boolean;
@@ -1077,7 +1084,9 @@ export const api = {
     invoke<SyncResult>("import_confirmations", { path }).then((r) => ({ ...r, view: fillView(r.view) })),
   /** Check the token, and that the callsign is on its account. */
   clublogTest: (config: ClubLogConfig) => invoke<string>("clublog_test", { config }),
-  clublogUpload: (config: ClubLogConfig) => invoke<string>("clublog_upload", { config }),
+  /** Send the contacts not yet on Club Log, or with `all` every one. */
+  clublogUpload: (config: ClubLogConfig, all = false) =>
+    invoke<{ message: string; view: LogView }>("clublog_upload", { config, all }),
   clublogSync: (config: ClubLogConfig) =>
     invoke<SyncResult>("clublog_sync", { config }).then((r) => ({ ...r, view: fillView(r.view) })),
   /** Save the cluster settings and reconnect. */

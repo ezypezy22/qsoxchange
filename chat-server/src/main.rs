@@ -120,7 +120,16 @@ enum ToClient<'a> {
         /// signs in with it from then on.
         #[serde(skip_serializing_if = "Option::is_none")]
         key: Option<String>,
+        /// This station is one of the chat's operators (QSOX_CHAT_ADMINS): it may manage callsigns.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        admin: bool,
     },
+    /// For an operator: every registered callsign.
+    Stations { stations: Vec<StationView> },
+    /// For an operator: what an admin action did.
+    AdminDone { text: String },
+    /// For an operator: a new callsign is waiting for approval.
+    AdminPending { call: String, from: String },
     /// Registered, but waiting for the operator's approval; the connection then closes.
     Pending {
         you: &'a str,
@@ -149,6 +158,24 @@ enum FromClient {
         key: Option<String>,
     },
     Say { room: String, text: String },
+    /// An operator managing callsigns: `list`, or `approve`, `remove` or `block` with `call`.
+    Admin {
+        action: String,
+        #[serde(default)]
+        call: String,
+    },
+}
+
+/// A registered callsign, as an operator sees it (never its key).
+#[derive(Serialize)]
+struct StationView {
+    call: String,
+    status: String,
+    /// Unix seconds.
+    first_seen: u64,
+    last_seen: u64,
+    registered_from: String,
+    online: bool,
 }
 
 /// Longest key accepted from a station (they're 64 hex characters).
@@ -175,6 +202,10 @@ struct Hub {
     notifier: Option<Arc<Notifier>>,
     /// Messages posted since the history was last saved.
     unsaved: AtomicBool,
+    /// Callsigns that may manage the others from their QSOXchange (QSOX_CHAT_ADMINS).
+    admins: std::collections::HashSet<String>,
+    /// News for operators only (a callsign waiting), as JSON.
+    admin_events: broadcast::Sender<Arc<String>>,
 }
 
 impl Hub {
@@ -201,6 +232,8 @@ impl Hub {
             registry: Arc::new(registry),
             notifier: None,
             unsaved: AtomicBool::new(false),
+            admins: Default::default(),
+            admin_events: broadcast::channel(64).0,
             history: Mutex::new(HashMap::new()),
             online: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
@@ -363,6 +396,80 @@ async fn stop_signal() {
     }
     #[cfg(not(unix))]
     let _ = tokio::signal::ctrl_c().await;
+}
+
+impl Hub {
+    fn is_admin(&self, call: &str) -> bool {
+        self.admins.contains(call)
+    }
+
+    /// Every registered callsign, waiting ones first, for an operator.
+    fn stations(&self) -> std::io::Result<Vec<StationView>> {
+        let online = self.online_calls();
+        let mut all: Vec<StationView> = self
+            .registry
+            .list()?
+            .into_iter()
+            .map(|(call, s)| StationView {
+                online: online.contains(&call),
+                status: format!("{:?}", s.status).to_lowercase(),
+                call,
+                first_seen: s.first_seen,
+                last_seen: s.last_seen,
+                registered_from: s.registered_from,
+            })
+            .collect();
+        let rank = |s: &str| match s {
+            "pending" => 0,
+            "approved" => 1,
+            _ => 2,
+        };
+        all.sort_by(|a, b| rank(&a.status).cmp(&rank(&b.status)).then(a.call.cmp(&b.call)));
+        Ok(all)
+    }
+
+    /// Do what operator `by` asked: `list`, or `approve`, `remove` or `block` a callsign.
+    /// What to tell them, and the list as it now is.
+    fn admin(&self, by: &str, action: &str, call: &str) -> (Option<String>, Vec<StationView>) {
+        let target = callsign(call);
+        let done = match (action, &target) {
+            ("list", _) => None,
+            ("approve" | "remove" | "block", None) => Some(format!("{call} isn't a callsign")),
+            (_, Some(c)) if action == "block" && c == by => Some("You can't block yourself".to_string()),
+            (_, Some(c)) => {
+                let r = match action {
+                    "approve" => self.registry.approve(c),
+                    "remove" => self.registry.remove(c),
+                    "block" => self.registry.block(c),
+                    _ => return (Some(format!("Unknown action {action}")), self.stations().unwrap_or_default()),
+                };
+                log!("admin {by}: {action} {c}");
+                Some(match r {
+                    Ok(true) => format!(
+                        "{c} {}",
+                        match action {
+                            "approve" => "approved: it can chat now",
+                            "remove" => "removed: the next station to sign in with it registers it",
+                            _ => "blocked",
+                        }
+                    ),
+                    Ok(false) => format!("{c} isn't registered"),
+                    Err(e) => format!("Couldn't change {c}: {e}"),
+                })
+            }
+            _ => Some(format!("Unknown action {action}")),
+        };
+        (done, self.stations().unwrap_or_default())
+    }
+}
+
+/// Callsigns from QSOX_CHAT_ADMINS (separated by commas or spaces).
+fn admins_from_env() -> std::collections::HashSet<String> {
+    std::env::var("QSOX_CHAT_ADMINS")
+        .unwrap_or_default()
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter_map(callsign)
+        .collect()
 }
 
 fn json(msg: &ToClient) -> String {
@@ -532,6 +639,9 @@ async fn session(socket: WebSocket, hub: Arc<Hub>, ip: IpAddr) {
                         let (c, from) = (call.clone(), ip.to_string());
                         tokio::spawn(async move { n.pending(&c, &from).await });
                     }
+                    let _ = hub
+                        .admin_events
+                        .send(Arc::new(json(&ToClient::AdminPending { call: call.clone(), from: ip.to_string() })));
                     Some(key)
                 }
                 Outcome::Resent { key, .. } => {
@@ -579,6 +689,7 @@ async fn session(socket: WebSocket, hub: Arc<Hub>, ip: IpAddr) {
         history: hub.history(),
         online: hub.online_calls(),
         key: new_key,
+        admin: hub.is_admin(&call),
     };
     if tx.send(Message::Text(json(&welcome).into())).await.is_err() {
         hub.online.lock().unwrap_or_else(|e| e.into_inner()).remove(&conn);
@@ -586,6 +697,9 @@ async fn session(socket: WebSocket, hub: Arc<Hub>, ip: IpAddr) {
     }
     hub.announce_online();
 
+    // An operator also hears about callsigns waiting for approval.
+    let admin = hub.is_admin(&call);
+    let mut admin_events = admin.then(|| hub.admin_events.subscribe());
     let mut recent: VecDeque<Instant> = VecDeque::new();
     let mut ping = tokio::time::interval(Duration::from_secs(30));
     // Anything from the station (its answer to a ping included) shows it's still there.
@@ -603,10 +717,42 @@ async fn session(socket: WebSocket, hub: Arc<Hub>, ip: IpAddr) {
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
             },
+            news = async {
+                match admin_events.as_mut() {
+                    Some(r) => r.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Ok(text) = news
+                    && tx.send(Message::Text(text.as_str().into())).await.is_err()
+                {
+                    break;
+                }
+            },
             incoming = rx.next() => match incoming {
                 Some(Ok(Message::Text(t))) => {
                     heard = Instant::now();
-                    let Ok(FromClient::Say { room: r, text }) = serde_json::from_str::<FromClient>(&t) else { continue };
+                    let msg = serde_json::from_str::<FromClient>(&t);
+                    if let Ok(FromClient::Admin { action, call: target }) = msg {
+                        if !admin {
+                            log!("refused admin {ip} {call}: not an operator");
+                            let _ = tx.send(error("forbidden", "Only the chat's operator can do that")).await;
+                            continue;
+                        }
+                        let (h, by) = (Arc::clone(&hub), call.clone());
+                        let answer = tokio::task::spawn_blocking(move || h.admin(&by, &action, &target)).await;
+                        let Ok((done, stations)) = answer else { continue };
+                        if let Some(text) = done
+                            && tx.send(Message::Text(json(&ToClient::AdminDone { text }).into())).await.is_err()
+                        {
+                            break;
+                        }
+                        if tx.send(Message::Text(json(&ToClient::Stations { stations }).into())).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    let Ok(FromClient::Say { room: r, text }) = msg else { continue };
                     let (Some(r), Some(text)) = (room(&r), clean(&text)) else { continue };
                     let now = Instant::now();
                     prune(&mut recent, now, BURST_WINDOW);
@@ -766,6 +912,12 @@ async fn serve() {
         registry,
     );
     hub.notifier = Notifier::from_env().map(Arc::new);
+    hub.admins = admins_from_env();
+    if !hub.admins.is_empty() {
+        let mut names: Vec<&String> = hub.admins.iter().collect();
+        names.sort();
+        log!("operators, who can manage callsigns from QSOXchange: {}", names.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+    }
     // The history, kept through restarts unless QSOX_CHAT_SAVE_HISTORY is 0.
     let save = std::env::var("QSOX_CHAT_SAVE_HISTORY").map_or(true, |v| !matches!(v.trim(), "0" | "false" | "no"));
     let history_path = save.then(|| data_dir().join("history.json"));
@@ -823,6 +975,33 @@ async fn serve() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operators_manage_callsigns() {
+        let dir = std::env::temp_dir().join(format!("qsox-chat-admin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut hub = Hub::with_registry(10, 10, 5, 10, Registry::new(&dir, true));
+        hub.admins = ["VK2YI".to_string()].into();
+        assert!(hub.is_admin("VK2YI") && !hub.is_admin("VK2TST"));
+        hub.registry.sign_in("VK2TST", None, "203.0.113.9").unwrap();
+
+        // The list: waiting callsigns, with where they came from, and never a key.
+        let (said, list) = hub.admin("VK2YI", "list", "");
+        assert!(said.is_none());
+        assert_eq!((list[0].call.as_str(), list[0].status.as_str(), list[0].registered_from.as_str()), ("VK2TST", "pending", "203.0.113.9"));
+        let text = serde_json::to_string(&ToClient::Stations { stations: list }).unwrap();
+        assert!(!text.contains("\"key\""));
+
+        let (said, list) = hub.admin("VK2YI", "approve", "vk2tst");
+        assert_eq!(said.as_deref(), Some("VK2TST approved: it can chat now"));
+        assert_eq!(list[0].status, "approved");
+        assert_eq!(hub.admin("VK2YI", "block", "VK2YI").0.as_deref(), Some("You can't block yourself"));
+        assert_eq!(hub.admin("VK2YI", "approve", "!!").0.as_deref(), Some("!! isn't a callsign"));
+        let (said, list) = hub.admin("VK2YI", "remove", "VK2TST");
+        assert!(said.unwrap().starts_with("VK2TST removed"));
+        assert!(list.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn history_is_kept_through_a_restart() {

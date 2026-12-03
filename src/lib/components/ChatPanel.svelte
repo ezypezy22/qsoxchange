@@ -33,6 +33,40 @@
   let room = $state(savedRoom());
   /** Messages since each room was last looked at. */
   let unread = $state<Record<string, number>>({});
+
+  /** For the chat's operator: the registered callsigns, and managing them. */
+  type StationView = { call: string; status: "pending" | "approved" | "blocked"; first_seen: number; last_seen: number; registered_from: string; online: boolean };
+  let isAdmin = $state(false);
+  let stations = $state<StationView[]>([]);
+  let adminOpen = $state(false);
+  let adminSaid = $state("");
+  /** A Remove or Block clicked once, waiting for the second click that confirms it. */
+  let arming = $state("");
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+  let waiting = $derived(stations.filter((s) => s.status === "pending").length);
+
+  function admin(action: string, call = "") {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "admin", action, call }));
+  }
+
+  /** Approve at once; Remove and Block want a second click. */
+  function act(action: "approve" | "remove" | "block", call: string) {
+    const key = `${action}:${call}`;
+    if (action !== "approve" && arming !== key) {
+      arming = key;
+      clearTimeout(armTimer);
+      armTimer = setTimeout(() => (arming = ""), 3000);
+      return;
+    }
+    arming = "";
+    adminSaid = "";
+    admin(action, call);
+  }
+
+  const ago = (secs: number) => {
+    const d = Math.floor((Date.now() / 1000 - secs) / 86400);
+    return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`;
+  };
   let list = $state<HTMLElement>();
   let socket: WebSocket | null = null;
 
@@ -150,6 +184,8 @@
           error = "";
           wait = 2000;
           me = m.you as string;
+          isAdmin = m.admin === true;
+          if (isAdmin) admin("list");
           api.noteChat(true, `Connected to ${server} as ${me}`);
           rooms = m.rooms as Room[];
           messages = (m.history as ChatMessage[]).slice(-KEEP);
@@ -161,6 +197,13 @@
           messages = [...messages.slice(-(KEEP - 1)), msg];
           if (msg.room !== room) unread[msg.room] = (unread[msg.room] ?? 0) + 1;
           else scrollDown();
+        } else if (m.type === "stations") {
+          stations = m.stations as StationView[];
+        } else if (m.type === "admin_done") {
+          adminSaid = m.text as string;
+        } else if (m.type === "admin_pending") {
+          adminSaid = `${m.call} is asking to join`;
+          admin("list");
         } else if (m.type === "online") {
           online = m.calls as string[];
         } else if (m.type === "error") {
@@ -216,6 +259,20 @@
     {#if status === "on"}
       <span class="count" title={online.join(", ")}>{online.length} online</span>
     {/if}
+    {#if isAdmin && status === "on"}
+      <button
+        class="callsigns"
+        class:on={adminOpen}
+        class:waiting={waiting > 0}
+        onclick={() => {
+          adminOpen = !adminOpen;
+          if (adminOpen) admin("list");
+        }}
+        title={waiting ? `${waiting} waiting for your approval` : "Manage the chat's callsigns"}
+      >
+        Callsigns{#if waiting}<i>{waiting}</i>{/if}
+      </button>
+    {/if}
     {#if onpopout}<PopOutButton onclick={onpopout} />{/if}
   </div>
 
@@ -225,7 +282,39 @@
     <p class="muted" class:bad={status === "error"}>{error || "Connecting…"}</p>
   {/if}
 
-  {#if rooms.length}
+  {#if adminOpen && isAdmin && status === "on"}
+    <div class="admin">
+      {#if adminSaid}<p class="said">{adminSaid}</p>{/if}
+      <ul class="stations">
+        {#each stations as st (st.call)}
+          <li class={st.status}>
+            <span class="mono scall" title="Registered {ago(st.first_seen)} from {st.registered_from}">{st.call}</span>
+            <span class="sstatus">{st.status === "pending" ? "waiting" : st.status}{st.online ? " · online" : ""}</span>
+            <span class="sfrom muted" title="Registered from {st.registered_from}, last seen {ago(st.last_seen)}">{ago(st.first_seen)}</span>
+            <span class="sacts">
+              {#if st.status !== "approved"}<button onclick={() => act("approve", st.call)}>Approve</button>{/if}
+              {#if st.call !== me}
+                <button class:arm={arming === `remove:${st.call}`} onclick={() => act("remove", st.call)}
+                  >{arming === `remove:${st.call}` ? "Sure?" : "Remove"}</button
+                >
+                {#if st.status !== "blocked"}
+                  <button class:arm={arming === `block:${st.call}`} onclick={() => act("block", st.call)}
+                    >{arming === `block:${st.call}` ? "Sure?" : "Block"}</button
+                  >
+                {/if}
+              {/if}
+            </span>
+          </li>
+        {:else}
+          <li class="muted">No callsigns registered.</li>
+        {/each}
+      </ul>
+      <p class="muted hint">
+        Remove lets the next station to sign in with that callsign register it (a new computer); Block keeps it out. Check
+        a callsign on QRZ.com before approving one you don't know.
+      </p>
+    </div>
+  {:else if rooms.length}
     <div class="rooms" role="tablist" aria-label="Chat rooms">
       {#each rooms as r (r.id)}
         <button
@@ -428,5 +517,90 @@
   }
   form button {
     font-size: 0.8rem;
+  }
+  .callsigns {
+    font-size: 0.72rem;
+    padding: 1px 8px;
+  }
+  .count + .callsigns {
+    margin-left: 6px;
+  }
+  .callsigns.on {
+    background: var(--accent);
+    color: var(--panel);
+  }
+  .callsigns i {
+    margin-left: 4px;
+    padding: 0 4px;
+    border-radius: 6px;
+    background: var(--bad);
+    color: #fff;
+    font-size: 0.65rem;
+    font-style: normal;
+  }
+  .callsigns.waiting:not(.on) {
+    animation: room-pulse 1.4s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .callsigns.waiting:not(.on) {
+      animation: none;
+    }
+  }
+  .admin {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+  }
+  .said {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--accent);
+  }
+  .stations {
+    max-height: 18em;
+  }
+  .stations li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.8rem;
+  }
+  .scall {
+    font-weight: 700;
+    min-width: 5.5em;
+  }
+  .sstatus {
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  .pending .sstatus {
+    color: var(--warn);
+    font-weight: 700;
+  }
+  .blocked .sstatus {
+    color: var(--bad);
+  }
+  .sfrom {
+    font-size: 0.72rem;
+  }
+  .sacts {
+    margin-left: auto;
+    display: flex;
+    gap: 3px;
+  }
+  .sacts button {
+    font-size: 0.7rem;
+    padding: 1px 6px;
+  }
+  .sacts button.arm {
+    border-color: var(--bad);
+    color: var(--bad);
+  }
+  .hint {
+    margin: 0;
+    font-size: 0.72rem;
   }
 </style>

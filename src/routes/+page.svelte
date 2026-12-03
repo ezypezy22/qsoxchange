@@ -23,6 +23,7 @@
     OPEN_SETTINGS_EVENT,
     USE_SPOT_EVENT,
     CLUBLOG_ERROR_EVENT,
+    CLUBLOG_SENT_EVENT,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
     HEARD_REPORTS_EVENT,
@@ -382,6 +383,13 @@
     const unlistenHeard = listen<HeardReport[]>(HEARD_REPORTS_EVENT, (e) => (heard = [...heard, ...e.payload].slice(-5000)));
     const unlistenHeardStatus = listen<HeardStatus>(HEARD_STATUS_EVENT, (e) => (heardStatus = e.payload));
     const unlistenClubLog = listen<string>(CLUBLOG_ERROR_EVENT, (e) => say(e.payload, true));
+    // A contact sent to Club Log as it was logged: mark it in the log.
+    const unlistenClubLogSent = listen<number[]>(CLUBLOG_SENT_EVENT, (e) => {
+      if (!view) return;
+      const sent = new Set(e.payload);
+      if (!view.qsos.some((r) => sent.has(r.id))) return;
+      setView({ ...view, qsos: view.qsos.map((r) => (sent.has(r.id) ? { ...r, clublog_sent: true } : r)) });
+    });
     const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
     const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
     const unlistenLookup = listen<Spot>(LOOKUP_SPOT_EVENT, (e) => (lookupSpot = e.payload));
@@ -419,32 +427,47 @@
     };
     (async () => {
       try {
-        const list = await api.listContests();
+        // All asked for at once: none waits on another.
+        const [list, loaded, ver, rigNow, clusterNow, spotsNow, heardNow, heardStatusNow, db, current, handed] = await Promise.all([
+          api.listContests(),
+          api.getSettings(),
+          api.appVersion(),
+          api.rigStatus(),
+          api.clusterStatus(),
+          api.clusterSpots(),
+          api.heardReports(),
+          api.heardStatus(),
+          api.databaseStatus(),
+          api.getLog(),
+          api.takePendingOpen(),
+        ]);
         contests = list.contests;
         contestErrors = list.errors;
-        settings = await api.getSettings();
+        settings = loaded;
         // A new install: the setup guide first.
         if (!settings.welcome_done) welcomeWizard = true;
-        version = await api.appVersion();
-        rig = await api.rigStatus();
-        clusterStatus = await api.clusterStatus();
-        spots = await api.clusterSpots();
-        heard = await api.heardReports();
-        heardStatus = await api.heardStatus();
+        version = ver;
+        rig = rigNow;
+        clusterStatus = clusterNow;
+        spots = spotsNow;
+        heard = heardNow;
+        heardStatus = heardStatusNow;
         // Spots of your call from before the app opened show in the info tile, without an alert.
         ownSpots = spots.filter((o) => isMyCall(o.call, myCall())).slice(-50);
-        database = await api.databaseStatus();
-        const current = await api.getLog();
-        const handed = await api.takePendingOpen();
+        database = db;
         if (handed) {
           // A file double-clicked to start QSOXchange comes first.
           await openPath(handed);
         } else if (current) {
           setView(current);
+        } else if (database?.last_path && !navigator.userAgent.includes("Mac")) {
+          // Straight back to work: the database used last time, and its most recently used log.
+          // Not on macOS, which asks before an app touches Documents: there that happens
+          // when you choose, on the start screen.
+          await openDatabase(database.last_path, false);
+          const last = database?.path ? database.logs[0] : undefined;
+          if (last) await openLogById(last.id);
         }
-        // Otherwise the start screen: the database, then the log in it, are chosen
-        // there, not opened here. They're usually in Documents, and macOS asks
-        // before an app touches that folder, which should happen when you choose.
         refocus();
       } catch (e) {
         say(errorText(e), true);
@@ -462,6 +485,7 @@
       unlistenSpots.then((f) => f());
       unlistenCluster.then((f) => f());
       unlistenClubLog.then((f) => f());
+      unlistenClubLogSent.then((f) => f());
       unlistenHeard.then((f) => f());
       unlistenHeardStatus.then((f) => f());
       unlistenUseSpot.then((f) => f());

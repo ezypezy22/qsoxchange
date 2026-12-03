@@ -9,6 +9,17 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **LoTW and Club Log at a glance**: a LoTW·CL column in general logs. **L** is outlined when the contact is uploaded to LoTW and green with a tick when LoTW has confirmed it; **C** is outlined once it's been sent to Club Log. Click the header to sort by it. Contacts sent to Club Log (as they're logged, or with the whole log) are now marked as sent, also in ADIF exports (`CLUBLOG_QSO_UPLOAD_STATUS`). Club Log's **Fetch from Club Log** (was Fetch confirmations) now reads Club Log's whole list of your contacts and marks every one it holds as sent there (C), and ones it says are uploaded to LoTW (L), as well as LoTW's confirmations, and says how many it marked. A big log takes a few dozen of the 500 requests Club Log allows a day.
+- **Managing the chat from QSOXchange**: the chat server's operators (`QSOX_CHAT_ADMINS` on the server) get a **Callsigns** button in the chat, with who's waiting, approved and blocked, and Approve, Remove and Block (Remove and Block ask for a second click). It shows a count, and pulses, when someone is waiting, and says so as soon as someone new asks to join.
+
+### Changed
+
+- QSOXchange opens straight to the database and log used last time, instead of the start screen (not on macOS, which asks before an app opens Documents).
+- Club Log's **Upload whole log** is now **Upload new contacts**: it sends only the contacts without a C, so a log isn't sent twice. Club Log skips a contact it has only when the time matches to the second, so sending a log again (from another program, say, with times rounded to the minute) made copies there. **Re-send all** still sends everything, after a second click.
+- Faster with big logs: typing a call no longer redoes the log filter's work for every contact on each key, and start-up asks for everything it needs at once.
+
 ## [26.12.5] - 2026-12-03
 
 ### Added

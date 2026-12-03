@@ -84,12 +84,17 @@
     return general && [r.country ?? "", r.name].some((x) => x.toUpperCase().includes(query));
   }
 
+  /** Each row's call in capitals, worked out once per change to the log rather than on every
+   * key typed: a big log is otherwise tens of thousands of new strings a keystroke. */
+  let upperCalls = $derived(newestFirst.map(({ r }) => r.call.toUpperCase()));
+
   // Numbered before filtering, so a match keeps its place in the log.
   let matching = $derived.by(() => {
+    if (!typed && !query && !dated) return newestFirst;
     const inRange = dated ? rangeTest(range) : null;
+    const calls = upperCalls;
     return newestFirst.filter(
-      ({ r }) =>
-        (!typed || r.call.toUpperCase().includes(typed)) && (!query || matches(r)) && (!inRange || inRange(r.time)),
+      ({ r }, i) => (!typed || calls[i].includes(typed)) && (!query || matches(r)) && (!inRange || inRange(r.time)),
     );
   });
 
@@ -190,9 +195,23 @@
     return `${r.country} (DXCC ${r.dxcc})${zones ? ` · ${zones}` : ""}`;
   }
 
+  /** Where a contact stands with LoTW: confirmed, uploaded and waiting, or not sent. */
+  const lotwState = (r: QsoRow) =>
+    r.lotw_rcvd.toUpperCase() === "Y" ? "cfm" : r.lotw_sent.toUpperCase() === "Y" ? "sent" : "";
+  function lotwTitle(r: QsoRow): string {
+    const s = lotwState(r);
+    return s === "cfm" ? "LoTW: confirmed" : s === "sent" ? "LoTW: uploaded, not confirmed yet" : "LoTW: not uploaded";
+  }
+  /** For sorting the column: confirmed, then uploaded, then Club Log alone, then nothing. */
+  const onlineRank = (r: QsoRow) => ({ cfm: 4, sent: 2, "": 0 })[lotwState(r)] + (r.clublog_sent ? 1 : 0);
+
   let timeLabel = $derived(zoneLabel() === "UTC" ? "UTC" : "Local");
   /** Where the contact was, as a frequency in kHz, or its band when the frequency isn't known. */
   const freqText = (r: QsoRow) => (r.freq_khz ? r.freq_khz.toFixed(1) : r.band);
+  // Below this window width the Comment column is left out, so Country and Name keep room.
+  const WIDE = 1250;
+  let windowWidth = $state(WIDE);
+  let showComment = $derived(windowWidth >= WIDE);
   let generalColumns = $derived<Column[]>([
     { key: "time", label: timeLabel, width: "10rem", value: (r) => new Date(r.time).getTime() },
     { key: "call", label: "Call", width: "7rem", value: (r) => text(r.call) },
@@ -201,8 +220,11 @@
     { key: "sent", label: "Sent", width: "4.4rem", value: (r) => text(r.sent_rst) },
     { key: "rcvd", label: "Rcvd", width: "4.4rem", value: (r) => text(r.rcvd_rst) },
     { key: "prefix", label: "Prefix", width: "4.6rem", value: (r) => text(wpxPrefix(r.call)) },
-    { key: "country", label: "Country", value: (r) => text(r.country ?? "") },
-    { key: "name", label: "Name", value: (r) => text(r.name) },
+    // Country and Name sized for what they hold; the comment, last, takes what's left
+    // (or Name does, in a window too narrow for comments).
+    { key: "country", label: "Country", width: "11rem", value: (r) => text(r.country ?? "") },
+    { key: "name", label: "Name", width: showComment ? "13rem" : undefined, value: (r) => text(r.name) },
+    { key: "online", label: "LoTW·CL", width: "6.2rem", value: (r) => onlineRank(r) },
     { key: "comment", label: "Comment", optional: true, value: (r) => text(r.comment) },
     ...(showOperator ? [{ key: "operator", label: "Op", width: "5.5rem", value: (r: QsoRow) => operatorOf(r) }] : []),
   ]);
@@ -267,10 +289,6 @@
     saveWidths();
   }
 
-  // Below this window width the Comment column is left out, so Country and Name keep room.
-  const WIDE = 1250;
-  let windowWidth = $state(WIDE);
-  let showComment = $derived(windowWidth >= WIDE);
   let columns = $derived(
     general ? generalColumns.filter((c) => !c.optional || showComment) : contestColumns,
   );
@@ -682,6 +700,10 @@
                 {#if r.new_dxcc}<span class="new" title="First contact with {r.country}">NEW</span>{/if}{r.country ?? ""}
               </td>
               <td title={r.name}>{r.name}</td>
+              <td class="online">
+                <span class="badge {lotwState(r)}" title={lotwTitle(r)}>L{lotwState(r) === "cfm" ? "✓" : ""}</span>
+                <span class="badge" class:sent={r.clublog_sent} title={r.clublog_sent ? "Club Log: sent" : "Club Log: not sent"}>C</span>
+              </td>
               {#if showComment}<td class="muted" title={r.comment}>{r.comment}</td>{/if}
               {#if showOperator}<td class="mono">{operatorOf(r)}</td>{/if}
             {:else}
@@ -982,5 +1004,34 @@
     background: var(--bad);
     color: var(--bg);
     font-weight: 600;
+  }
+  /* LoTW and Club Log at a glance: dim when not sent, outlined when sent, filled when confirmed. */
+  .online {
+    white-space: nowrap;
+  }
+  .badge {
+    display: inline-block;
+    min-width: 1.1em;
+    margin-right: 3px;
+    padding: 0 3px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1.35;
+    text-align: center;
+    color: var(--muted);
+    opacity: 0.35;
+  }
+  .badge.sent {
+    opacity: 1;
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  .badge.cfm {
+    opacity: 1;
+    color: var(--panel);
+    background: var(--ok);
+    border-color: var(--ok);
   }
 </style>

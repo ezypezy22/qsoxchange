@@ -339,11 +339,12 @@
   }
 
   function confirmedText(s: MergeSummary): string {
-    if (!s.confirmed) return "No confirmed contacts found.";
+    const clublog = s.on_clublog ? ` ${s.on_clublog.toLocaleString()} contacts marked as on Club Log (C).` : "";
+    if (!s.confirmed) return `No confirmed contacts found.${clublog}`;
     const parts = [`${s.updated.toLocaleString()} contacts newly confirmed`];
     if (s.already) parts.push(`${s.already.toLocaleString()} already confirmed`);
-    if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log`);
-    return `${s.confirmed.toLocaleString()} confirmations: ${parts.join(", ")}.`;
+    if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log (no contact with the same call and band within 30 minutes)`);
+    return `${s.confirmed.toLocaleString()} confirmations: ${parts.join(", ")}.${clublog}`;
   }
 
   async function sync(which: string, action: () => Promise<string>) {
@@ -373,6 +374,24 @@
     ...($state.snapshot(clublog) as ClubLogConfig),
     callsign: clublog.callsign.trim() || stationCall,
   });
+
+  /** Re-send everything to Club Log: clicked once it asks "Sure?", a second click within 4 s sends. */
+  let resendArmed = $state(false);
+  let resendTimer: ReturnType<typeof setTimeout> | undefined;
+  function uploadToClubLog(all: boolean) {
+    if (all && !resendArmed) {
+      resendArmed = true;
+      clearTimeout(resendTimer);
+      resendTimer = setTimeout(() => (resendArmed = false), 4000);
+      return;
+    }
+    resendArmed = false;
+    sync("clublog-up", async () => {
+      const r = await api.clublogUpload(clublogConfig(), all);
+      onlogchange(r.view);
+      return r.message;
+    });
+  }
 
   const fetchConfirmations = (which: string, fetch: () => Promise<{ summary: MergeSummary; view: LogView }>) =>
     sync(which, async () => {
@@ -560,18 +579,28 @@
     </label>
     <div class="row">
       <button
-        onclick={() => sync("clublog-up", () => api.clublogUpload(clublogConfig()))}
-        disabled={!!syncBusy || !logOpen}
-        title={logOpen ? "Send every contact in this log to Club Log" : "Open a log first"}
-      >
-        {syncBusy === "clublog-up" ? "Uploading…" : "Upload whole log"}
-      </button>
-      <button
         onclick={() => fetchConfirmations("clublog", () => api.clublogSync(clublogConfig()))}
         disabled={!!syncBusy || !logOpen}
-        title={logOpen ? "Mark contacts LoTW has confirmed, as Club Log knows them, as confirmed" : "Open a log first"}
+        title={logOpen
+          ? "Mark every contact Club Log has as on Club Log (C), and those LoTW has confirmed there as confirmed"
+          : "Open a log first"}
       >
-        {syncBusy === "clublog" ? "Fetching…" : "Fetch confirmations"}
+        {syncBusy === "clublog" ? "Fetching…" : "Fetch from Club Log"}
+      </button>
+      <button
+        onclick={() => uploadToClubLog(false)}
+        disabled={!!syncBusy || !logOpen}
+        title={logOpen ? "Send the contacts in this log not yet on Club Log (without a C)" : "Open a log first"}
+      >
+        {syncBusy === "clublog-up" ? "Uploading…" : "Upload new contacts"}
+      </button>
+      <button
+        class:arm={resendArmed}
+        onclick={() => uploadToClubLog(true)}
+        disabled={!!syncBusy || !logOpen}
+        title="Send every contact again, even ones Club Log has. It can make copies there if the times differ by seconds"
+      >
+        {resendArmed ? "Sure? It can make copies" : "Re-send all"}
       </button>
     </div>
     {#each ["clublog-test", "clublog-up", "clublog"] as k (k)}
@@ -582,9 +611,11 @@
       <a href="https://clublog.org/" onclick={(e) => link(e, "https://clublog.org/")}>clublog.org</a>, open Settings, then the
       API tab, give it a label such as QSOXchange and click Create token. Club Log shows the token once, so copy it
       straight into the box above. It starts with <b>cl_</b>. No password is needed, and the token only reaches the
-      callsigns on your account. Upload whole log adds your log to the one Club Log has, skipping contacts it already
-      holds. Fetch confirmations marks the contacts Club Log has matched with LoTW. Tokens aren't kept in your log
-      files.
+      callsigns on your account. Fetch from Club Log marks every contact Club Log holds with a C in the log, and the ones
+      it has matched with LoTW as confirmed; a big log takes a few dozen of the 500 requests Club Log allows a day. Upload
+      new contacts sends only the ones without a C, so fetch first if your log was sent from another program. Re-send all
+      sends everything: Club Log skips a contact only when its time matches to the second, so it can make copies. Tokens
+      aren't kept in your log files.
     </p>
     {/if}
     {#if section === "lotw"}
@@ -957,6 +988,10 @@
     font-size: 0.8rem;
     color: var(--muted);
     margin: 0;
+  }
+  button.arm {
+    border-color: var(--bad);
+    color: var(--bad);
   }
   .status {
     margin: 0;

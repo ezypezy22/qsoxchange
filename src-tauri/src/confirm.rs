@@ -24,6 +24,8 @@ pub struct MergeSummary {
     pub already: usize,
     /// Confirmed records that match no contact in this log.
     pub unmatched: usize,
+    /// Contacts newly marked as on Club Log (sent there), from Club Log's own list.
+    pub on_clublog: usize,
 }
 
 /// Whether a contact is confirmed by LoTW, a QSL card or QRZ Logbook.
@@ -36,7 +38,14 @@ pub fn confirmed(q: &Qso) -> bool {
 /// confirmed, never takes one away.
 fn apply(q: &mut Qso, rec: &Record) {
     let yes = |field: &str| rec.get(field).is_some_and(|v| v.eq_ignore_ascii_case("Y"));
+    // Club Log has it, so it's been sent there; and LoTW has it if Club Log says so.
+    if yes(crate::clublog::ON_CLUBLOG) && !crate::clublog::was_sent(q) {
+        crate::clublog::mark_sent(q);
+    }
     let d = &mut q.details;
+    if yes("LOTW_QSL_SENT") && d.lotw_sent != "Y" {
+        d.lotw_sent = "Y".into();
+    }
     for (field, status) in [
         ("QSL_RCVD", &mut d.qsl_rcvd),
         ("LOTW_QSL_RCVD", &mut d.lotw_rcvd),
@@ -79,11 +88,14 @@ pub fn merge(qsos: &[Qso], records: &[Record]) -> (Vec<Qso>, MergeSummary) {
     }
     let mut changed: HashMap<usize, Qso> = HashMap::new();
     let mut summary = MergeSummary::default();
-    for rec in records.iter().filter(|r| confirms(r)) {
-        summary.confirmed += 1;
+    // Every record is matched, so a list of what's on Club Log marks those contacts as sent there;
+    // only confirming ones are counted as confirmations.
+    for rec in records.iter() {
+        let confirming = confirms(rec);
+        summary.confirmed += confirming as usize;
         let call = callsign::normalize(rec.get("CALL").map_or("", String::as_str));
         let (Some(time), Some(band)) = (time_of(rec), band_of(rec)) else {
-            summary.unmatched += 1;
+            summary.unmatched += confirming as usize;
             continue;
         };
         let best = by_call
@@ -96,16 +108,18 @@ pub fn merge(qsos: &[Qso], records: &[Record]) -> (Vec<Qso>, MergeSummary) {
             .filter(|&(_, gap)| gap <= SLACK_SECS)
             .min_by_key(|&(_, gap)| gap);
         let Some((i, _)) = best else {
-            summary.unmatched += 1;
+            summary.unmatched += confirming as usize;
             continue;
         };
-        if confirmed(&qsos[i]) {
+        if confirming && confirmed(&qsos[i]) {
             summary.already += 1;
         }
         apply(changed.entry(i).or_insert_with(|| qsos[i].clone()), rec);
     }
     // Counted by contact, and only for what counts as confirmed (not eQSL alone).
     summary.updated = changed.iter().filter(|(i, q)| !confirmed(&qsos[**i]) && confirmed(q)).count();
+    summary.on_clublog =
+        changed.iter().filter(|(i, q)| !crate::clublog::was_sent(&qsos[**i]) && crate::clublog::was_sent(q)).count();
     let mut out: Vec<Qso> = changed.into_iter().filter(|(i, q)| q.details != qsos[*i].details).map(|(_, q)| q).collect();
     out.sort_by_key(|q| q.id);
     (out, summary)
@@ -178,5 +192,27 @@ mod tests {
         let (changed, s) = merge(&log, &records);
         assert!(changed.is_empty());
         assert_eq!((s.confirmed, s.updated, s.already, s.unmatched), (2, 0, 1, 1));
+    }
+
+    #[test]
+    fn a_club_log_list_marks_contacts_sent() {
+        let log = [qso(1, "JA1ABC", "20m", (10, 0)), qso(2, "W1AW", "20m", (11, 0))];
+        let on = crate::clublog::ON_CLUBLOG;
+        let records = [
+            // On Club Log only.
+            rec(&[("CALL", "JA1ABC"), ("QSO_DATE", "20250301"), ("TIME_ON", "1000"), ("BAND", "20m"), (on, "Y")]),
+            // On Club Log, uploaded to LoTW and confirmed there.
+            rec(&[("CALL", "W1AW"), ("QSO_DATE", "20250301"), ("TIME_ON", "1100"), ("BAND", "20m"), (on, "Y"), ("LOTW_QSL_SENT", "Y"), ("LOTW_QSL_RCVD", "Y")]),
+        ];
+        let (changed, s) = merge(&log, &records);
+        assert_eq!(changed.len(), 2);
+        assert!(changed.iter().all(crate::clublog::was_sent));
+        assert_eq!((changed[1].details.lotw_sent.as_str(), changed[1].details.lotw_rcvd.as_str()), ("Y", "Y"));
+        // One confirmation; two contacts marked as on Club Log.
+        assert_eq!((s.confirmed, s.updated, s.unmatched, s.on_clublog), (1, 1, 0, 2));
+        // Again: nothing more to change.
+        let (again, s) = merge(&changed, &records);
+        assert!(again.is_empty());
+        assert_eq!(s.on_clublog, 0);
     }
 }

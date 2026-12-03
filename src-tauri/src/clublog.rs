@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const API: &str = "https://clublog.org/api/v1";
-/// Pages of 500 LoTW states, at most: a ceiling so a fault can't loop for ever.
+/// Pages of 500 contacts, at most: a ceiling so a fault can't loop for ever.
 const MAX_PAGES: usize = 200;
 const PAGE: usize = 500;
 
@@ -138,6 +138,20 @@ pub async fn test(cfg: &ClubLogConfig) -> Result<String, String> {
     Ok(format!("Club Log accepted the token, and {} is on the account.{used}", cfg.call()))
 }
 
+/// The ADIF field that says a contact has been sent to Club Log.
+pub const SENT_FIELD: &str = "CLUBLOG_QSO_UPLOAD_STATUS";
+
+/// Whether this contact has been sent to Club Log.
+pub fn was_sent(q: &crate::model::Qso) -> bool {
+    q.details.adif.get(SENT_FIELD).is_some_and(|v| v.eq_ignore_ascii_case("Y"))
+}
+
+/// Mark these contacts as sent to Club Log, today.
+pub fn mark_sent(q: &mut crate::model::Qso) {
+    q.details.adif.insert(SENT_FIELD.into(), "Y".into());
+    q.details.adif.insert("CLUBLOG_QSO_UPLOAD_DATE".into(), chrono::Utc::now().format("%Y%m%d").to_string());
+}
+
 /// Send one contact, as an ADIF record. One Club Log already has is fine.
 pub async fn send_qso(cfg: &ClubLogConfig, adif_record: &str) -> Result<(), String> {
     cfg.check()?;
@@ -201,14 +215,16 @@ fn band_name(b: &str) -> String {
     }
 }
 
-/// The contacts LoTW has confirmed in one page of Club Log's LoTW states, as ADIF
-/// records, and the cursor for the next page. `S` is uploaded, `C` matched and `G` verified.
-fn confirmed_in(page: &Value) -> (Vec<Record>, Option<String>) {
+/// Marks a record as a contact Club Log holds (so it's been sent there).
+pub const ON_CLUBLOG: &str = "APP_QSOX_ON_CLUBLOG";
+
+/// Every contact in one page of Club Log's contacts or LoTW states, as ADIF records marked as
+/// on Club Log, with LoTW's state as ADIF has it where the page gives one, and the cursor for
+/// the next page. `S` is uploaded to LoTW, `C` matched and `G` verified (both confirmed).
+fn states_in(page: &Value) -> (Vec<Record>, Option<String>) {
     let mut out = Vec::new();
     for q in page["qsos"].as_array().into_iter().flatten() {
-        if !matches!(q["lotw"].as_str(), Some("C") | Some("G")) {
-            continue;
-        }
+        let lotw = q["lotw"].as_str().unwrap_or_default();
         let (Some(call), Some(when), Some(band)) = (q["dxcall"].as_str(), q["qsodate"].as_str(), q["band"].as_str()) else {
             continue;
         };
@@ -223,27 +239,42 @@ fn confirmed_in(page: &Value) -> (Vec<Record>, Option<String>) {
         r.insert("TIME_ON".into(), digits[8..].chars().take(6).collect());
         r.insert("BAND".into(), band_name(band));
         r.insert("MODE".into(), q["mode"].as_str().unwrap_or_default().to_string());
-        r.insert("LOTW_QSL_RCVD".into(), "Y".into());
+        r.insert(ON_CLUBLOG.into(), "Y".into());
+        if matches!(lotw, "S" | "C" | "G") {
+            r.insert("LOTW_QSL_SENT".into(), "Y".into());
+        }
+        if matches!(lotw, "C" | "G") {
+            r.insert("LOTW_QSL_RCVD".into(), "Y".into());
+        }
         out.push(r);
     }
     let next = page["next_cursor"].as_str().filter(|c| !c.is_empty()).map(str::to_string);
     (out, next)
 }
 
-/// The contacts in the log on Club Log that LoTW has confirmed, as ADIF records.
+/// Every contact in the log on Club Log, as ADIF records: first the whole list (so each is
+/// marked as on Club Log), then the ones LoTW has a state for. A page is 500 contacts, so a
+/// log of 30,000 takes some 70 of Club Log's 500 requests a day.
 pub async fn fetch_log(cfg: &ClubLogConfig) -> Result<Vec<Record>, String> {
     cfg.check()?;
     let http = client(Duration::from_secs(60))?;
+    let mut records = fetch_pages(cfg, &http, "qsos").await?;
+    records.append(&mut fetch_pages(cfg, &http, "lotw-state").await?);
+    Ok(records)
+}
+
+/// Every page of `/logs/{call}/{what}`, as records.
+async fn fetch_pages(cfg: &ClubLogConfig, http: &reqwest::Client, what: &str) -> Result<Vec<Record>, String> {
     let mut records = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_PAGES {
-        let mut url = format!("{API}/logs/{}/lotw-state?limit={PAGE}", cfg.call());
+        let mut url = format!("{API}/logs/{}/{what}?limit={PAGE}", cfg.call());
         if let Some(c) = &cursor {
             url.push_str(&format!("&cursor={c}"));
         }
         let (_, body) = send(cfg, http.get(&url)).await?;
         let page: Value = serde_json::from_str(&body).map_err(|_| "Club Log's reply wasn't what was expected".to_string())?;
-        let (mut found, next) = confirmed_in(&page);
+        let (mut found, next) = states_in(&page);
         records.append(&mut found);
         match next {
             Some(n) => cursor = Some(n),
@@ -302,24 +333,32 @@ mod tests {
     }
 
     #[test]
-    fn takes_confirmed_contacts_from_a_page_of_lotw_states() {
+    fn takes_every_contact_from_a_page_of_lotw_states() {
         // The shape Club Log sends, checked against a real reply.
         let page: Value = serde_json::from_str(
             r#"{"qsos":[
                 {"qsoid":1,"dxcall":"JA1PRR","qsodate":"2020-03-18T07:26:15Z","band":"20","mode":"FT8","lotw":"S"},
                 {"qsoid":2,"dxcall":"JG1TGQ","qsodate":"2020-03-18T07:27:15Z","band":"20","mode":"FT8","lotw":"C"},
-                {"qsoid":3,"dxcall":"BG5HKI","qsodate":"2020-03-18T07:42:00Z","band":"70","mode":"CW","lotw":"G"}
+                {"qsoid":3,"dxcall":"BG5HKI","qsodate":"2020-03-18T07:42:00Z","band":"70","mode":"CW","lotw":"G"},
+                {"qsoid":4,"dxcall":"VK2ABC","qsodate":"2020-03-18T08:00:00Z","band":"40","mode":"SSB","lotw":null}
             ],"next_cursor":"Nzc3MTgxNTky"}"#,
         )
         .unwrap();
-        let (records, next) = confirmed_in(&page);
+        let (records, next) = states_in(&page);
         assert_eq!(next.as_deref(), Some("Nzc3MTgxNTky"));
-        assert_eq!(records.len(), 2, "uploaded (S) isn't confirmed");
-        assert_eq!(records[0]["CALL"], "JG1TGQ");
-        assert_eq!((records[0]["QSO_DATE"].as_str(), records[0]["TIME_ON"].as_str()), ("20200318", "072715"));
-        assert_eq!((records[0]["BAND"].as_str(), records[0]["LOTW_QSL_RCVD"].as_str()), ("20m", "Y"));
-        assert_eq!(records[1]["BAND"], "70cm");
-        let (none, end) = confirmed_in(&serde_json::json!({"qsos": []}));
+        // All four are on Club Log; S is uploaded to LoTW, C and G confirmed, none not sent there.
+        assert_eq!(records.len(), 4);
+        assert!(records.iter().all(|r| r[ON_CLUBLOG] == "Y"));
+        fn lotw(r: &Record) -> (Option<&str>, Option<&str>) {
+            (r.get("LOTW_QSL_SENT").map(String::as_str), r.get("LOTW_QSL_RCVD").map(String::as_str))
+        }
+        assert_eq!(lotw(&records[0]), (Some("Y"), None));
+        assert_eq!(lotw(&records[1]), (Some("Y"), Some("Y")));
+        assert_eq!(lotw(&records[3]), (None, None));
+        assert_eq!(records[1]["CALL"], "JG1TGQ");
+        assert_eq!((records[1]["QSO_DATE"].as_str(), records[1]["TIME_ON"].as_str()), ("20200318", "072715"));
+        assert_eq!(records[2]["BAND"], "70cm");
+        let (none, end) = states_in(&serde_json::json!({"qsos": []}));
         assert!(none.is_empty() && end.is_none());
     }
 

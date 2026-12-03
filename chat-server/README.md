@@ -46,6 +46,7 @@ again and replace the container: `docker rm -f qsoxchange-chat`, then the `run` 
 | `QSOX_CHAT_MAX_CONNECTIONS` | `500`  | Stations connected at once; more are refused |
 | `QSOX_CHAT_MAX_PER_IP` | `5`         | Connections from one address at once |
 | `QSOX_CHAT_CONNECTS_PER_MINUTE` | `10` | New connections from one address in a minute |
+| `QSOX_CHAT_ADMINS`  | none           | Operators' callsigns (commas between), who can approve, remove and block callsigns from their own QSOXchange |
 | `QSOX_CHAT_APPROVAL` | `manual`      | `manual`: new callsigns wait for your approval. `auto`: they're in at once (still kept for the first station to claim them) |
 | `QSOX_CHAT_DATA`    | `/data` (Docker), `./data` | Folder for the callsign registrations and the history |
 | `QSOX_CHAT_SAVE_HISTORY` | `1`       | Keep the rooms' recent messages through restarts, in `history.json`. `0`: kept in memory only, gone when the server stops |
@@ -101,6 +102,14 @@ It runs `docker`, so use it as root (or as a user in the `docker` group).
   hasn't used the first; after that, `remove` it.
 - **Before approving**, it's worth checking the callsign is real (QRZ.com) and, if you
   don't know the station, asking them by email or on the air.
+
+### From QSOXchange
+
+Put your callsign in `QSOX_CHAT_ADMINS` (add `-e QSOX_CHAT_ADMINS=VK2ABC` to the `docker run`,
+or a line in the env file) and your QSOXchange's chat gets a **Callsigns** button: who's
+waiting, approved and blocked, with Approve, Remove and Block, and a badge when someone new
+asks to join. It's your registered callsign, signed in with its own key, that's trusted: no
+password goes over the connection. The log notes each change (`admin VK2ABC: approve VK2XYZ`).
 
 ### Email when someone is waiting
 

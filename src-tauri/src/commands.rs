@@ -28,6 +28,8 @@ use crate::dxped::{self, Dxpedition};
 
 /// A contact couldn't be sent to Club Log as it was logged.
 pub const CLUBLOG_ERROR_EVENT: &str = "clublog-error";
+/// Contacts (ids) just sent to Club Log, for the log table to mark.
+pub const CLUBLOG_SENT_EVENT: &str = "clublog-sent";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -275,6 +277,9 @@ pub struct QsoRow {
     /// Confirmed by LoTW, a QSL card or QRZ Logbook.
     #[serde(skip_serializing_if = "engine::is_false")]
     confirmed: bool,
+    /// Sent to Club Log.
+    #[serde(skip_serializing_if = "engine::is_false")]
+    clublog_sent: bool,
 }
 
 /// What logging a contact changed: in a general log, usually just the new row
@@ -432,6 +437,7 @@ fn general_row(cty: &Cty, q: &Qso, new_dxcc: bool) -> QsoRow {
     QsoRow {
         country: country_of(cty, q),
         confirmed: confirmed(q),
+        clublog_sent: clublog::was_sent(q),
         qtc: qtc_view(q),
         qso: q.clone(),
         result: QsoResult::default(),
@@ -468,6 +474,7 @@ fn rows(log: &OpenLog, cty: &Cty, results: &[QsoResult]) -> Vec<QsoRow> {
             let new_dxcc = country.as_ref().is_some_and(|c| seen.insert(c.dxcc));
             QsoRow {
                 confirmed: confirmed(&qso),
+                clublog_sent: clublog::was_sent(&qso),
                 qtc: qtc_view(&qso),
                 qso,
                 result,
@@ -1283,6 +1290,7 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
             .map(|(qso, result)| QsoRow {
                 country: log.def.general.then(|| country_of(&cty, qso)).flatten(),
                 confirmed: confirmed(qso),
+                clublog_sent: clublog::was_sent(qso),
                 qtc: qtc_view(qso),
                 qso: qso.clone(),
                 result,
@@ -1349,9 +1357,18 @@ pub fn log_qso_inner(
             let text = adif::render(&log.def, &log.setup, std::slice::from_ref(&q), &state.cty.guard(), VERSION);
             let record = text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string();
             let call = q.call.clone();
+            let (log_id, id) = (log.log_id, q.id);
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = clublog::send_qso(&clublog, &record).await {
-                    let _ = app.emit(CLUBLOG_ERROR_EVENT, format!("{call} not sent to Club Log: {e}"));
+                match clublog::send_qso(&clublog, &record).await {
+                    Ok(()) => {
+                        let state = app.state::<AppState>();
+                        if mark_clublog_sent(&state, log_id, &[id]).is_ok() {
+                            let _ = app.emit(CLUBLOG_SENT_EVENT, vec![id]);
+                        }
+                    }
+                    Err(e) => {
+                        let _ = app.emit(CLUBLOG_ERROR_EVENT, format!("{call} not sent to Club Log: {e}"));
+                    }
                 }
             });
         }
@@ -1383,6 +1400,7 @@ pub fn log_qso_inner(
             return Ok(Logged::Row {
                 row: Box::new(QsoRow {
                     confirmed: confirmed(&q),
+                    clublog_sent: clublog::was_sent(&q),
                     qtc: qtc_view(&q),
                     qso: q,
                     result: QsoResult::default(),
@@ -1519,6 +1537,7 @@ fn scored_changes(
         .filter(|(q, r)| Some(q.id) == edited || before.get(&q.id) != Some(*r))
         .map(|(q, r)| QsoRow {
             confirmed: confirmed(q),
+            clublog_sent: clublog::was_sent(q),
             qtc: qtc_view(q),
             qso: q.clone(),
             result: r.clone(),
@@ -1645,13 +1664,56 @@ pub fn export_adif(
     Ok(n)
 }
 
-/// Send the whole log to Club Log.
+/// Mark contacts (`ids`, in log `log_id` if it's still the open one) as sent to Club Log.
+fn mark_clublog_sent(state: &AppState, log_id: i64, ids: &[i64]) -> CmdResult<()> {
+    with_log(state, |log| {
+        if log.log_id != log_id {
+            return Err("Another log is open now".into());
+        }
+        let wanted: std::collections::HashSet<i64> = ids.iter().copied().collect();
+        let mut changed = Vec::new();
+        for q in log.qsos.iter_mut().filter(|q| wanted.contains(&q.id) && !clublog::was_sent(q)) {
+            clublog::mark_sent(q);
+            changed.push(q.clone());
+        }
+        if !changed.is_empty() {
+            log.store.update_all(&changed)?;
+            log.changed();
+        }
+        Ok(())
+    })
+}
+
+#[derive(Serialize)]
+pub struct ClubLogUpload {
+    message: String,
+    view: LogView,
+}
+
+/// Send the log's contacts that aren't on Club Log yet (or, with `all`, every one) to Club Log,
+/// and mark them sent. Sending ones it has again can make copies there: Club Log only skips a
+/// contact whose time matches to the second, and some programs round times to the minute.
 #[tauri::command]
-pub async fn clublog_upload(state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<String> {
-    let text = with_log(&state, |log| {
-        Ok(adif::render(&log.def, &log.setup, &log.qsos, &state.cty.guard(), VERSION))
+pub async fn clublog_upload(state: State<'_, AppState>, config: ClubLogConfig, all: Option<bool>) -> CmdResult<ClubLogUpload> {
+    let all = all.unwrap_or(false);
+    let (text, log_id, ids) = with_log(&state, |log| {
+        let qsos: Vec<Qso> = log.qsos.iter().filter(|q| all || !clublog::was_sent(q)).cloned().collect();
+        let ids: Vec<i64> = qsos.iter().map(|q| q.id).collect();
+        Ok((adif::render(&log.def, &log.setup, &qsos, &state.cty.guard(), VERSION), log.log_id, ids))
     })?;
-    clublog::send_log(&config, text).await
+    if ids.is_empty() {
+        return Err("Every contact in this log is already on Club Log (marked C): there's nothing new to send".into());
+    }
+    let sent = clublog::send_log(&config, text).await?;
+    let n = ids.len();
+    let message = if all {
+        format!("Sent all {n} contacts. {sent}")
+    } else {
+        format!("Sent {n} {} not yet on Club Log. {sent}", if n == 1 { "contact" } else { "contacts" })
+    };
+    let _ = mark_clublog_sent(&state, log_id, &ids);
+    let view = with_log(&state, |log| Ok(view(log, &state.cty.guard())))?;
+    Ok(ClubLogUpload { message, view })
 }
 
 /// Check a Club Log token, and that the callsign is on its account.
