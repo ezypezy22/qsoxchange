@@ -32,7 +32,7 @@
     let raf = 0;
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
-      if (!paused && !still && now - cardAt > CARD_MS && card < CARDS - 1) go(card + 1);
+      if (!paused && !still && now - cardAt > CARD_MS) next();
       draw(now);
     };
     raf = requestAnimationFrame(frame);
@@ -120,6 +120,10 @@
   function go(n: number) {
     card = Math.max(0, Math.min(CARDS - 1, n));
     cardAt = performance.now();
+  }
+  /** On to the next card; after the last, back to the first. */
+  function next() {
+    go(card >= CARDS - 1 ? 0 : card + 1);
   }
   $effect(() => {
     year;
@@ -221,7 +225,13 @@
         g.beginPath();
         g.arc(cx + R * Math.sin(ang), cy - R * Math.cos(ang), 12, 0, 6.2832);
         g.fill();
-        text(`${fmt(st.far.km * k)} km`, cx, cy + 20, 96, "#ffffff", 900, "center");
+        // Big, but shrunk to sit inside the circle (a long distance is wider than a short one).
+        const dist = `${fmt(st.far.km * k)} km`;
+        let dsize = 96;
+        g.font = `900 ${dsize}px "Segoe UI", system-ui, sans-serif`;
+        const widest = `${fmt(st.far.km)} km`;
+        while (dsize > 40 && g.measureText(widest).width > R * 1.7) g.font = `900 ${(dsize -= 4)}px "Segoe UI", system-ui, sans-serif`;
+        text(dist, cx, cy + dsize / 3, dsize, "#ffffff", 900, "center");
         text(st.far.q.call, cx, 860, 72, accent, 800, "center");
         text(`${st.far.q.country ?? ""} · ${st.far.q.band} · ${new Date(st.far.q.time).toLocaleDateString("en-AU", { day: "numeric", month: "long", timeZone: "UTC" })}`, cx, 930, 38, "#c9d1da", 500, "center");
       } else {
@@ -303,7 +313,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === "ArrowRight") go(card + 1);
+    if (e.key === "ArrowRight") next();
     else if (e.key === "ArrowLeft") go(card - 1);
     else if (e.key === " ") paused = !paused;
     else return;
@@ -323,7 +333,7 @@
   <div class="stage">
     <canvas bind:this={canvas} width={SIZE} height={SIZE} aria-label="Your year in review, card {card + 1} of {CARDS}"></canvas>
     <button class="half left" onclick={() => go(card - 1)} aria-label="Back"></button>
-    <button class="half right" onclick={() => go(card + 1)} aria-label="On"></button>
+    <button class="half right" onclick={next} aria-label="On"></button>
   </div>
   <div class="actions">
     <button onclick={() => (paused = !paused)}>{paused ? "▶ Play" : "❚❚ Pause"}</button>
@@ -344,7 +354,8 @@
   }
   .stage {
     position: relative;
-    width: min(540px, 100%);
+    /* Square, and never taller than the window leaves room for (the header and buttons). */
+    width: min(540px, 100%, calc(100vh - 220px));
     margin: 0 auto;
   }
   canvas {

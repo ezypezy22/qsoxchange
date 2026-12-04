@@ -9,6 +9,11 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Changed
+
+- **Year in review**: the card now fits a short window instead of being cut off at the top, the distance on the furthest-contact card shrinks to sit inside its circle, and after the last card it goes back to the first.
+- Upgraded to SvelteKit 3 and adapter-static 4, which clears the npm audit findings. The build settings moved from `svelte.config.js` into `vite.config.js`.
+
 ## [26.12.8] - 2026-12-03
 
 ### Added
