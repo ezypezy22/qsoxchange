@@ -76,7 +76,7 @@
   import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import RotatorDialog from "$lib/components/RotatorDialog.svelte";
-  import { rotator, turnToCall, watchRotator } from "$lib/rotator.svelte";
+  import { rotator, togglePath, turnToCall, watchRotator } from "$lib/rotator.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
   import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
   import CabrilloDialog from "$lib/components/CabrilloDialog.svelte";
@@ -1227,14 +1227,17 @@
       menuOpen = null;
       return;
     }
-    // Alt+T turns the antenna to the call on the entry line; Shift+Alt+T the long way round.
+    // Alt+T turns the antenna to the call on the entry line, and again toggles short and long
+    // path; Shift+Alt+T goes straight to the long path.
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyT" && rotator.status.set_up && !document.querySelector("[role=dialog]")) {
       e.preventDefault();
       if (!typedCall.trim()) {
         say("Type a call to turn the antenna to it", true);
         return;
       }
-      turnToCall(typedCall, check?.known_locator, e.shiftKey).then((text) => say(text, rotator.error));
+      (e.shiftKey ? turnToCall(typedCall, check?.known_locator, true) : togglePath(typedCall, check?.known_locator)).then((text) =>
+        say(text, rotator.error),
+      );
       return;
     }
     const hasQtc = (view?.contest.scoring.qtc_points ?? 0) > 0;

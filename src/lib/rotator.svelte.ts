@@ -12,11 +12,15 @@ export const rotator = $state<{
   /** What the last turn said: where it's going, or why it couldn't. */
   message: string;
   error: boolean;
+  /** The station last turned to, and which way round: what the SP and LP buttons light up for,
+   * and what Alt+T toggles. None after turning to a heading. */
+  aimed: { call: string; long: boolean } | null;
 }>({
   status: { set_up: false, connected: false, azimuth: null, elevation: null, target: null, error: null },
   home: "",
   message: "",
   error: false,
+  aimed: null,
 });
 
 let watching = false;
@@ -59,8 +63,9 @@ function said(text: string, error = false): string {
 }
 
 /** Turn to `az`, degrees from north; `what` says what for. Returns what happened, to show. */
-export async function turnTo(az: number, what = ""): Promise<string> {
+export async function turnTo(az: number, what = "", aimed: { call: string; long: boolean } | null = null): Promise<string> {
   const heading = ((az % 360) + 360) % 360;
+  rotator.aimed = aimed;
   try {
     await api.rotatorTurn(heading);
     return said(`Turning to ${degText(heading)} ${compass(heading)}${what ? ` (${what})` : ""}`);
@@ -74,7 +79,28 @@ export async function turnToCall(call: string, locator?: string | null, long = f
   if (!locatorToLatLon(rotator.home)) return said("Set your grid square in the log setup to turn to a station", true);
   const h = headingsTo(await placeOf(call, locator));
   if (!h) return said(`Don't know where ${call || "that"} is`, true);
-  return turnTo(long ? h.long : h.short, `${call.toUpperCase()}${long ? " long path" : ""}`);
+  const c = call.trim().toUpperCase();
+  return turnTo(long ? h.long : h.short, `${c} ${long ? "long" : "short"} path`, { call: c, long });
+}
+
+/** Whether the antenna was last turned to `call`, by the long path (true) or short (false). */
+export function aimedAt(call: string): boolean | null {
+  const a = rotator.aimed;
+  return a && a.call === call.trim().toUpperCase() ? a.long : null;
+}
+
+/** Alt+T: the short path to `call`, or, if that's where it was last sent, the long path, and back. */
+export function togglePath(call: string, locator?: string | null): Promise<string> {
+  return turnToCall(call, locator, aimedAt(call) === false);
+}
+
+/** Turn the antenna round: 180 degrees from where it's going (or pointing). */
+export function turnAround(): Promise<string> {
+  const s = rotator.status;
+  const from = s.target ?? s.azimuth;
+  if (from == null) return Promise.resolve(said("The rotator hasn't said where it's pointing yet", true));
+  const a = rotator.aimed;
+  return turnTo(from + 180, "turned round", a ? { call: a.call, long: !a.long } : null);
 }
 
 export async function stopRotator(): Promise<string> {

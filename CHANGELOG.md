@@ -9,6 +9,13 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.12] - 2026-12-05
+
+### Added
+
+- **Switch a rotator between short and long path**: Alt+T turns to the call on the entry line by the short path, and pressing it again switches to the long path and back (Shift+Alt+T still goes straight to the long path). The Rotator tile lights up SP or LP for the path it was sent to.
+- **A 180° button** on the Rotator tile turns the antenna round from where it's pointing (or going).
+
 ## [26.12.11] - 2026-12-05
 
 ### Changed

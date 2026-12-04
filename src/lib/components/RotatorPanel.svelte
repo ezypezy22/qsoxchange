@@ -2,7 +2,7 @@
   import type { Place } from "$lib/api";
   import { compass } from "$lib/geo";
   import { locatorToLatLon } from "$lib/contestinfo";
-  import { degText, headingsTo, rotator, stopRotator, turnTo } from "$lib/rotator.svelte";
+  import { aimedAt, degText, headingsTo, rotator, stopRotator, turnAround, turnTo } from "$lib/rotator.svelte";
 
   let {
     call = "",
@@ -24,6 +24,9 @@
   let there = $derived((locator ? locatorToLatLon(locator) : null) ?? place);
   let to = $derived(call.trim() ? headingsTo(there) : null);
   let noHome = $derived(!locatorToLatLon(rotator.home));
+  /** Which way round it was last sent to this call, to light up SP or LP. */
+  let aimed = $derived(call.trim() ? aimedAt(call) : null);
+  let C_ = $derived(call.trim().toUpperCase());
 
   let typed = $state("");
 
@@ -102,16 +105,32 @@
       {/if}
       {#if call.trim()}
         <div class="buttons">
-          <button disabled={!to} onclick={() => to && turnTo(to.short, call.toUpperCase())} title="Turn to {call.toUpperCase()}, short path (Alt+T)">
+          <button
+            class:aimed={aimed === false}
+            disabled={!to}
+            onclick={() => to && turnTo(to.short, `${C_} short path`, { call: C_, long: false })}
+            title="Turn to {C_}, short path (Alt+T; press it again for the long path)"
+          >
             SP {to ? degText(to.short) : ""}
           </button>
-          <button disabled={!to} onclick={() => to && turnTo(to.long, `${call.toUpperCase()} long path`)} title="Turn to {call.toUpperCase()}, long path (Shift+Alt+T)">
+          <button
+            class:aimed={aimed === true}
+            disabled={!to}
+            onclick={() => to && turnTo(to.long, `${C_} long path`, { call: C_, long: true })}
+            title="Turn to {C_}, long path (Shift+Alt+T)"
+          >
             LP {to ? degText(to.long) : ""}
           </button>
         </div>
       {/if}
       <form class="buttons" onsubmit={typedTurn}>
         <input bind:value={typed} placeholder="Heading" inputmode="numeric" aria-label="Heading to turn to" />
+        <button
+          type="button"
+          onclick={turnAround}
+          disabled={status.azimuth == null && status.target == null}
+          title="Turn round, 180° from where it's pointing (short path to long, and back)">180°</button
+        >
         <button class="stop" type="button" onclick={stopRotator} title="Stop turning">Stop</button>
       </form>
     </div>
@@ -234,6 +253,11 @@
   .buttons {
     display: flex;
     gap: 6px;
+  }
+  .buttons button.aimed {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
   }
   .buttons input {
     width: 5.5em;

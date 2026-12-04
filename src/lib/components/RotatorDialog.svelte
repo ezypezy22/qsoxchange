@@ -170,8 +170,9 @@
       {/if}
     </p>
     <p class="hint">
-      Turn the antenna from the Rotator tile in the side panel, with Alt+T (short path to the call on the entry line) or
-      Shift+Alt+T (long path), or by right-clicking a spot or a contact in the log.
+      Turn the antenna from the Rotator tile in the side panel (180° turns it round), with Alt+T (the call on the entry
+      line, short path; press it again to switch between short and long path) or Shift+Alt+T (long path), or by
+      right-clicking a spot or a contact in the log.
     </p>
   </div>
 
