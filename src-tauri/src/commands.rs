@@ -1690,6 +1690,126 @@ pub fn connection_log() -> Vec<crate::netlog::Entry> {
     crate::netlog::entries()
 }
 
+/// A report for the developers: the version and system, the database and log, every
+/// connection's state, the connection log, QSOXchange's recent messages and last crash, and
+/// the settings less every password, key and token.
+fn diagnostics_text(app: &AppHandle, state: &AppState) -> String {
+    use std::fmt::Write as _;
+    let json = |v: &dyn erased::Json| v.json();
+    let mut out = String::new();
+    let line = |out: &mut String, k: &str, v: &dyn std::fmt::Display| {
+        let _ = writeln!(out, "{k:<16}{v}");
+    };
+    let _ = writeln!(out, "QSOXchange diagnostics report");
+    let _ = writeln!(out, "Your passwords, keys and tokens are left out. Your callsign, grid square and server names are in it.\n");
+    line(&mut out, "Made", &Utc::now().format("%Y-%m-%d %H:%M:%SZ"));
+    line(&mut out, "Version", &VERSION);
+    line(&mut out, "System", &crate::diag::system());
+    line(&mut out, "Settings folder", &state.config_dir.display());
+
+    let _ = writeln!(out, "\n== Database and log ==");
+    match state.database.guard().as_ref() {
+        Some(db) => {
+            let size = std::fs::metadata(db.path()).map(|m| m.len()).unwrap_or(0);
+            line(&mut out, "Database", &format!("{} ({:.1} MB)", db.path().display(), size as f64 / 1e6));
+            match db.logs() {
+                Ok(logs) => line(&mut out, "Logs in it", &logs.len()),
+                Err(e) => line(&mut out, "Logs in it", &format!("can't read: {e}")),
+            }
+        }
+        None => line(&mut out, "Database", &"none open"),
+    }
+    match state.log.guard().as_ref() {
+        Some(log) => line(
+            &mut out,
+            "Open log",
+            &format!("\"{}\" ({}, {} contacts)", log.name, log.def.name, log.qsos.len()),
+        ),
+        None => line(&mut out, "Open log", &"none"),
+    }
+    let errors = state.contest_errors.guard().clone();
+    if !errors.is_empty() {
+        line(&mut out, "Contest files", &format!("{} with errors", errors.len()));
+        for e in errors {
+            let _ = writeln!(out, "    {e}");
+        }
+    }
+
+    let _ = writeln!(out, "\n== Connections ==");
+    let settings = state.settings.guard().clone();
+    line(&mut out, "Radio", &format!("{:?}: {}", settings.rig.kind, json(&state.rig.status())));
+    line(&mut out, "Rotator", &format!("{:?}: {}", settings.rotator.kind, json(&state.rotator.status())));
+    line(&mut out, "WSJT-X", &json(&state.wsjtx.status()));
+    line(&mut out, "DX cluster", &json(&state.cluster.status()));
+    line(&mut out, "RBN / PSK", &json(&state.heard.status()));
+    let resources = app.path().resource_dir().ok();
+    for tool in ["rigctld", "rotctld"] {
+        let found = hamlib::find_tool(tool, resources.as_deref());
+        line(&mut out, tool, &found.map_or("not found".to_string(), |p| p.display().to_string()));
+    }
+    line(
+        &mut out,
+        "TQSL",
+        &crate::lotw::find_tqsl(&settings.lotw.tqsl_path).map_or("not found".to_string(), |p| p.display().to_string()),
+    );
+    line(&mut out, "Country file", &format!("{} prefixes", state.cty.guard().len()));
+    line(&mut out, "Super check", &format!("{} calls", state.scp.guard().len()));
+
+    let _ = writeln!(out, "\n== Connection log (newest last) ==");
+    let entries = crate::netlog::entries();
+    if entries.is_empty() {
+        let _ = writeln!(out, "(empty)");
+    }
+    for e in entries.iter().rev().take(150).rev() {
+        let _ = writeln!(out, "{}  {:<8} {}  {}", e.time.format("%Y-%m-%d %H:%M:%SZ"), e.service, if e.ok { "ok  " } else { "FAIL" }, e.text);
+    }
+
+    let _ = writeln!(out, "\n== Last crashes ==");
+    let crashes = crate::diag::tail(&state.config_dir.join(crate::diag::CRASH_FILE), 4 * 1024);
+    let _ = writeln!(out, "{}", crashes.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "(none recorded)".into()).trim_end());
+
+    let _ = writeln!(out, "\n== QSOXchange's recent messages ==");
+    let messages = crate::diag::tail(&state.config_dir.join(crate::diag::LOG_FILE), 48 * 1024);
+    let _ = writeln!(out, "{}", messages.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "(none)".into()).trim_end());
+
+    let _ = writeln!(out, "\n== Settings (passwords, keys and tokens left out) ==");
+    let mut value = serde_json::to_value(&settings).unwrap_or_default();
+    crate::diag::redact(&mut value);
+    let _ = writeln!(out, "{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+    out
+}
+
+/// Anything that serializes, as one line of JSON, for the report.
+mod erased {
+    pub trait Json {
+        fn json(&self) -> String;
+    }
+    impl<T: serde::Serialize> Json for T {
+        fn json(&self) -> String {
+            serde_json::to_string(self).unwrap_or_default()
+        }
+    }
+}
+
+/// The diagnostics report, to copy and send to the developers.
+#[tauri::command(async)]
+pub fn diagnostics(app: AppHandle, state: State<AppState>) -> String {
+    diagnostics_text(&app, &state)
+}
+
+/// Save the diagnostics report as a text file at `path`, chosen in a save window.
+#[tauri::command(async)]
+pub fn diagnostics_save(app: AppHandle, state: State<AppState>, path: String) -> CmdResult<()> {
+    let path = PathBuf::from(path);
+    if !path.is_absolute() || path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("txt")) {
+        return Err("Save the report as a .txt file".into());
+    }
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
+        return Err(format!("{} isn't an ordinary file", path.display()));
+    }
+    std::fs::write(&path, diagnostics_text(&app, &state)).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Note what happened to a connection the page makes itself (the chat).
 #[tauri::command]
 pub fn connection_log_note(service: String, ok: bool, text: String) -> CmdResult<()> {

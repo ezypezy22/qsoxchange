@@ -71,19 +71,27 @@ struct Shared {
     reports: Arc<Mutex<VecDeque<Report>>>,
 }
 
+/// Whether a source's change goes in the connection log. Working is one entry, not one each time
+/// the report count changes; a failure is one for each different reason; and starting up (not
+/// working yet, with no reason: connecting) is no failure at all.
+fn needs_note(was: &SourceStatus, now: &SourceStatus) -> bool {
+    if !now.on {
+        return false;
+    }
+    if now.ok {
+        return !(was.on && was.ok);
+    }
+    !now.detail.is_empty() && (was.ok || !was.on || now.detail != was.detail)
+}
+
 impl Shared {
     fn publish(&self, change: impl FnOnce(&mut HeardStatus)) {
         let mut cur = self.status.guard();
         let before = cur.clone();
         change(&mut cur);
         for (service, name, was, now) in [("rbn", "Reverse Beacon Network", &before.rbn, &cur.rbn), ("psk", "PSK Reporter", &before.psk, &cur.psk)] {
-            if now != was && now.on {
-                // Working is one entry, not one each time the report count changes.
-                let text = match (now.ok, now.detail.is_empty()) {
-                    (true, _) => format!("{name}: working"),
-                    (false, true) => format!("{name}: not working"),
-                    (false, false) => format!("{name}: {}", now.detail),
-                };
+            if needs_note(was, now) {
+                let text = if now.ok { format!("{name}: working") } else { format!("{name}: {}", now.detail) };
                 crate::netlog::note(service, now.ok, text);
             }
         }
@@ -380,5 +388,28 @@ mod tests {
         assert!(same_station("VK2YI/P", "vk2yi"));
         assert!(same_station("W1/VK2YI", "VK2YI"));
         assert!(!same_station("VK2YIA", "VK2YI"));
+    }
+}
+
+#[cfg(test)]
+mod connection_log_tests {
+    use super::*;
+
+    fn st(on: bool, ok: bool, detail: &str) -> SourceStatus {
+        SourceStatus { on, ok, detail: detail.into() }
+    }
+
+    #[test]
+    fn notes_only_real_changes() {
+        // Turned on, or restarted: connecting isn't a failure.
+        assert!(!needs_note(&st(false, false, ""), &st(true, false, "")));
+        assert!(!needs_note(&st(true, true, "5 reports at the last look"), &st(true, false, "")));
+        // Working: once, not again as the count changes.
+        assert!(needs_note(&st(true, false, ""), &st(true, true, "5 reports at the last look")));
+        assert!(!needs_note(&st(true, true, "5 reports at the last look"), &st(true, true, "6 reports at the last look")));
+        // A real failure, and a different one.
+        assert!(needs_note(&st(true, true, "x"), &st(true, false, "PSK Reporter answered 503")));
+        assert!(!needs_note(&st(true, false, "timed out"), &st(true, false, "timed out")));
+        assert!(needs_note(&st(true, false, "timed out"), &st(true, false, "PSK Reporter answered 503")));
     }
 }

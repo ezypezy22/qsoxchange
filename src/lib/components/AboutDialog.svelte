@@ -3,6 +3,8 @@
   import Brand from "./Brand.svelte";
   import Modal from "./Modal.svelte";
   import { checkForUpdate, installUpdate, updates } from "$lib/updates.svelte";
+  import { save } from "@tauri-apps/plugin-dialog";
+  import { api, errorText } from "$lib/api";
 
   let {
     version,
@@ -39,6 +41,39 @@
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/\n{3,}/g, "\n\n")
       .trim();
+  }
+
+  /** The diagnostics report: copied, or saved as a file, for the user to send. */
+  let diagSaid = $state("");
+  let diagBad = $state(false);
+  let diagBusy = $state(false);
+
+  async function diagnostics(how: "copy" | "save") {
+    diagBusy = true;
+    diagSaid = "";
+    diagBad = false;
+    try {
+      if (how === "copy") {
+        await navigator.clipboard.writeText(await api.diagnostics());
+        diagSaid = "Copied: paste it into an email or a GitHub issue.";
+      } else {
+        const day = new Date().toISOString().slice(0, 10);
+        const path = await save({
+          title: "Save the diagnostics report",
+          defaultPath: `QSOXchange diagnostics ${day}.txt`,
+          filters: [{ name: "Text", extensions: ["txt"] }],
+        });
+        if (!path) return;
+        const file = path.toLowerCase().endsWith(".txt") ? path : `${path}.txt`;
+        await api.diagnosticsSave(file);
+        diagSaid = `Saved as ${file}: attach it to an email or a GitHub issue.`;
+      }
+    } catch (e) {
+      diagSaid = errorText(e);
+      diagBad = true;
+    } finally {
+      diagBusy = false;
+    }
   }
 
   const github = "https://github.com/ezypezy22/qsoxchange";
@@ -86,6 +121,17 @@
         {/if}
       </p>
     {/if}
+    <div class="diag">
+      <p class="small">
+        <b>Something not working?</b> A diagnostics report tells the developers what QSOXchange is doing: its version,
+        connections, recent messages and errors, and your settings. Passwords, keys and tokens are left out.
+      </p>
+      <p class="actions">
+        <button onclick={() => diagnostics("copy")} disabled={diagBusy}>Copy diagnostics report</button>
+        <button onclick={() => diagnostics("save")} disabled={diagBusy}>Save as a file…</button>
+      </p>
+      {#if diagSaid}<p class="small" class:bad={diagBad}>{diagSaid}</p>{/if}
+    </div>
     <dl>
       <dt>Maintainer</dt>
       <dd>VK2YI</dd>
@@ -166,6 +212,13 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+  .diag {
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+  .diag p {
+    margin: 4px 0;
   }
   .actions {
     display: flex;

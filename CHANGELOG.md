@@ -9,6 +9,17 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.13] - 2026-12-05
+
+### Added
+
+- **A diagnostics report to send the developers** when something isn't working: About › Copy diagnostics report (or Save as a file…). It has the version and system, the database and log, the state of every connection (radio, rotator, WSJT-X, DX cluster, RBN and PSK Reporter), the connection log, QSOXchange's recent messages and any crash, and the settings with every password, key and token left out.
+- QSOXchange now keeps its messages in `qsoxchange.log`, and a record of any crash in `crash.log`, in its settings folder: a released app has no console to show them.
+
+### Fixed
+
+- **The connection log no longer says RBN or PSK Reporter failed when they're only starting**, as when they're turned on or the DX cluster settings are saved; and it says "working" once, not again each time the number of reports changes.
+
 ## [26.12.12] - 2026-12-05
 
 ### Added

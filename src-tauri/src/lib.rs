@@ -10,6 +10,7 @@ mod confirm;
 mod contest;
 mod cw;
 mod db;
+mod diag;
 mod dxcc;
 mod dxped;
 mod export;
@@ -85,6 +86,8 @@ pub fn run() {
                 let _ = main.set_title(&format!("QSOXchange {}", app.package_info().version));
             }
             let config_dir = app.path().app_config_dir()?;
+            // From here on, messages and any crash are kept for the diagnostics report.
+            diag::init(&config_dir);
             if migrate::from_openvkcl(&config_dir) {
                 eprintln!("copied settings from OpenVKCL into {}", config_dir.display());
             }
@@ -169,6 +172,8 @@ pub fn run() {
             commands::cabrillo_text,
             commands::cabrillo_check,
             commands::connection_log,
+            commands::diagnostics,
+            commands::diagnostics_save,
             commands::connection_log_note,
             commands::export_cabrillo,
             commands::export_adif,

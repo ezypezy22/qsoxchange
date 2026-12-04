@@ -1083,6 +1083,10 @@ export const api = {
   cabrilloText: () => invoke<string>("cabrillo_text"),
   cabrilloCheck: () => invoke<CabrilloFinding[]>("cabrillo_check"),
   connectionLog: () => invoke<ConnectionEntry[]>("connection_log"),
+  /** A report for the developers (passwords, keys and tokens left out). */
+  diagnostics: () => invoke<string>("diagnostics"),
+  /** The same, saved as a .txt file at `path`. */
+  diagnosticsSave: (path: string) => invoke<void>("diagnostics_save", { path }),
   /** Note what happened to the chat's connection, for Settings › Connections. */
   noteChat: (ok: boolean, text: string) => invoke<void>("connection_log_note", { service: "chat", ok, text }).catch(() => {}),
   exportCabrillo: (path: string) => invoke<void>("export_cabrillo", { path }),
