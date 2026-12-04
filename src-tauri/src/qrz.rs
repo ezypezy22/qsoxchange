@@ -94,8 +94,8 @@ async fn get(client: &reqwest::Client, params: &[(&str, &str)]) -> Result<String
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
-        .map_err(|e| format!("QRZ.com: {e}"))?;
-    resp.text().await.map_err(|e| format!("QRZ.com: {e}"))
+        .map_err(|e| format!("QRZ.com: {}", e.without_url()))?;
+    resp.text().await.map_err(|e| format!("QRZ.com: {}", e.without_url()))
 }
 
 async fn login(client: &reqwest::Client, cfg: &QrzConfig, agent: &str) -> Result<String, String> {
@@ -339,10 +339,10 @@ pub async fn insert(client: &reqwest::Client, key: &str, agent: &str, record: &s
         .timeout(std::time::Duration::from_secs(30))
         .send()
         .await
-        .map_err(|e| format!("QRZ Logbook: {e}"))?
+        .map_err(|e| format!("QRZ Logbook: {}", e.without_url()))?
         .text()
         .await
-        .map_err(|e| format!("QRZ Logbook: {e}"))?;
+        .map_err(|e| format!("QRZ Logbook: {}", e.without_url()))?;
     inserted(&reply).map_err(|e| format!("QRZ Logbook: {e}"))
 }
 
@@ -366,10 +366,10 @@ pub async fn fetch_log(key: &str, agent: &str) -> Result<Vec<crate::import::Reco
             .timeout(std::time::Duration::from_secs(60))
             .send()
             .await
-            .map_err(|e| format!("QRZ Logbook: {e}"))?
+            .map_err(|e| format!("QRZ Logbook: {}", e.without_url()))?
             .text()
             .await
-            .map_err(|e| format!("QRZ Logbook: {e}"))?;
+            .map_err(|e| format!("QRZ Logbook: {}", e.without_url()))?;
         if reply_field(&reply, "RESULT").as_deref() != Some("OK") {
             let reason = reply_field(&reply, "REASON").unwrap_or_default();
             // Asking past the last record (after a full page) is answered with a

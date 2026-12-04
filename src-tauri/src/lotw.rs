@@ -137,10 +137,10 @@ pub async fn fetch_confirmations(
         .timeout(Duration::from_secs(180))
         .send()
         .await
-        .map_err(|e| format!("LoTW: {e}"))?
+        .map_err(|e| format!("LoTW: {}", e.without_url()))?
         .text()
         .await
-        .map_err(|e| format!("LoTW: {e}"))?;
+        .map_err(|e| format!("LoTW: {}", e.without_url()))?;
     // A refused login comes back as a web page, not a report.
     if !reply.to_ascii_lowercase().contains("<eoh>") {
         let lower = reply.to_ascii_lowercase();

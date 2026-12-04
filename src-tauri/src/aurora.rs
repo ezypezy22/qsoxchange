@@ -59,12 +59,12 @@ pub async fn latest(agent: &str) -> Result<Aurora, String> {
         .timeout(Duration::from_secs(30))
         .send()
         .await
-        .map_err(|e| format!("NOAA aurora: {e}"))?
+        .map_err(|e| format!("NOAA aurora: {}", e.without_url()))?
         .error_for_status()
-        .map_err(|e| format!("NOAA aurora: {e}"))?
+        .map_err(|e| format!("NOAA aurora: {}", e.without_url()))?
         .text()
         .await
-        .map_err(|e| format!("NOAA aurora: {e}"))?;
+        .map_err(|e| format!("NOAA aurora: {}", e.without_url()))?;
     let a = parse(&body)?;
     *CACHE.lock().map_err(|e| e.to_string())? = Some((Instant::now(), a.clone()));
     Ok(a)

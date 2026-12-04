@@ -1978,7 +1978,7 @@ pub fn scp_status(state: State<AppState>) -> ScpStatus {
 
 #[tauri::command]
 pub async fn scp_download(state: State<'_, AppState>) -> CmdResult<ScpStatus> {
-    let fail = |e: reqwest::Error| format!("Downloading MASTER.SCP failed: {e}");
+    let fail = |e: reqwest::Error| format!("Downloading MASTER.SCP failed: {}", e.without_url());
     let text = reqwest::Client::new()
         .get(scp::DOWNLOAD_URL)
         .timeout(std::time::Duration::from_secs(60))
@@ -2051,7 +2051,7 @@ pub fn cty_status(state: State<AppState>) -> CtyStatus {
 
 #[tauri::command]
 pub async fn cty_download(state: State<'_, AppState>) -> CmdResult<CtyStatus> {
-    let fail = |e: reqwest::Error| format!("Downloading the country file failed: {e}");
+    let fail = |e: reqwest::Error| format!("Downloading the country file failed: {}", e.without_url());
     let text = reqwest::Client::new()
         .get(dxcc::DOWNLOAD_URL)
         .timeout(std::time::Duration::from_secs(60))
@@ -2112,7 +2112,7 @@ pub fn dxped_status(state: State<AppState>) -> DxpedStatus {
 
 /// Download NG3K's list again, keep it and start using it.
 pub async fn refresh_dxpeditions(state: &AppState) -> CmdResult<()> {
-    let fail = |e: reqwest::Error| format!("Downloading the DXpedition list failed: {e}");
+    let fail = |e: reqwest::Error| format!("Downloading the DXpedition list failed: {}", e.without_url());
     let bytes = reqwest::Client::new()
         .get(dxped::DOWNLOAD_URL)
         .header(reqwest::header::USER_AGENT, qrz_agent())
@@ -2168,7 +2168,7 @@ pub fn conditions_status(state: State<AppState>) -> ConditionsStatus {
 
 /// Download the propagation feed again, keep it and start using it.
 pub async fn refresh_conditions(state: &AppState) -> CmdResult<()> {
-    let fail = |e: reqwest::Error| format!("Downloading the conditions failed: {e}");
+    let fail = |e: reqwest::Error| format!("Downloading the conditions failed: {}", e.without_url());
     let bytes = reqwest::Client::new()
         .get(conditions::DOWNLOAD_URL)
         .header(reqwest::header::USER_AGENT, qrz_agent())
@@ -2473,7 +2473,22 @@ pub fn save_png(path: String, data: Vec<u8>) -> CmdResult<()> {
     if !path.to_ascii_lowercase().ends_with(".png") || !data.starts_with(&SIGNATURE) {
         return Err("That isn't a PNG picture".into());
     }
-    std::fs::write(&path, data).map_err(|e| format!("Couldn't save {path}: {e}"))
+    write_chosen(&path, &data)
+}
+
+/// Write to a file the user chose in a save dialog: an absolute path, and not through a link or onto
+/// anything but an ordinary file, so a picture can't be made to overwrite something else.
+fn write_chosen(path: &str, data: &[u8]) -> CmdResult<()> {
+    let target = std::path::Path::new(path);
+    if !target.is_absolute() {
+        return Err(format!("Couldn't save {path}: not a full path"));
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(target)
+        && !meta.is_file()
+    {
+        return Err(format!("Couldn't save {path}: it isn't an ordinary file"));
+    }
+    std::fs::write(target, data).map_err(|e| format!("Couldn't save {path}: {e}"))
 }
 
 /// Write a video the window recorded (the log time-lapse) to a file the user chose. The bytes come as
@@ -2494,7 +2509,7 @@ pub fn save_video(request: tauri::ipc::Request<'_>) -> CmdResult<()> {
     if !path.to_ascii_lowercase().ends_with(".webm") || !data.starts_with(&EBML) {
         return Err("That isn't a WebM video".into());
     }
-    std::fs::write(&path, data).map_err(|e| format!("Couldn't save {path}: {e}"))
+    write_chosen(&path, data)
 }
 
 /// Undo encodeURIComponent: %XX bytes back, then read as UTF-8.
@@ -2653,7 +2668,7 @@ pub async fn code_list_download(state: State<'_, AppState>, file: String) -> Cmd
         .find(|l| l.file == file && !l.url.is_empty())
         .map(|l| l.url)
         .ok_or_else(|| format!("No download address for {file}"))?;
-    let fail = |e: reqwest::Error| format!("Downloading {file} failed: {e}");
+    let fail = |e: reqwest::Error| format!("Downloading {file} failed: {}", e.without_url());
     let bytes = reqwest::Client::new()
         .get(&url)
         .timeout(std::time::Duration::from_secs(60))

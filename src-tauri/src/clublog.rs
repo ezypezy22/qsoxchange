@@ -72,7 +72,7 @@ fn client(timeout: Duration) -> Result<reqwest::Client, String> {
         .user_agent(crate::commands::qrz_agent())
         .timeout(timeout)
         .build()
-        .map_err(|e| format!("Club Log: {e}"))
+        .map_err(|e| format!("Club Log: {}", e.without_url()))
 }
 
 /// What a failed reply says, as a sentence: Club Log's own message where it gives one.
@@ -110,10 +110,10 @@ async fn send_status(cfg: &ClubLogConfig, req: reqwest::RequestBuilder) -> Resul
         .bearer_auth(cfg.token.trim())
         .send()
         .await
-        .map_err(|e| (0, format!("Club Log: {e}")))?;
+        .map_err(|e| (0, format!("Club Log: {}", e.without_url())))?;
     let status = resp.status().as_u16();
     let retry = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
-    let body = resp.text().await.map_err(|e| (0, format!("Club Log: {e}")))?;
+    let body = resp.text().await.map_err(|e| (0, format!("Club Log: {}", e.without_url())))?;
     if (200..300).contains(&status) {
         return Ok((status, body));
     }

@@ -63,7 +63,7 @@
       </p>
       <label>
         Passphrase the others will need
-        <input type="password" bind:value={pass} autocomplete="off" placeholder="at least 4 characters" />
+        <input type="password" bind:value={pass} autocomplete="off" placeholder="at least 8 characters" />
       </label>
       <label>
         Port

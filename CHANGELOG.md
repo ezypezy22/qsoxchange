@@ -9,6 +9,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.9] - 2026-12-04
+
+### Security
+
+- **Passwords no longer appear in error messages.** QRZ.com and LoTW take your password in the web address, and a failed connection could show that address (and so the password) in the message and the connection log. Errors from every online service now leave the address out.
+- **A content security policy** limits the window to the app's own files and its chat and shared-log connections, as a second line of defence.
+- **Sharing a log is harder to guess into.** The passphrase must be at least 8 characters (was 4), a computer that gets it wrong 5 times in 5 minutes is turned away for the rest of that time, and only 32 connections that haven't yet given a passphrase are accepted at once. The connection isn't encrypted, so share only on a network you trust.
+- Saving a picture or video refuses a path that isn't a full one, or that leads to a link or anything but an ordinary file.
+- The release build's GitHub Actions are pinned to exact versions.
+
 ### Changed
 
 - **Year in review**: the card now fits a short window instead of being cut off at the top, the distance on the furthest-contact card shrinks to sit inside its circle, and after the last card it goes back to the first.

@@ -262,11 +262,11 @@ async fn psk_query(http: &reqwest::Client, me: &str, since: i32) -> Result<Strin
         .query(&[("senderCallsign", me), ("flowStartSeconds", &since.to_string()), ("rronly", "1"), ("rptlimit", "1000")])
         .send()
         .await
-        .map_err(|e| format!("PSK Reporter: {e}"))?;
+        .map_err(|e| format!("PSK Reporter: {}", e.without_url()))?;
     if !r.status().is_success() {
         return Err(format!("PSK Reporter answered {}", r.status()));
     }
-    r.text().await.map_err(|e| format!("PSK Reporter: {e}"))
+    r.text().await.map_err(|e| format!("PSK Reporter: {}", e.without_url()))
 }
 
 async fn psk_task(shared: Arc<Shared>, me: String) {

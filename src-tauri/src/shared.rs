@@ -16,12 +16,13 @@ use crate::model::{Qso, QsoInput};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
@@ -34,6 +35,13 @@ const MAX_OPERATORS: usize = 16;
 const SILENT: Duration = Duration::from_secs(45);
 /// How long a new connection has to say hello.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
+/// The shortest passphrase: it crosses the network, and guesses are only slowed, not stopped.
+const MIN_PASSPHRASE: usize = 8;
+/// Connections that haven't yet said who they are, at once: past this, new ones are dropped.
+const MAX_UNKNOWN: usize = 32;
+/// Wrong passphrases from one address before it's turned away, and for how long.
+const MAX_FAILURES: u32 = 5;
+const FAILURE_WINDOW: Duration = Duration::from_secs(300);
 /// The most one message can be: a contact and its answer are far smaller.
 const MAX_MESSAGE: usize = 4 << 20;
 
@@ -190,8 +198,8 @@ fn addresses(port: u16) -> Vec<String> {
 /// Start sharing the open log on `port` (0 chooses one) with `passphrase`.
 pub fn start(host: Arc<dyn Host>, port: u16, passphrase: String) -> Result<ShareStatus, String> {
     let passphrase = passphrase.trim().to_string();
-    if passphrase.chars().count() < 4 {
-        return Err("Choose a passphrase of at least 4 characters".into());
+    if passphrase.chars().count() < MIN_PASSPHRASE {
+        return Err(format!("Choose a passphrase of at least {MIN_PASSPHRASE} characters"));
     }
     let state = host.state();
     let mut server = state.hub.server.guard();
@@ -216,15 +224,47 @@ pub fn stop(state: &AppState) -> ShareStatus {
     status(state)
 }
 
+/// Wrong passphrases by address, so guessing can't be spread over many connections at once: an address that
+/// has been wrong `MAX_FAILURES` times in `FAILURE_WINDOW` is turned away until the window is over.
+#[derive(Default)]
+struct Failures(Mutex<HashMap<IpAddr, (u32, std::time::Instant)>>);
+
+impl Failures {
+    fn blocked(&self, ip: IpAddr) -> bool {
+        let mut seen = self.0.guard();
+        // Forget the addresses whose window is over, so the list can't grow without end.
+        seen.retain(|_, (_, since)| since.elapsed() < FAILURE_WINDOW);
+        seen.get(&ip).is_some_and(|(n, _)| *n >= MAX_FAILURES)
+    }
+
+    fn wrong(&self, ip: IpAddr) {
+        let mut seen = self.0.guard();
+        let entry = seen.entry(ip).or_insert((0, std::time::Instant::now()));
+        entry.0 += 1;
+    }
+
+    /// A right passphrase clears the address's count.
+    fn right(&self, ip: IpAddr) {
+        self.0.guard().remove(&ip);
+    }
+}
+
 async fn serve(host: Arc<dyn Host>, listener: std::net::TcpListener, passphrase: String, mut stopped: watch::Receiver<bool>) {
     let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
         return;
     };
+    let unknown = Arc::new(Semaphore::new(MAX_UNKNOWN));
+    let failures = Arc::new(Failures::default());
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else { continue };
-                tauri::async_runtime::spawn(session(host.clone(), stream, passphrase.clone(), stopped.clone()));
+                let Ok((stream, from)) = accepted else { continue };
+                // Too many strangers at once, or one that keeps getting it wrong: dropped without a word.
+                let Ok(permit) = unknown.clone().try_acquire_owned() else { continue };
+                if failures.blocked(from.ip()) {
+                    continue;
+                }
+                tauri::async_runtime::spawn(session(host.clone(), stream, from.ip(), passphrase.clone(), permit, failures.clone(), stopped.clone()));
             }
             _ = stopped.changed() => break,
         }
@@ -269,7 +309,15 @@ fn announce_online(host: &dyn Host) {
     host.emit(SHARED_ONLINE_EVENT, json!(operators));
 }
 
-async fn session(host: Arc<dyn Host>, stream: tokio::net::TcpStream, passphrase: String, mut stopped: watch::Receiver<bool>) {
+async fn session(
+    host: Arc<dyn Host>,
+    stream: tokio::net::TcpStream,
+    ip: IpAddr,
+    passphrase: String,
+    stranger: OwnedSemaphorePermit,
+    failures: Arc<Failures>,
+    mut stopped: watch::Receiver<bool>,
+) {
     let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
     let Ok(ws) = tokio_tungstenite::accept_async_with_config(stream, Some(config)).await else {
         return;
@@ -287,11 +335,15 @@ async fn session(host: Arc<dyn Host>, stream: tokio::net::TcpStream, passphrase:
     };
     let refuse = |why: &'static str| say(json!({ "type": "refused", "reason": why }));
     if !same_passphrase(&hello.pass, &passphrase) {
+        failures.wrong(ip);
         // A wrong guess waits, so guessing is slow.
         tokio::time::sleep(Duration::from_secs(1)).await;
         let _ = tx.send(refuse("That passphrase isn't right")).await;
         return;
     }
+    failures.right(ip);
+    // Known now: no longer one of the strangers the limit is on.
+    drop(stranger);
     let Some(operator) = clean_operator(&hello.operator) else {
         let _ = tx.send(refuse("Enter your callsign")).await;
         return;
@@ -612,24 +664,24 @@ mod tests {
     #[test]
     fn operators_join_with_a_passphrase_and_share_one_log() {
         let host = host("share");
-        let status = start(host.clone(), 0, "secret".into()).unwrap();
+        let status = start(host.clone(), 0, "secret-pass".into()).unwrap();
         assert!(status.running && status.port > 0);
-        assert!(start(host.clone(), 0, "secret".into()).is_err(), "already sharing");
+        assert!(start(host.clone(), 0, "secret-pass".into()).is_err(), "already sharing");
         assert!(start(host.clone(), 0, "ab".into()).is_err(), "too short");
         let port = status.port;
         tauri::async_runtime::block_on(async {
             // A wrong passphrase is refused, and a callsign is needed.
             let (_, refused) = join(port, "wrong", "VK2AAA").await;
             assert_eq!(refused["type"], "refused");
-            let (_, refused) = join(port, "secret", "??").await;
+            let (_, refused) = join(port, "secret-pass", "??").await;
             assert_eq!(refused["type"], "refused");
 
-            let (mut a, welcome) = join(port, "secret", "vk2aaa").await;
+            let (mut a, welcome) = join(port, "secret-pass", "vk2aaa").await;
             // "I'm here" is answered, so a joined computer can tell the host is still there.
             a.send(Message::Text(json!({ "type": "ping" }).to_string().into())).await.unwrap();
             assert_eq!(next_of(&mut a, "pong").await["type"], "pong");
             assert_eq!((welcome["type"].as_str(), welcome["you"].as_str(), welcome["host"].as_str()), (Some("welcome"), Some("VK2AAA"), Some("VK2YI")));
-            let (mut b, welcome) = join(port, "secret", "VK2BBB").await;
+            let (mut b, welcome) = join(port, "secret-pass", "VK2BBB").await;
             assert_eq!(welcome["operators"], json!(["VK2AAA", "VK2BBB"]));
             // A is told B joined.
             let (mut a_seen, mut b_seen) = (Vec::new(), Vec::new());
@@ -685,9 +737,9 @@ mod tests {
     #[test]
     fn the_host_contacts_reach_the_joined_and_stopping_tells_them() {
         let host = host("stop");
-        let port = start(host.clone(), 0, "secret".into()).unwrap().port;
+        let port = start(host.clone(), 0, "secret-pass".into()).unwrap().port;
         tauri::async_runtime::block_on(async {
-            let (mut a, _) = join(port, "secret", "VK2AAA").await;
+            let (mut a, _) = join(port, "secret-pass", "VK2AAA").await;
             // The host logs at its own computer.
             let logged = commands::log_qso_inner(&host.state, None, serde_json::from_value(contact("ZL1ABC", "3")["input"].clone()).unwrap(), None, true).unwrap();
             announce_logged(&host.state, None, "VK2YI", &logged);
@@ -704,16 +756,32 @@ mod tests {
     }
 
     /// Serves a log for a while, for trying a client against the real thing. Run with
-    /// `QSOX_SHARE_PORT=17373 cargo test serve_for_a_while -- --ignored --nocapture`, then join with the passphrase "secret".
+    /// `QSOX_SHARE_PORT=17373 cargo test serve_for_a_while -- --ignored --nocapture`, then join with the passphrase "secret-pass".
     #[test]
     #[ignore]
     fn serve_for_a_while() {
         let Ok(port) = std::env::var("QSOX_SHARE_PORT") else { return };
         let host = host("manual");
-        start(host.clone(), port.parse().unwrap(), "secret".into()).unwrap();
+        start(host.clone(), port.parse().unwrap(), "secret-pass".into()).unwrap();
         println!("sharing on {port}");
         std::thread::sleep(Duration::from_secs(40));
         stop(&host.state);
+    }
+
+    #[test]
+    fn an_address_that_keeps_guessing_is_turned_away() {
+        let failures = Failures::default();
+        let (me, other): (IpAddr, IpAddr) = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
+        for _ in 0..MAX_FAILURES - 1 {
+            failures.wrong(me);
+        }
+        assert!(!failures.blocked(me), "still allowed a last try");
+        failures.wrong(me);
+        assert!(failures.blocked(me));
+        assert!(!failures.blocked(other), "only the address that guessed");
+        // The right passphrase starts it afresh.
+        failures.right(me);
+        assert!(!failures.blocked(me));
     }
 
     #[test]
