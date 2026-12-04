@@ -9,6 +9,25 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.10] - 2026-12-05
+
+### Added
+
+- **Rotator control.** Rotator… (in the title bar) connects to a rotator controller on a serial or USB port through Hamlib's rotctld (now included with the Windows installer), to a rotctld already running, or to PstRotator. A Rotator tile shows where the antenna points on a compass, with SP and LP buttons for the call on the entry line, a box to type a heading, and Stop; click the compass to turn there. Alt+T turns to the call on the entry line (Shift+Alt+T the long path), right-clicking a spot or a contact offers "Turn rotator to…", Alt-click on the map turns there, and the map draws where the beam points.
+- **WSJT-X's ADIF broadcast**, by UDP or TCP: the Secondary UDP Server that N1MM and Log4OM use (usually port 2333) can now be listened for as well as, or instead of, the UDP Server.
+- **A WSJT-X light** by the clock: green while data is coming in, grey while waiting, red on a problem. Click it for the WSJT-X settings, which now say "Receiving data successfully".
+- **Send each contact to the QRZ Logbook, or sign and upload it to LoTW, as it's logged**, as Club Log already could. Both are off until turned on in their settings.
+- **Chat notifications**: a message from someone else, when QSOXchange isn't in front, the chat is out of sight or it's in another room, shows as a Windows notification and flashes the taskbar button. It can be turned off in Settings › Chat.
+- **Open database… and New database…** in the Log menu. Their windows start in Documents\QSOXchange, and a new one gets a name that isn't taken.
+- **Open my database when QSOXchange starts** can now be turned off (About, or the start screen), or on for macOS.
+
+### Fixed
+
+- **QSOXchange no longer shows only a white window when started with WSJT-X turned on.** Listening for WSJT-X at startup crashed it, every time, until the setting was turned off.
+- Closing the main window now closes popped-out panels and mission control too: they kept QSOXchange running.
+- rigctld and rotctld now always end with QSOXchange on Windows, even if it crashes, so they can't hold the serial port or their files.
+- **Uninstalling cleans up properly.** The installer closes a stuck QSOXchange (and any rigctld or rotctld it left running) before installing or uninstalling, so an uninstall no longer stops part way, leaving the app and its Start menu entry behind; afterwards it removes any leftover shortcuts, the Hamlib folder and the window's cache. Your settings go only if you tick "Delete the application data"; your databases and backups are kept.
+
 ## [26.12.9] - 2026-12-04
 
 ### Security

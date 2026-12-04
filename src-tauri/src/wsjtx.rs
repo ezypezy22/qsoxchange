@@ -29,6 +29,11 @@ pub struct WsjtxConfig {
     /// the same computer, or a multicast group such as 224.0.0.1 shared with other programs.
     pub address: String,
     pub port: u16,
+    /// Also hear WSJT-X's logged-contact ADIF broadcast (Settings › Reporting › Secondary UDP
+    /// Server, the one N1MM and Log4OM use): plain ADIF, by UDP or, with "Use TCP/IP
+    /// connection" ticked, by TCP. Both are listened for.
+    pub adif_enabled: bool,
+    pub adif_port: u16,
 }
 
 impl Default for WsjtxConfig {
@@ -37,6 +42,8 @@ impl Default for WsjtxConfig {
             enabled: false,
             address: "127.0.0.1".into(),
             port: 2237,
+            adif_enabled: false,
+            adif_port: 2333,
         }
     }
 }
@@ -47,6 +54,12 @@ pub struct WsjtxStatus {
     /// The program last heard from, e.g. "WSJT-X" or "JTDX".
     pub program: Option<String>,
     pub error: Option<String>,
+    /// Listening for the ADIF broadcast, by UDP and TCP.
+    pub adif_listening: bool,
+    pub adif_error: Option<String>,
+    /// When anything was last heard from WSJT-X, in Unix milliseconds: WSJT-X says it's there
+    /// every 15 seconds, so a recent time means data is coming in.
+    pub last_heard: Option<i64>,
 }
 
 /// A contact WSJT-X logged, for the page to log.
@@ -178,7 +191,8 @@ fn to_qso(rec: &Record, program: &str) -> Option<WsjtxQso> {
 
 /// A UDP socket on `port`, joined to the group if `address` is a multicast one. It's
 /// shared (address reuse), so other programs can listen to the same multicast group.
-fn bind(address: &str, port: u16) -> Result<tokio::net::UdpSocket, String> {
+/// A std socket, not a tokio one: see `Wsjtx::start`.
+fn bind(address: &str, port: u16) -> Result<std::net::UdpSocket, String> {
     use socket2::{Domain, Protocol, Socket, Type};
     let ip: Ipv4Addr = address
         .trim()
@@ -209,15 +223,16 @@ fn bind(address: &str, port: u16) -> Result<tokio::net::UdpSocket, String> {
             .map_err(|e| format!("Can't join the multicast group {ip}: {e}"))?;
     }
     socket.set_nonblocking(true).map_err(fail)?;
-    let std: std::net::UdpSocket = socket.into();
-    tokio::net::UdpSocket::from_std(std).map_err(|e| e.to_string())
+    Ok(socket.into())
 }
 
 #[derive(Default)]
 pub struct Wsjtx {
-    task: Mutex<Option<JoinHandle<()>>>,
+    tasks: Mutex<Vec<JoinHandle<()>>>,
     status: Arc<Mutex<WsjtxStatus>>,
 }
+
+type Shared = Arc<Mutex<WsjtxStatus>>;
 
 fn publish(app: &AppHandle, shared: &Mutex<WsjtxStatus>, status: WsjtxStatus) {
     let mut cur = shared.guard();
@@ -227,55 +242,202 @@ fn publish(app: &AppHandle, shared: &Mutex<WsjtxStatus>, status: WsjtxStatus) {
     }
 }
 
+/// A program was heard from (`None`: it closed). The rest of the status stays as it is.
+fn hear(app: &AppHandle, shared: &Mutex<WsjtxStatus>, program: Option<String>) {
+    let status = WsjtxStatus { program, last_heard: Some(Utc::now().timestamp_millis()), ..shared.guard().clone() };
+    publish(app, shared, status);
+}
+
+/// A contact logged as ADIF text: on to the page, if it has what a contact needs.
+fn logged(app: &AppHandle, shared: &Mutex<WsjtxStatus>, adif: &str, program: &str) {
+    match logged_record(adif).and_then(|r| to_qso(&r, program)) {
+        Some(q) => {
+            let _ = app.emit(QSO_EVENT, q);
+        }
+        None => eprintln!("WSJT-X: couldn't read the contact it logged: {adif}"),
+    }
+    hear(app, shared, Some(program.to_string()));
+}
+
+/// Where the ADIF broadcast is listened for: the address set, if it's this computer's own
+/// or another unicast one, else (a multicast group) this computer only.
+fn adif_ip(address: &str) -> Ipv4Addr {
+    match address.trim().parse::<Ipv4Addr>() {
+        Ok(ip) if !ip.is_multicast() && !ip.is_unspecified() => ip,
+        _ => Ipv4Addr::LOCALHOST,
+    }
+}
+
+/// The ADIF broadcast's UDP socket and TCP listener. Not shared: one program on the port.
+fn bind_adif(ip: Ipv4Addr, port: u16) -> Result<(std::net::UdpSocket, std::net::TcpListener), String> {
+    let fail = |e: std::io::Error| {
+        if e.kind() == std::io::ErrorKind::AddrInUse {
+            format!("Port {port} is in use by another program (N1MM, Log4OM or another logger): choose another in both")
+        } else {
+            format!("Can't listen for WSJT-X's ADIF broadcast on port {port}: {e}")
+        }
+    };
+    let udp = std::net::UdpSocket::bind((ip, port)).map_err(fail)?;
+    udp.set_nonblocking(true).map_err(fail)?;
+    let tcp = std::net::TcpListener::bind((ip, port)).map_err(fail)?;
+    tcp.set_nonblocking(true).map_err(fail)?;
+    Ok((udp, tcp))
+}
+
+/// WSJT-X's own messages (its UDP Server), on a socket from `bind`.
+async fn listen_wsjtx(app: AppHandle, shared: Shared, socket: std::net::UdpSocket) {
+    let socket = match tokio::net::UdpSocket::from_std(socket) {
+        Ok(s) => s,
+        Err(e) => {
+            let status = WsjtxStatus { listening: false, error: Some(format!("Can't listen for WSJT-X: {e}")), ..shared.guard().clone() };
+            publish(&app, &shared, status);
+            return;
+        }
+    };
+    let mut buf = vec![0u8; 65_536];
+    loop {
+        let n = match socket.recv_from(&mut buf).await {
+            Ok((n, _)) => n,
+            Err(e) => {
+                // Windows reports an ICMP "port unreachable" for an earlier send as a
+                // receive error; nothing is wrong with listening.
+                eprintln!("WSJT-X: {e}");
+                continue;
+            }
+        };
+        match decode(&buf[..n]) {
+            Some(Message::Heartbeat(id)) => hear(&app, &shared, Some(id)),
+            Some(Message::Closed(_)) => hear(&app, &shared, None),
+            Some(Message::Logged(id, adif)) => logged(&app, &shared, &adif, &id),
+            Some(Message::Other) | None => {}
+        }
+    }
+}
+
+/// The ADIF broadcast by UDP: each datagram is a contact's ADIF.
+async fn listen_adif_udp(app: AppHandle, shared: Shared, socket: tokio::net::UdpSocket) {
+    let mut buf = vec![0u8; 65_536];
+    loop {
+        let n = match socket.recv_from(&mut buf).await {
+            Ok((n, _)) => n,
+            Err(e) => {
+                eprintln!("WSJT-X ADIF: {e}");
+                continue;
+            }
+        };
+        let text = String::from_utf8_lossy(&buf[..n]);
+        if has_eor(text.as_bytes()).is_some() || text.to_ascii_uppercase().contains("<CALL:") {
+            logged(&app, &shared, &text, "WSJT-X");
+        }
+    }
+}
+
+/// Where `<EOR>` ends in `bytes`, any case.
+fn has_eor(bytes: &[u8]) -> Option<usize> {
+    bytes.windows(5).position(|w| w.eq_ignore_ascii_case(b"<eor>")).map(|i| i + 5)
+}
+
+/// The most one TCP connection may send without ending a record: far more than any contact.
+const MAX_PENDING: usize = 256 * 1024;
+
+/// The ADIF broadcast by TCP: each connection sends one or more records, each ended by <EOR>.
+async fn listen_adif_tcp(app: AppHandle, shared: Shared, listener: tokio::net::TcpListener) {
+    use tokio::io::AsyncReadExt;
+    loop {
+        let mut stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            Err(e) => {
+                eprintln!("WSJT-X ADIF: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                continue;
+            }
+        };
+        let (app, shared) = (app.clone(), shared.clone());
+        tauri::async_runtime::spawn(async move {
+            let mut pending: Vec<u8> = Vec::new();
+            let mut chunk = [0u8; 8192];
+            loop {
+                let n = match stream.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                pending.extend_from_slice(&chunk[..n]);
+                while let Some(end) = has_eor(&pending) {
+                    let record: Vec<u8> = pending.drain(..end).collect();
+                    logged(&app, &shared, &String::from_utf8_lossy(&record), "WSJT-X");
+                }
+                if pending.len() > MAX_PENDING {
+                    return;
+                }
+            }
+            // A last record the sender didn't end with <EOR> before closing.
+            let rest = String::from_utf8_lossy(&pending);
+            if rest.to_ascii_uppercase().contains("<CALL:") {
+                logged(&app, &shared, &rest, "WSJT-X");
+            }
+        });
+    }
+}
+
 impl Wsjtx {
     /// Listen as `cfg` says, in place of any listening already.
+    ///
+    /// Sockets are made here, so a port in use is reported straight away, but as std ones:
+    /// at startup this runs on the main thread, outside the tokio runtime, where making a
+    /// tokio one panics (and, panics aborting, killed the app before its page loaded: a white
+    /// window, every launch, while listening was on). The listening tasks make them tokio ones.
     pub fn start(&self, app: AppHandle, cfg: WsjtxConfig) {
-        if let Some(h) = self.task.guard().take() {
+        let mut tasks = self.tasks.guard();
+        for h in tasks.drain(..) {
             h.abort();
         }
         let shared = self.status.clone();
+        *shared.guard() = WsjtxStatus::default();
         if !cfg.enabled {
-            publish(&app, &shared, WsjtxStatus::default());
+            let _ = app.emit(STATUS_EVENT, WsjtxStatus::default());
             return;
         }
-        let socket = match bind(&cfg.address, cfg.port) {
-            Ok(s) => s,
-            Err(e) => {
-                publish(&app, &shared, WsjtxStatus { error: Some(e), ..Default::default() });
-                return;
+        let mut status = WsjtxStatus::default();
+        match bind(&cfg.address, cfg.port) {
+            Ok(socket) => {
+                status.listening = true;
+                tasks.push(tauri::async_runtime::spawn(listen_wsjtx(app.clone(), shared.clone(), socket)));
             }
-        };
-        publish(&app, &shared, WsjtxStatus { listening: true, ..Default::default() });
-        let handle = tauri::async_runtime::spawn(async move {
-            let mut buf = vec![0u8; 65_536];
-            loop {
-                let n = match socket.recv_from(&mut buf).await {
-                    Ok((n, _)) => n,
-                    Err(e) => {
-                        // Windows reports an ICMP "port unreachable" for an earlier send as a
-                        // receive error; nothing is wrong with listening.
-                        eprintln!("WSJT-X: {e}");
-                        continue;
-                    }
-                };
-                let heard = |program: Option<String>| WsjtxStatus { listening: true, program, error: None };
-                match decode(&buf[..n]) {
-                    Some(Message::Heartbeat(id)) => publish(&app, &shared, heard(Some(id))),
-                    Some(Message::Closed(_)) => publish(&app, &shared, heard(None)),
-                    Some(Message::Logged(id, adif)) => {
-                        match logged_record(&adif).and_then(|r| to_qso(&r, &id)) {
-                            Some(q) => {
-                                let _ = app.emit(QSO_EVENT, q);
+            Err(e) => status.error = Some(e),
+        }
+        if cfg.adif_enabled {
+            if cfg.adif_port == cfg.port {
+                status.adif_error = Some(format!(
+                    "The ADIF broadcast needs a port of its own, not {}: WSJT-X uses 2333 for it",
+                    cfg.port
+                ));
+            } else {
+                match bind_adif(adif_ip(&cfg.address), cfg.adif_port) {
+                    Ok((udp, tcp)) => {
+                        status.adif_listening = true;
+                        let (a, s) = (app.clone(), shared.clone());
+                        tasks.push(tauri::async_runtime::spawn(async move {
+                            match tokio::net::UdpSocket::from_std(udp) {
+                                Ok(udp) => listen_adif_udp(a, s, udp).await,
+                                Err(e) => eprintln!("WSJT-X ADIF: {e}"),
                             }
-                            None => eprintln!("WSJT-X: couldn't read the contact it logged: {adif}"),
-                        }
-                        publish(&app, &shared, heard(Some(id)));
+                        }));
+                        let (a, s) = (app.clone(), shared.clone());
+                        tasks.push(tauri::async_runtime::spawn(async move {
+                            match tokio::net::TcpListener::from_std(tcp) {
+                                Ok(tcp) => listen_adif_tcp(a, s, tcp).await,
+                                Err(e) => eprintln!("WSJT-X ADIF: {e}"),
+                            }
+                        }));
                     }
-                    Some(Message::Other) | None => {}
+                    Err(e) => status.adif_error = Some(e),
                 }
             }
-        });
-        *self.task.guard() = Some(handle);
+        }
+        // Anything heard already, while this was being set up, stays heard.
+        status.program = shared.guard().program.clone();
+        status.last_heard = shared.guard().last_heard;
+        publish(&app, &shared, status);
     }
 
     pub fn status(&self) -> WsjtxStatus {
@@ -345,5 +507,36 @@ mod tests {
         let rec = logged_record("<call:5>K1ABC <mode:3>FT8 <qso_date:8>20261202 <time_on:4>0100 <freq:8>7.074000 <EOR>").unwrap();
         let q = to_qso(&rec, "JTDX").unwrap();
         assert_eq!((q.band.as_str(), q.mode.as_str()), ("40m", "FT8"));
+    }
+
+    /// At startup the socket is made on the main thread, outside the tokio runtime: that
+    /// mustn't panic (it did, and the app never got past a white window).
+    #[test]
+    fn binds_outside_the_runtime() {
+        let std = bind("127.0.0.1", 0).expect("bind on a free port");
+        let port = std.local_addr().unwrap().port();
+        tauri::async_runtime::block_on(async move {
+            let socket = tokio::net::UdpSocket::from_std(std).unwrap();
+            let sender = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            sender.send_to(&datagram(HEARTBEAT, "WSJT-X", &[]), ("127.0.0.1", port)).await.unwrap();
+            let mut buf = [0u8; 512];
+            let (n, _) = socket.recv_from(&mut buf).await.unwrap();
+            assert_eq!(decode(&buf[..n]), Some(Message::Heartbeat("WSJT-X".into())));
+        });
+    }
+
+    /// The ADIF broadcast: plain ADIF, a header then a record, as WSJT-X sends it to its
+    /// Secondary UDP Server (and by TCP, where records are told apart by <EOR>).
+    #[test]
+    fn reads_the_adif_broadcast() {
+        let text = "WSJT-X ADIF Export<eoh>
+<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <rst_sent:3>-10                     <rst_rcvd:3>-12 <qso_date:8>20261204 <time_on:6>101500 <band:3>20m <freq:9>14.075500 <eor>";
+        assert_eq!(has_eor(text.as_bytes()), Some(text.len()));
+        assert_eq!(has_eor(b"<call:5>K1ABC <EOR> <call:5>W1AW"), Some(19));
+        assert_eq!(has_eor(b"<call:5>K1ABC"), None);
+        let q = to_qso(&logged_record(text).unwrap(), "WSJT-X").unwrap();
+        assert_eq!((q.call.as_str(), q.band.as_str(), q.locator.as_str()), ("K1ABC", "20m", "FN42"));
+        assert_eq!(adif_ip("224.0.0.1"), Ipv4Addr::LOCALHOST);
+        assert_eq!(adif_ip("192.168.1.5"), Ipv4Addr::new(192, 168, 1, 5));
     }
 }

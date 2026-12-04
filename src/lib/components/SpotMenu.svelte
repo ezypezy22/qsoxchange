@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Spot } from "$lib/api";
+  import { rotator, turnToCall } from "$lib/rotator.svelte";
 
   let {
     spot,
@@ -59,6 +60,16 @@
       onwork(s);
     }}>Work {spot.call}</button
   >
+  {#if rotator.status.set_up}
+    <button
+      role="menuitem"
+      onclick={() => {
+        const s = spot;
+        onclose();
+        turnToCall(s.call);
+      }}>Turn rotator to {spot.call}</button
+    >
+  {/if}
 </div>
 
 <style>

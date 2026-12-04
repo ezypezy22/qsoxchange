@@ -26,10 +26,13 @@ use crate::clublog::{self, ClubLogConfig};
 use crate::conditions::{self, Conditions};
 use crate::dxped::{self, Dxpedition};
 
-/// A contact couldn't be sent to Club Log as it was logged.
+/// A contact couldn't be sent to Club Log, the QRZ Logbook or LoTW as it was logged: what went wrong.
 pub const CLUBLOG_ERROR_EVENT: &str = "clublog-error";
 /// Contacts (ids) just sent to Club Log, for the log table to mark.
 pub const CLUBLOG_SENT_EVENT: &str = "clublog-sent";
+/// Contacts sent to the QRZ Logbook, or signed and uploaded to LoTW, as they were logged.
+pub const QRZ_SENT_EVENT: &str = "qrz-sent";
+pub const LOTW_SENT_EVENT: &str = "lotw-sent";
 /// How far a QRZ Logbook upload has got, as (sent so far, all to send): it sends one contact at a time.
 pub const UPLOAD_PROGRESS_EVENT: &str = "upload-progress";
 
@@ -127,6 +130,7 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     pub settings_path: PathBuf,
     pub rig: Arc<Rig>,
+    pub rotator: crate::rotator::Rotator,
     pub keyer: Keyer,
     /// Where voice keyer recordings are kept.
     pub voice_dir: PathBuf,
@@ -171,6 +175,7 @@ impl AppState {
             settings: Mutex::new(Settings::load(&settings_path)),
             settings_path,
             rig: Arc::new(Rig::default()),
+            rotator: Default::default(),
             keyer: Keyer::default(),
             voice_dir: config_dir.join("voice"),
             scp: Mutex::new(Scp::load(&scp_path)),
@@ -711,6 +716,27 @@ pub struct DatabaseState {
 
 fn default_database_path(state: &AppState) -> PathBuf {
     state.documents_dir.join("QSOXchange").join("QSOXchange.qsodb")
+}
+
+#[derive(Serialize)]
+pub struct DatabaseFolder {
+    /// Documents/QSOXchange, where databases go: made if it isn't there yet.
+    pub folder: String,
+    /// A name for a new database there that isn't taken: QSOXchange.qsodb, else QSOXchange 2.qsodb…
+    pub new_name: String,
+}
+
+/// Where the Open and New database windows start.
+#[tauri::command]
+pub fn database_folder(state: State<AppState>) -> CmdResult<DatabaseFolder> {
+    let path = default_database_path(&state);
+    let folder = path.parent().map(Path::to_path_buf).unwrap_or_else(|| state.documents_dir.clone());
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let new_name = (1..)
+        .map(|n: u32| if n == 1 { "QSOXchange.qsodb".to_string() } else { format!("QSOXchange {n}.qsodb") })
+        .find(|name| !folder.join(name).exists())
+        .unwrap_or_default();
+    Ok(DatabaseFolder { folder: folder.display().to_string(), new_name })
 }
 
 fn database_state_of(state: &AppState) -> CmdResult<DatabaseState> {
@@ -1403,6 +1429,22 @@ pub fn log_qso_inner(
                 }
             });
         }
+        let (qrz, lotw) = {
+            let s = state.settings.guard();
+            (s.qrz.clone(), s.lotw.clone())
+        };
+        let is_qtc = q.details.adif.contains_key("APP_QSOX_QTC_SERIES");
+        if let Some(app) = app.filter(|_| !is_qtc && (qrz.realtime || lotw.realtime)) {
+            let text = adif::render(&log.def, &log.setup, std::slice::from_ref(&q), &state.cty.guard(), VERSION);
+            let (log_id, id, call) = (log.log_id, q.id, q.call.clone());
+            if qrz.realtime && !qrz.logbook_key.trim().is_empty() {
+                let record = text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string();
+                send_qrz_now(app.clone(), qrz.logbook_key.clone(), record, log_id, id, call.clone());
+            }
+            if lotw.realtime {
+                send_lotw_now(app.clone(), lotw, text, log_id, id, call);
+            }
+        }
         let rig = state.settings.guard().rig.clone();
         if local
             && rig.spots
@@ -1698,6 +1740,70 @@ pub fn export_adif(
 }
 
 /// Mark contacts (`ids`, in log `log_id` if it's still the open one) as sent to Club Log.
+/// A contact just logged, to the QRZ Logbook in the background; marked Q when it's there.
+fn send_qrz_now(app: AppHandle, key: String, record: String, log_id: i64, id: i64, call: String) {
+    tauri::async_runtime::spawn(async move {
+        let said = crate::qrz::insert(&reqwest::Client::new(), &key, &qrz_agent(), &record).await;
+        let failed = match said {
+            Ok(crate::qrz::Inserted::Added | crate::qrz::Inserted::Already) => {
+                let state = app.state::<AppState>();
+                if mark_online(&state, log_id, &[id], crate::qrz::was_sent, crate::qrz::mark_sent).is_ok() {
+                    let _ = app.emit(QRZ_SENT_EVENT, vec![id]);
+                }
+                None
+            }
+            Ok(crate::qrz::Inserted::Refused(why)) => Some(why),
+            Err(e) => Some(e),
+        };
+        if let Some(why) = failed {
+            let _ = app.emit(CLUBLOG_ERROR_EVENT, format!("{call} not sent to the QRZ Logbook: {why}"));
+        }
+    });
+}
+
+fn lotw_was_sent(q: &Qso) -> bool {
+    q.details.lotw_sent.eq_ignore_ascii_case("Y")
+}
+
+fn lotw_mark_sent(q: &mut Qso) {
+    q.details.lotw_sent = "Y".into();
+    q.details.adif.insert("LOTW_QSLSDATE".into(), Utc::now().format("%Y%m%d").to_string());
+}
+
+/// One TQSL at a time: contacts logged quickly one after another wait their turn.
+static TQSL_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A contact just logged, signed with TQSL and uploaded to LoTW in the background; marked L when
+/// it's gone. `adif` is the contact as an ADIF file.
+fn send_lotw_now(app: AppHandle, cfg: crate::lotw::LotwConfig, adif: String, log_id: i64, id: i64, call: String) {
+    tauri::async_runtime::spawn(async move {
+        let _turn = TQSL_TURN.lock().await;
+        let state = app.state::<AppState>();
+        let file = state.config_dir.join(format!("lotw-now-{id}.adi"));
+        let said = match crate::lotw::find_tqsl(&cfg.tqsl_path) {
+            None => Err("TQSL isn't installed (or isn't where Settings › LoTW says)".to_string()),
+            Some(tqsl) => match std::fs::write(&file, adif) {
+                Err(e) => Err(format!("{}: {e}", file.display())),
+                Ok(()) => {
+                    let r = crate::lotw::upload(&tqsl, &cfg.station_location, &file).await;
+                    let _ = std::fs::remove_file(&file);
+                    r
+                }
+            },
+        };
+        match said {
+            Ok(_) => {
+                if mark_online(&state, log_id, &[id], lotw_was_sent, lotw_mark_sent).is_ok() {
+                    let _ = app.emit(LOTW_SENT_EVENT, vec![id]);
+                }
+            }
+            Err(e) => {
+                let _ = app.emit(CLUBLOG_ERROR_EVENT, format!("{call} not uploaded to LoTW: {e}"));
+            }
+        }
+    });
+}
+
 fn mark_clublog_sent(state: &AppState, log_id: i64, ids: &[i64]) -> CmdResult<()> {
     mark_online(state, log_id, ids, clublog::was_sent, clublog::mark_sent)
 }
@@ -1928,6 +2034,41 @@ pub fn keyer_record(app: AppHandle, state: State<AppState>, file: String) -> Cmd
 #[tauri::command]
 pub async fn rig_models(app: AppHandle) -> CmdResult<Vec<RigModel>> {
     hamlib::models(app.path().resource_dir().ok().as_deref()).await
+}
+
+/// The rotators Hamlib supports.
+#[tauri::command]
+pub async fn rotator_models(app: AppHandle) -> CmdResult<Vec<RigModel>> {
+    hamlib::rotator_models(app.path().resource_dir().ok().as_deref()).await
+}
+
+/// Save the rotator settings and connect with them.
+#[tauri::command]
+pub fn rotator_connect(app: AppHandle, state: State<AppState>, config: crate::rotator::RotatorConfig) -> CmdResult<()> {
+    {
+        let mut s = state.settings.guard();
+        s.rotator = config.clone();
+        s.save(&state.settings_path)?;
+    }
+    state.rotator.start(app, config);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rotator_status(state: State<AppState>) -> crate::rotator::RotatorStatus {
+    state.rotator.status()
+}
+
+/// Turn the antenna to `azimuth`, degrees from north.
+#[tauri::command]
+pub fn rotator_turn(state: State<AppState>, azimuth: f64) -> CmdResult<()> {
+    Ok(state.rotator.turn(azimuth)?)
+}
+
+/// Stop the rotator where it is.
+#[tauri::command]
+pub fn rotator_stop(state: State<AppState>) -> CmdResult<()> {
+    Ok(state.rotator.halt()?)
 }
 
 /// FlexRadios announcing themselves on the local network.

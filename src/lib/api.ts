@@ -545,6 +545,32 @@ export interface RigConfig {
   rigctld_args: string;
 }
 
+export type RotatorKind = "none" | "hamlib" | "rotctld" | "pst_rotator";
+
+/** The antenna rotator: Hamlib (a controller on a serial port), a rotctld already running, or PstRotator. */
+export interface RotatorConfig {
+  kind: RotatorKind;
+  host: string;
+  port: number;
+  model: number;
+  serial_port: string;
+  baud: number;
+  rotctld_args: string;
+  poll_ms: number;
+}
+
+export interface RotatorStatus {
+  /** A rotator is set up, connected or not. */
+  set_up: boolean;
+  connected: boolean;
+  /** Where it points, degrees from north. */
+  azimuth: number | null;
+  elevation: number | null;
+  /** Where it was last sent, until it gets there or is stopped. */
+  target: number | null;
+  error: string | null;
+}
+
 export interface RigModel {
   id: number;
   mfg: string;
@@ -678,6 +704,8 @@ export interface QrzConfig {
   password: string;
   /** From the QRZ Logbook's settings page, for fetching confirmations. */
   logbook_key: string;
+  /** Send each contact to the QRZ Logbook as it's logged. */
+  realtime: boolean;
 }
 
 export interface QrzInfo {
@@ -735,6 +763,9 @@ export interface SyncResult {
 export const CLUBLOG_ERROR_EVENT = "clublog-error";
 /** Contacts (their ids) just sent to Club Log. */
 export const CLUBLOG_SENT_EVENT = "clublog-sent";
+/** Contacts (ids) sent to the QRZ Logbook, or uploaded to LoTW, as they were logged. */
+export const QRZ_SENT_EVENT = "qrz-sent";
+export const LOTW_SENT_EVENT = "lotw-sent";
 /** How far a QRZ Logbook upload has got: [sent so far, all to send]. */
 export const UPLOAD_PROGRESS_EVENT = "upload-progress";
 
@@ -742,6 +773,8 @@ export interface ChatConfig {
   enabled: boolean;
   /** The chat server's WebSocket address, e.g. wss://chat.example.org/ws. */
   server: string;
+  /** A notification of a message from someone else, when it may not have been seen. */
+  notify: boolean;
 }
 
 /** A message on the chat server. */
@@ -777,6 +810,7 @@ export interface ChatMessage {
 export interface Settings {
   station: Station;
   rig: RigConfig;
+  rotator: RotatorConfig;
   keyer: KeyerConfig;
   qrz: QrzConfig;
   cluster: ClusterConfig;
@@ -789,6 +823,8 @@ export interface Settings {
   check_updates: boolean;
   /** The first-launch setup guide has been gone through or skipped. */
   welcome_done: boolean;
+  /** Open the last database when QSOXchange starts; null is the platform's way (not on macOS). */
+  open_database: boolean | null;
   last_log: string | null;
 }
 
@@ -798,6 +834,9 @@ export interface WsjtxConfig {
   /** Where WSJT-X sends (its UDP Server): 127.0.0.1, or a multicast group such as 224.0.0.1. */
   address: string;
   port: number;
+  /** Also hear WSJT-X's logged-contact ADIF broadcast (its Secondary UDP Server), by UDP and TCP. */
+  adif_enabled: boolean;
+  adif_port: number;
 }
 
 export interface WsjtxStatus {
@@ -805,6 +844,10 @@ export interface WsjtxStatus {
   /** The program last heard from, e.g. "WSJT-X" or "JTDX". */
   program: string | null;
   error: string | null;
+  adif_listening: boolean;
+  adif_error: string | null;
+  /** When anything was last heard from WSJT-X, Unix ms. */
+  last_heard: number | null;
 }
 
 /** A contact WSJT-X logged. */
@@ -841,6 +884,8 @@ export interface LotwConfig {
   station_location: string;
   /** TQSL itself; empty looks in the usual places. */
   tqsl_path: string;
+  /** Sign and upload each contact with TQSL as it's logged. */
+  realtime: boolean;
 }
 
 export interface BackupConfig {
@@ -985,6 +1030,8 @@ export const api = {
   saveSettings: (settings: Settings) =>
     invoke<void>("save_settings", { settings }),
   databaseStatus: () => invoke<DatabaseState>("database_status"),
+  /** Documents/QSOXchange (made if need be), where the database windows start, and a free name for a new one there. */
+  databaseFolder: () => invoke<{ folder: string; new_name: string }>("database_folder"),
   /** Open the database at `path` (the default place if null), making it first if `create` and none is there. */
   databaseOpen: (path: string | null, create: boolean) => invoke<DatabaseState>("database_open", { path, create }),
   /** A new log in the open database, opened. */
@@ -1083,6 +1130,12 @@ export const api = {
   rigModels: () => invoke<RigModel[]>("rig_models"),
   flexDiscover: () => invoke<FlexRadio[]>("flex_discover"),
   serialPorts: () => invoke<SerialPort[]>("serial_ports"),
+  rotatorModels: () => invoke<RigModel[]>("rotator_models"),
+  rotatorConnect: (config: RotatorConfig) => invoke<void>("rotator_connect", { config }),
+  rotatorStatus: () => invoke<RotatorStatus>("rotator_status"),
+  /** Turn the antenna to `azimuth`, degrees from north. */
+  rotatorTurn: (azimuth: number) => invoke<void>("rotator_turn", { azimuth }),
+  rotatorStop: () => invoke<void>("rotator_stop"),
   appVersion: () => invoke<string>("app_version"),
   scpStatus: () => invoke<ScpStatus>("scp_status"),
   scpDownload: () => invoke<ScpStatus>("scp_download"),
@@ -1137,6 +1190,7 @@ export const api = {
 };
 
 export const RIG_STATUS_EVENT = "rig-status";
+export const ROTATOR_STATUS_EVENT = "rotator-status";
 /** A log is waiting to be opened: fetch it with `takePendingOpen`. */
 export const OPEN_FILE_EVENT = "open-file";
 export const CLUSTER_SPOT_EVENT = "cluster-spot";

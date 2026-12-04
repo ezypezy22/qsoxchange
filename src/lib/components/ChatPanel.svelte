@@ -2,6 +2,8 @@
   import { tick, untrack } from "svelte";
   import PopOutButton from "./PopOutButton.svelte";
   import { api, type ChatConfig, type ChatMessage } from "$lib/api";
+  import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
+  import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 
   let {
     config,
@@ -69,6 +71,39 @@
   };
   let list = $state<HTMLElement>();
   let socket: WebSocket | null = null;
+
+  // Notifications of messages that may not have been seen: QSOXchange isn't in front, the
+  // chat is scrolled or tucked out of sight, or the message is in another room.
+  let panel = $state<HTMLElement>();
+  let inSight = $state(true);
+  $effect(() => {
+    if (!panel) return;
+    const watch = new IntersectionObserver(([e]) => (inSight = e.isIntersecting), { threshold: 0.25 });
+    watch.observe(panel);
+    return () => watch.disconnect();
+  });
+  /** One notification at a time for a burst of messages. */
+  const NOTIFY_GAP_MS = 3000;
+  let notifiedAt = 0;
+  let allowed: boolean | null = null;
+
+  async function notifyOf(msg: ChatMessage) {
+    if (config.notify === false || msg.call.toUpperCase() === me.toUpperCase()) return;
+    const front = document.hasFocus();
+    if (front && inSight && msg.room === room) return;
+    if (!front) getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});
+    if (Date.now() - notifiedAt < NOTIFY_GAP_MS) return;
+    notifiedAt = Date.now();
+    try {
+      allowed ??= (await isPermissionGranted()) || (await requestPermission()) === "granted";
+      if (!allowed) return;
+      const where = rooms.find((r) => r.id === msg.room)?.name ?? msg.room;
+      const text = msg.text.length > 200 ? `${msg.text.slice(0, 200)}…` : msg.text;
+      sendNotification({ title: `${msg.call} in ${where} chat`, body: text });
+    } catch {
+      // No notifications here: the unread counts still show.
+    }
+  }
 
   function savedRoom(): string {
     try {
@@ -197,6 +232,7 @@
           messages = [...messages.slice(-(KEEP - 1)), msg];
           if (msg.room !== room) unread[msg.room] = (unread[msg.room] ?? 0) + 1;
           else scrollDown();
+          notifyOf(msg);
         } else if (m.type === "stations") {
           stations = m.stations as StationView[];
         } else if (m.type === "admin_done") {
@@ -252,7 +288,7 @@
   const hm = (t: number) => new Date(t).toISOString().slice(11, 16);
 </script>
 
-<section>
+<section bind:this={panel}>
   <div class="head">
     <h3>Chat</h3>
     <span class="dot" class:on={status === "on"} title={status === "on" ? `Connected as ${me}` : error}></span>

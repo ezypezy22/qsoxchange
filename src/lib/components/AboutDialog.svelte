@@ -8,6 +8,8 @@
     version,
     checkUpdates = true,
     oncheckupdates,
+    openDatabase = true,
+    onopendatabase,
     onsetup,
     onresetlayout,
     onclose,
@@ -16,6 +18,9 @@
     /** Look for a new version at startup. */
     checkUpdates?: boolean;
     oncheckupdates?: (on: boolean) => void;
+    /** Open the last database at startup. */
+    openDatabase?: boolean;
+    onopendatabase?: (on: boolean) => void;
     /** Run the setup guide again. */
     onsetup?: () => void;
     /** Put the panels back in their first order and size. */
@@ -63,6 +68,12 @@
       <label class="check small">
         <input type="checkbox" checked={checkUpdates} onchange={(e) => oncheckupdates(e.currentTarget.checked)} />
         Look for a new version when QSOXchange starts
+      </label>
+    {/if}
+    {#if onopendatabase}
+      <label class="check small">
+        <input type="checkbox" checked={openDatabase} onchange={(e) => onopendatabase(e.currentTarget.checked)} />
+        Open my database (and its last log) when QSOXchange starts
       </label>
     {/if}
     {#if onsetup || onresetlayout}

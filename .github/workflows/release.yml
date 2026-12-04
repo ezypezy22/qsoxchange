@@ -75,7 +75,7 @@ jobs:
             fs.writeFileSync(c, fs.readFileSync(c, "utf8").replace(/^version = ".*"$/m, `version = "${v}"`));
           '
 
-      # The Windows installer ships Hamlib's rigctld so radios work without installing anything else.
+      # The Windows installer ships Hamlib's rigctld and rotctld so radios and rotators work without installing anything else.
       - name: Bundle Hamlib (Windows)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
@@ -88,7 +88,7 @@ jobs:
           Expand-Archive hamlib.zip -DestinationPath hamlib-zip
           $src = "hamlib-zip/hamlib-w64-$v"
           New-Item -ItemType Directory -Force src-tauri/hamlib | Out-Null
-          Copy-Item "$src/bin/rigctld.exe", "$src/bin/*.dll", "$src/COPYING*.txt", "$src/LICENSE.txt" src-tauri/hamlib/
+          Copy-Item "$src/bin/rigctld.exe", "$src/bin/rotctld.exe", "$src/bin/*.dll", "$src/COPYING*.txt", "$src/LICENSE.txt" src-tauri/hamlib/
 
       # The release notes: how to install, then this version's section of CHANGELOG.md. They're
       # also the notes in latest.json, which the app's Update shows.

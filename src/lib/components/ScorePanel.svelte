@@ -38,6 +38,8 @@
   import DxpeditionPanel from "./DxpeditionPanel.svelte";
   import PopOutButton from "./PopOutButton.svelte";
   import ChatPanel from "./ChatPanel.svelte";
+  import RotatorPanel from "./RotatorPanel.svelte";
+  import { rotator, watchRotator } from "$lib/rotator.svelte";
   import ConditionsPanel from "./ConditionsPanel.svelte";
   import InfoPanel from "./InfoPanel.svelte";
   import MapPanel from "./MapPanel.svelte";
@@ -71,6 +73,8 @@
     onlookup,
     onsettings,
     alertSpotted = true,
+    entryCall = "",
+    onrotator,
   }: {
     view: LogView;
     check: CheckResult | null;
@@ -118,7 +122,17 @@
     onsettings?: () => void;
     /** Mark your own callsign when it's spotted. */
     alertSpotted?: boolean;
+    /** The callsign on the entry line, for the rotator to turn to. */
+    entryCall?: string;
+    /** Open the rotator settings, from its tile. */
+    onrotator?: () => void;
   } = $props();
+
+  watchRotator();
+  // Headings are worked out from this log's station.
+  $effect(() => {
+    if (view.setup.station.locator) rotator.home = view.setup.station.locator;
+  });
 
   const shows = (p: PanelId) => (only ? only === p : !hidden.includes(p));
   const pop = (p: PanelId) => (onpopout && !only ? () => onpopout(p) : undefined);
@@ -201,9 +215,10 @@
     | "cluster"
     | "dxped"
     | "chat"
+    | "rotator"
     | "previous";
   /** The order they come in until they're moved: general logs' tiles and contest logs' in one list. */
-  const DEFAULT_ORDER: TileId[] = ["dxcc", "bands", "info", "conditions", "map", "score", "time", "contestBands", "cluster", "dxped", "chat", "previous"];
+  const DEFAULT_ORDER: TileId[] = ["dxcc", "bands", "info", "conditions", "map", "rotator", "score", "time", "contestBands", "cluster", "dxped", "chat", "previous"];
 
   function savedOrder(): TileId[] {
     try {
@@ -239,6 +254,8 @@
         return !general && !only && view.score.by_band.length > 0;
       case "chat":
         return !!chat?.enabled && shows("chat");
+      case "rotator":
+        return rotator.status.set_up && !only;
       case "previous":
         return !only && !!check?.previous.length;
     }
@@ -470,6 +487,8 @@
         </tbody>
       </table>
     </section>
+  {:else if id === "rotator"}
+    <RotatorPanel call={entryCall} locator={check?.known_locator ?? null} {place} onopen={onrotator} />
   {:else if id === "chat" && chat}
     <ChatPanel config={chat} call={stationCall} {oncall} onpopout={pop("chat")} />
   {:else if id === "previous" && check}

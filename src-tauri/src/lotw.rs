@@ -20,6 +20,8 @@ pub struct LotwConfig {
     pub station_location: String,
     /// TQSL itself; empty looks in the usual places.
     pub tqsl_path: String,
+    /// Sign and upload each contact with TQSL as it's logged.
+    pub realtime: bool,
 }
 
 /// TQSL: as set, or where its installers put it, or on the PATH.

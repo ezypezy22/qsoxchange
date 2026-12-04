@@ -8,6 +8,7 @@
   import { locatorToLatLon } from "$lib/contestinfo";
   import { LAND_BOTTOM, LAND_TOP } from "$lib/landdata";
   import { dxccAt, isLand, landed } from "$lib/geogrid";
+  import { rotator, turnTo } from "$lib/rotator.svelte";
 
   let {
     spots,
@@ -267,6 +268,49 @@
   let baseAt = 0;
 
   /** A line through places, lifting the pen where it goes out of sight or round the back of the world. */
+  /** The great circle from your station on heading `az`, as [lon, lat] points, `km` long. */
+  function beam(az: number, km = 20000): [number, number][] {
+    if (!home) return [];
+    const [p1, l1, b] = [home.lat * D2R, home.lon * D2R, az * D2R];
+    const pts: [number, number][] = [];
+    for (let d = 0; d <= km; d += 250) {
+      const a = d / 6371;
+      const p2 = Math.asin(Math.sin(p1) * Math.cos(a) + Math.cos(p1) * Math.sin(a) * Math.cos(b));
+      const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(a) * Math.cos(p1), Math.cos(a) - Math.sin(p1) * Math.sin(p2));
+      pts.push([wrap180(l2 / D2R), p2 / D2R]);
+    }
+    return pts;
+  }
+
+  /** Where the antenna points (and where it's turning to), from your station. */
+  function drawBeam(g: CanvasRenderingContext2D) {
+    const st = rotator.status;
+    if (!home || !st.set_up) return;
+    g.save();
+    g.lineCap = "round";
+    if (st.target != null) {
+      g.strokeStyle = colors.fg;
+      g.globalAlpha = 0.5;
+      g.lineWidth = 1.2;
+      g.setLineDash([4, 4]);
+      g.beginPath();
+      polyline(g, beam(st.target));
+      g.stroke();
+      g.setLineDash([]);
+    }
+    if (st.azimuth != null) {
+      g.strokeStyle = colors.line;
+      g.globalAlpha = 0.85;
+      g.lineWidth = 2.2;
+      g.shadowColor = colors.line;
+      g.shadowBlur = 6;
+      g.beginPath();
+      polyline(g, beam(st.azimuth));
+      g.stroke();
+    }
+    g.restore();
+  }
+
   function polyline(g: CanvasRenderingContext2D, pts: [number, number][]) {
     let prev: [number, number, number] | null = null;
     for (const [lo, la] of pts) {
@@ -1222,6 +1266,7 @@
       g.globalAlpha = 1;
     }
 
+    drawBeam(g);
     if (home) {
       const p = project(home.lon, home.lat);
       if (p) {
@@ -1394,6 +1439,14 @@
     drag = null;
     dragging = false;
     if (canvas?.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    if (was && !was.moved && e.altKey && rotator.status.set_up && canvas) {
+      // Alt-click: turn the antenna there.
+      const r = canvas.getBoundingClientRect();
+      const at = unproject(e.clientX - r.left, e.clientY - r.top);
+      const to = at && fromMe(at[1], at[0]);
+      if (to) turnTo(to.deg, "map");
+      return;
+    }
     if (was && !was.moved) {
       const h = near(e);
       if (h?.hit?.arc.spot) onspot?.(h.hit.arc.spot);
@@ -1475,7 +1528,7 @@
       onpointercancel={up}
       onpointerleave={() => (tip = null)}
       ondblclick={resetView}
-      aria-label="World map: arcs from spotted stations to yours, and from your station to each contact. Drag to move, Ctrl or Cmd and the wheel to zoom, double-click to reset."
+      aria-label="World map: arcs from spotted stations to yours, and from your station to each contact. Drag to move, Ctrl or Cmd and the wheel to zoom, double-click to reset, Alt-click to turn the rotator there."
     ></canvas>
     {#if layers.aurora}
       <div class="aurorakey" title={auroraNote || "NOAA SWPC's OVATION aurora forecast, the chance of seeing it, fetched every ten minutes"}>

@@ -25,13 +25,17 @@
     USE_SPOT_EVENT,
     CLUBLOG_ERROR_EVENT,
     CLUBLOG_SENT_EVENT,
+    QRZ_SENT_EVENT,
+    LOTW_SENT_EVENT,
     UPLOAD_PROGRESS_EVENT,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
     HEARD_REPORTS_EVENT,
     HEARD_STATUS_EVENT,
     WSJTX_QSO_EVENT,
+    WSJTX_STATUS_EVENT,
     type WsjtxQso,
+    type WsjtxStatus,
     type HeardReport,
     type HeardStatus,
     type Changed,
@@ -71,6 +75,8 @@
   import BandOpeningsDialog from "$lib/components/BandOpeningsDialog.svelte";
   import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
+  import RotatorDialog from "$lib/components/RotatorDialog.svelte";
+  import { rotator, turnToCall, watchRotator } from "$lib/rotator.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
   import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
   import CabrilloDialog from "$lib/components/CabrilloDialog.svelte";
@@ -131,6 +137,7 @@
   let setupDialog = $state<{ log: { initial: LogSetup; isNew: boolean } | null; tab?: "log" | SettingsSection } | null>(null);
   let moveDialog = $state(false);
   let rigDialog = $state(false);
+  let rotatorDialog = $state(false);
   let keyerDialog = $state(false);
   let aboutDialog = $state(false);
   /** The first-launch setup guide (or run again from About). */
@@ -218,7 +225,7 @@
   });
 
   /** Open Settings on one of its tabs (the DX cluster tile's cog does). */
-  function openSettings(tab: "cluster") {
+  function openSettings(tab: SettingsSection) {
     setupDialog = { log: view ? { initial: view.setup, isNew: false } : null, tab };
   }
 
@@ -237,6 +244,10 @@
   const NOTICE_ERROR_MS = 30_000;
   let noticeAt = $state(0);
   let now = $state(Date.now());
+  /** WSJT-X: whether it's listened for, and when it was last heard. */
+  let wsjtx = $state<WsjtxStatus | null>(null);
+  /** WSJT-X says it's there every 15 seconds: heard within a minute is receiving. */
+  let wsjtxLive = $derived(!!wsjtx?.last_heard && now - wsjtx.last_heard < 60_000);
   let showNotice = $derived(!!notice && now - noticeAt < (noticeIsError ? NOTICE_ERROR_MS : NOTICE_MS));
   let dxTick = $derived(dxTicker.length ? dxTicker[tickerIndex % dxTicker.length] : null);
 
@@ -433,6 +444,15 @@
       if (!view.qsos.some((r) => sent.has(r.id))) return;
       setView({ ...view, qsos: view.qsos.map((r) => (sent.has(r.id) ? { ...r, clublog_sent: true } : r)) });
     });
+    // The same for the QRZ Logbook and LoTW.
+    const markSent = (ids: number[], mark: (r: QsoRow) => QsoRow) => {
+      if (!view) return;
+      const sent = new Set(ids);
+      if (!view.qsos.some((r) => sent.has(r.id))) return;
+      setView({ ...view, qsos: view.qsos.map((r) => (sent.has(r.id) ? mark(r) : r)) });
+    };
+    const unlistenQrzSent = listen<number[]>(QRZ_SENT_EVENT, (e) => markSent(e.payload, (r) => ({ ...r, qrz_sent: true })));
+    const unlistenLotwSent = listen<number[]>(LOTW_SENT_EVENT, (e) => markSent(e.payload, (r) => ({ ...r, lotw_sent: "Y" })));
     const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
     const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
     const unlistenLookup = listen<Spot>(LOOKUP_SPOT_EVENT, (e) => (lookupSpot = e.payload));
@@ -444,6 +464,8 @@
     });
     const unlistenOnline = listen<string[]>(SHARED_ONLINE_EVENT, (e) => (sharedOperators = e.payload));
     const unlistenWsjtx = listen<WsjtxQso>(WSJTX_QSO_EVENT, (e) => logWsjtx(e.payload));
+    api.wsjtxStatus().then((s) => (wsjtx = s)).catch(() => {});
+    const unlistenWsjtxStatus = listen<WsjtxStatus>(WSJTX_STATUS_EVENT, (e) => (wsjtx = e.payload));
     const ticker = setInterval(turnTicker, 6000);
     api.shareStatus().then((s) => (sharedOperators = s.operators)).catch(() => {});
     // Joined to another computer's log: its changes arrive here.
@@ -503,10 +525,8 @@
           await openPath(handed);
         } else if (current) {
           setView(current);
-        } else if (database?.last_path && !navigator.userAgent.includes("Mac")) {
+        } else if (database?.last_path && opensDatabaseAtStart()) {
           // Straight back to work: the database used last time, and its most recently used log.
-          // Not on macOS, which asks before an app touches Documents: there that happens
-          // when you choose, on the start screen.
           await openDatabase(database.last_path, false);
           const last = database?.path ? database.logs[0] : undefined;
           if (last) await openLogById(last.id);
@@ -529,6 +549,9 @@
       unlistenCluster.then((f) => f());
       unlistenClubLog.then((f) => f());
       unlistenClubLogSent.then((f) => f());
+      unlistenQrzSent.then((f) => f());
+      unlistenWsjtxStatus.then((f) => f());
+      unlistenLotwSent.then((f) => f());
       unlistenHeard.then((f) => f());
       unlistenHeardStatus.then((f) => f());
       unlistenUseSpot.then((f) => f());
@@ -648,13 +671,21 @@
     }
   }
 
+  /** Documents/QSOXchange, where the database windows start; none if it can't be made. */
+  async function databaseFolder() {
+    return api.databaseFolder().catch(() => null);
+  }
+
   async function pickDatabase() {
-    const path = await open({ title: "Open your database", filters: DB_FILTER, multiple: false, directory: false });
+    const where = await databaseFolder();
+    const path = await open({ title: "Open your database", defaultPath: where?.folder, filters: DB_FILTER, multiple: false, directory: false });
     if (path) await openDatabase(path, false);
   }
 
   async function createDatabaseElsewhere() {
-    const path = await save({ title: "Create a database", defaultPath: "QSOXchange.qsodb", filters: DB_FILTER });
+    const where = await databaseFolder();
+    const defaultPath = where ? `${where.folder}${where.folder.includes("\\") ? "\\" : "/"}${where.new_name}` : "QSOXchange.qsodb";
+    const path = await save({ title: "Create a database", defaultPath, filters: DB_FILTER });
     if (path) await openDatabase(withExt(path, "qsodb"), true);
   }
 
@@ -1133,6 +1164,22 @@
     refocus();
   }
 
+  /** Whether the last database opens at startup. Unless chosen, not on macOS: it asks before an
+   *  app touches Documents, so there that happens when you choose, on the start screen. */
+  function opensDatabaseAtStart() {
+    return settings?.open_database ?? !navigator.userAgent.includes("Mac");
+  }
+
+  async function saveOpenDatabase(on: boolean) {
+    if (!settings) return;
+    try {
+      settings.open_database = on;
+      await api.saveSettings($state.snapshot(settings) as Settings);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
   async function saveCheckUpdates(on: boolean) {
     if (!settings) return;
     try {
@@ -1142,6 +1189,24 @@
       say(errorText(e), true);
     }
   }
+
+  async function connectRotator(config: Settings["rotator"]) {
+    try {
+      await api.rotatorConnect(config);
+      if (settings) settings.rotator = config;
+      rotatorDialog = false;
+      refocus();
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  // The rotator's heading, everywhere; and where headings are worked out from, before a log is open.
+  watchRotator();
+  $effect(() => {
+    const home = view?.setup.station.locator || settings?.station.locator || "";
+    if (home) rotator.home = home;
+  });
 
   async function connectRig(config: Settings["rig"]) {
     try {
@@ -1160,6 +1225,16 @@
       e.preventDefault();
       e.stopPropagation();
       menuOpen = null;
+      return;
+    }
+    // Alt+T turns the antenna to the call on the entry line; Shift+Alt+T the long way round.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyT" && rotator.status.set_up && !document.querySelector("[role=dialog]")) {
+      e.preventDefault();
+      if (!typedCall.trim()) {
+        say("Type a call to turn the antenna to it", true);
+        return;
+      }
+      turnToCall(typedCall, check?.known_locator, e.shiftKey).then((text) => say(text, rotator.error));
       return;
     }
     const hasQtc = (view?.contest.scoring.qtc_points ?? 0) > 0;
@@ -1279,6 +1354,7 @@
         >Settings</button
       >
       <button onclick={() => (rigDialog = true)}>Radio…</button>
+      <button onclick={() => (rotatorDialog = true)} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
       <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
         >Keyer…</button
       >
@@ -1325,6 +1401,23 @@
         <span class="lcd-dim" title={rig.error ?? ""}>{rig.error ? "RADIO NOT RESPONDING" : "NO RADIO"}</span>
       {/if}
     </div>
+    {#if wsjtx && (wsjtx.listening || wsjtx.error || wsjtx.adif_listening)}
+      <button
+        class="readout wsjtx"
+        class:on={wsjtxLive}
+        class:bad={!!(wsjtx.error || wsjtx.adif_error)}
+        onclick={() => openSettings("wsjtx")}
+        title={wsjtx.error || wsjtx.adif_error
+          ? `WSJT-X: ${wsjtx.error || wsjtx.adif_error}`
+          : wsjtxLive
+            ? `WSJT-X: receiving data successfully${wsjtx.program ? ` from ${wsjtx.program}` : ""}`
+            : wsjtx.last_heard
+              ? `WSJT-X: listening; last heard at ${new Date(wsjtx.last_heard).toLocaleTimeString()}`
+              : "WSJT-X: listening, nothing heard yet"}
+      >
+        <span class="led"></span><span class="lcd-dim">WSJT-X</span>
+      </button>
+    {/if}
     <div class="readout clock"><Clock /></div>
     <div class="hue" title="Accent colour: drag to choose, double-click to go back to amber">
       <input
@@ -1475,6 +1568,8 @@
           onyear={() => (yearOpen = true)}
           burst={mapBurst}
           onopenings={() => (openingsOpen = true)}
+          entryCall={typedCall}
+          onrotator={() => (rotatorDialog = true)}
         />
       {/key}
     </main>
@@ -1494,6 +1589,16 @@
               Your database, in {folderName(database.last_path)}: all your logs are in it. macOS may ask whether QSOXchange
               can use that folder: choose Allow.
             </p>
+            {#if settings}
+              <label class="check small">
+                <input
+                  type="checkbox"
+                  checked={opensDatabaseAtStart()}
+                  onchange={(e) => saveOpenDatabase(e.currentTarget.checked)}
+                />
+                Open it when QSOXchange starts
+              </label>
+            {/if}
           {:else if database}
             <button class="primary" onclick={() => openDatabase(null, true)}>Create my database</button>
             <p class="muted small">
@@ -1659,6 +1764,8 @@
     {version}
     checkUpdates={settings?.check_updates ?? true}
     oncheckupdates={settings ? saveCheckUpdates : undefined}
+    openDatabase={opensDatabaseAtStart()}
+    onopendatabase={settings ? saveOpenDatabase : undefined}
     onsetup={settings
       ? () => {
           aboutDialog = false;
@@ -1711,6 +1818,18 @@
   />
 {/if}
 
+{#if rotatorDialog && settings}
+  <RotatorDialog
+    initial={settings.rotator}
+    status={rotator.status}
+    onconnect={connectRotator}
+    onclose={() => {
+      rotatorDialog = false;
+      refocus();
+    }}
+  />
+{/if}
+
 {#if editRow && view}
   <EditQsoDialog
     row={editRow}
@@ -1742,6 +1861,19 @@
     {#if menuOpen === "log"}
       <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
       <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>
+      <hr />
+      <button
+        role="menuitem"
+        onclick={() => menuDo(pickDatabase)}
+        disabled={joined}
+        title={joined ? "You're on another computer's log: leave it first" : `Switch to another database file (.qsodb)${database?.path ? `. Open now: ${database.path}` : ""}`}>Open database…</button
+      >
+      <button
+        role="menuitem"
+        onclick={() => menuDo(createDatabaseElsewhere)}
+        disabled={joined}
+        title={joined ? "You're on another computer's log: leave it first" : "Start a new, empty database file, e.g. for a club or a DXpedition"}>New database…</button
+      >
       <hr />
       <button role="menuitem" onclick={() => menuDo(chooseAdifImport)} disabled={!view || joined} title={joined ? "The host imports contacts" : "Add contacts from an ADIF file to this log"}>Import ADIF…</button>
       <button role="menuitem" onclick={() => menuDo(() => (adifDialog = { kind: "export" }))} disabled={!view || joined} title={joined ? "The host exports the log" : ""}>Export ADIF…</button>
@@ -1893,6 +2025,17 @@
     background: #3a2a1a;
     box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.6);
   }
+  button.readout.wsjtx {
+    align-items: center;
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+  }
+  .wsjtx.bad .led {
+    background: #ff5a4a;
+    box-shadow: 0 0 6px #e0392a;
+  }
+  .wsjtx.on .led,
   .rig.on .led {
     background: #6dff9b;
     box-shadow: 0 0 6px #3ddc75;
@@ -2244,6 +2387,11 @@
     max-width: 34rem;
     text-align: center;
     font-size: 0.8rem;
+  }
+  .reopen label.check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
   .actions {
     display: flex;

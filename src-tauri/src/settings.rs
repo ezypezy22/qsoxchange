@@ -30,6 +30,8 @@ pub struct ChatConfig {
     pub enabled: bool,
     /// The server's WebSocket address, e.g. wss://chat.example.org/ws.
     pub server: String,
+    /// A notification of a message from someone else, when it may not have been seen.
+    pub notify: bool,
     /// The key each chat server gave this station's callsign when it registered it, by
     /// `server|CALLSIGN`: what proves it's this station. Kept only here, in this private
     /// file, and changed only by the chat (`chat_key_set`), never by saving settings.
@@ -39,7 +41,7 @@ pub struct ChatConfig {
 
 impl Default for ChatConfig {
     fn default() -> Self {
-        ChatConfig { enabled: false, server: DEFAULT_CHAT_SERVER.into(), keys: Default::default() }
+        ChatConfig { enabled: false, server: DEFAULT_CHAT_SERVER.into(), notify: true, keys: Default::default() }
     }
 }
 
@@ -57,6 +59,8 @@ pub struct Settings {
     /// Station details used to pre-fill new logs.
     pub station: Station,
     pub rig: RigConfig,
+    /// The antenna rotator.
+    pub rotator: crate::rotator::RotatorConfig,
     pub keyer: KeyerConfig,
     pub qrz: QrzConfig,
     pub cluster: ClusterConfig,
@@ -76,6 +80,9 @@ pub struct Settings {
     pub welcome_done: bool,
     /// The database used last time.
     pub database: Option<String>,
+    /// Open that database (and its most recent log) when QSOXchange starts. Unset is the
+    /// platform's own way: yes, but not on macOS, which asks before an app opens Documents.
+    pub open_database: Option<bool>,
     /// The log open before databases (a single file), until it's been imported.
     pub last_log: Option<String>,
 }

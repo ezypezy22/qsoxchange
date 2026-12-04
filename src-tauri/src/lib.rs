@@ -29,6 +29,7 @@ mod modes;
 mod open_file;
 mod qrz;
 mod rig;
+mod rotator;
 mod scp;
 mod shared;
 mod settings;
@@ -68,6 +69,16 @@ pub fn run() {
         // Updates: found and installed from the page, which then restarts the app.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Closing the main window quits QSOXchange, popped-out panels and mission control with
+        // it: they'd otherwise keep it running, with no way back to the log (and an uninstaller
+        // would find it still running).
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
+        // Chat messages, when the chat isn't in sight.
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // The title bar shows which version is running.
             if let Some(main) = app.get_webview_window("main") {
@@ -87,6 +98,8 @@ pub fn run() {
             *state.pending_open.guard() = open_file::log_path_in(std::env::args().skip(1));
             app.manage(state);
             app.state::<AppState>().rig.start(app.handle().clone(), rig);
+            let rotator = app.state::<AppState>().settings.guard().rotator.clone();
+            app.state::<AppState>().rotator.start(app.handle().clone(), rotator);
             let wsjtx = app.state::<AppState>().settings.guard().wsjtx.clone();
             app.state::<AppState>().wsjtx.start(app.handle().clone(), wsjtx);
             // Log in to QRZ.com now, so the first call typed only waits for its lookup.
@@ -130,6 +143,7 @@ pub fn run() {
             commands::save_settings,
             commands::database_status,
             commands::database_open,
+            commands::database_folder,
             commands::log_create,
             commands::log_rename,
             commands::log_delete,
@@ -178,6 +192,11 @@ pub fn run() {
             commands::lotw_upload,
             commands::keyer_record,
             commands::rig_models,
+            commands::rotator_models,
+            commands::rotator_connect,
+            commands::rotator_status,
+            commands::rotator_turn,
+            commands::rotator_stop,
             commands::flex_discover,
             commands::serial_ports,
             commands::app_version,
@@ -234,6 +253,7 @@ pub fn run() {
                 state.keyer.stop();
                 state.keyer.winkeyer.close();
                 state.rig.shutdown();
+                state.rotator.shutdown();
                 // A last backup on the way out, if the database has changed: waited for here.
                 let db = state.database.guard().as_ref().map(|d| d.path().to_path_buf());
                 if let Some(path) = db {

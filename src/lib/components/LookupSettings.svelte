@@ -29,7 +29,8 @@
   import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, dateTimeText, errorText, zoneLabel, type BackupConfig, type BackupStatus, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type ConnectionEntry, type LogView, type LotwConfig, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus, type WsjtxConfig, type WsjtxStatus } from "$lib/api";
+  import { api, dateTimeText, errorText, zoneLabel, type BackupConfig, type BackupStatus, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type ConnectionEntry, type LogView, type LotwConfig, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus, type WsjtxConfig, type WsjtxStatus, WSJTX_STATUS_EVENT } from "$lib/api";
+  import { listen } from "@tauri-apps/api/event";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
   let {
@@ -216,6 +217,14 @@
     const dir = await open({ directory: true, multiple: false, title: "Folder for backups" });
     if (typeof dir === "string") backup.folder = dir;
   }
+
+  // WSJT-X's status as it changes, while these settings are open.
+  $effect(() => {
+    const off = listen<WsjtxStatus>(WSJTX_STATUS_EVENT, (e) => (wsjtxStatus = e.payload));
+    return () => {
+      off.then((f) => f());
+    };
+  });
 
   onMount(async () => {
     api.wsjtxStatus().then((s) => (wsjtxStatus = s)).catch(() => {});
@@ -529,6 +538,10 @@
         <input class="mono" bind:value={qrz.logbook_key} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" />
       </label>
     </div>
+    <label class="check">
+      <input type="checkbox" bind:checked={qrz.realtime} disabled={!qrz.logbook_key.trim()} />
+      Send each contact to the QRZ Logbook as it's logged
+    </label>
     <div class="row">
       <button
         onclick={() => fetchConfirmations("qrz", () => api.qrzSync(qrz.logbook_key))}
@@ -661,6 +674,10 @@
     <p class="status" class:ok={!!tqslFound} class:bad={tqslFound === null}>
       {tqslFound ? `TQSL: ${tqslFound}` : tqslFound === null ? "TQSL isn't installed here (or isn't where it says above)" : ""}
     </p>
+    <label class="check">
+      <input type="checkbox" bind:checked={lotw.realtime} disabled={!lotw.station_location.trim()} />
+      Sign and upload each contact to LoTW as it's logged (TQSL runs in the background; its certificate mustn't need a password)
+    </label>
     <div class="row">
       <button
         onclick={() =>
@@ -851,6 +868,10 @@
       <input type="checkbox" bind:checked={chat.enabled} />
       Chat with other QSOXchange stations
     </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={chat.notify} />
+      Notify me of a message when QSOXchange isn't in front, the chat is out of sight, or it's in another room
+    </label>
     <label>
       Server
       <input class="mono" bind:value={chat.server} placeholder="Blank for the QSOXchange chat server" autocomplete="off" spellcheck="false" />
@@ -881,8 +902,28 @@
     {#if wsjtxStatus?.error}
       <p class="status bad">{wsjtxStatus.error}</p>
     {:else if wsjtxStatus?.listening}
-      <p class="status ok">Listening{wsjtxStatus.program ? `: ${wsjtxStatus.program} is running` : ", but nothing has been heard from WSJT-X yet"}</p>
+      <p class="status ok">{wsjtxStatus.last_heard ? "Receiving data successfully" : "Listening, but nothing has been heard from WSJT-X yet"}</p>
     {/if}
+    <label class="check">
+      <input type="checkbox" bind:checked={wsjtx.adif_enabled} />
+      Also hear its logged-contact ADIF broadcast (UDP or TCP)
+    </label>
+    {#if wsjtx.adif_enabled}
+      <div class="row">
+        <label class="port">Port <input type="number" bind:value={wsjtx.adif_port} min="1" max="65535" /></label>
+      </div>
+    {/if}
+    {#if wsjtxStatus?.adif_error}
+      <p class="status bad">{wsjtxStatus.adif_error}</p>
+    {:else if wsjtxStatus?.adif_listening}
+      <p class="status ok">Listening for the ADIF broadcast on port {wsjtx.adif_port}, by UDP and TCP</p>
+    {/if}
+    <p class="hint">
+      The ADIF broadcast is WSJT-X's Secondary UDP Server (File › Settings › Reporting, the one N1MM and Log4OM use): tick
+      "Enable logged contact ADIF broadcast", set the port to the same as here (2333 is usual), and tick "Use TCP/IP
+      connection" if you like. Contacts come either way. Use it, or the UDP Server above, or both: one already in the
+      log is skipped.
+    </p>
     <p class="hint">
       In WSJT-X, open File › Settings › Reporting: set the UDP Server and port to the same as here, tick "Accept UDP
       requests", and tick "Prompt me to log QSO" or "Log automatically". When you log a contact there, it's logged in the

@@ -19,6 +19,8 @@ pub struct QrzConfig {
     pub password: String,
     /// The API key from the QRZ Logbook's settings page, for fetching confirmations.
     pub logbook_key: String,
+    /// Send each contact to the QRZ Logbook as it's logged.
+    pub realtime: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

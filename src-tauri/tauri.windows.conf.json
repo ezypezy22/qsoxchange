@@ -2,6 +2,11 @@
   "bundle": {
     "resources": {
       "hamlib/*": "hamlib/"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
     }
   }
 }

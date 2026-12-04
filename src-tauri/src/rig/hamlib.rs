@@ -24,7 +24,13 @@ impl Process {
         }
     }
 
-    fn exited(&self) -> bool {
+    /// Keep `child` as the process to kill.
+    pub(crate) fn set(&self, child: Child) {
+        contain(&child);
+        *self.0.guard() = Some(child);
+    }
+
+    pub(crate) fn exited(&self) -> bool {
         match self.0.guard().as_mut() {
             Some(child) => !matches!(child.try_wait(), Ok(None)),
             None => true,
@@ -53,7 +59,7 @@ impl Client {
         if cfg!(unix) && !Path::new(port_name).exists() {
             return Err(format!("{port_name} not found; is the radio plugged in and switched on?"));
         }
-        let exe = find_rigctld(resource_dir).ok_or_else(not_found)?;
+        let exe = find_rigctld(resource_dir).ok_or_else(|| not_found("rigctld"))?;
         let tcp_port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map_err(|e| e.to_string())?
@@ -84,7 +90,7 @@ impl Client {
                 }
             });
         }
-        *process.0.guard() = Some(child);
+        process.set(child);
 
         let deadline = Instant::now() + STARTUP;
         let error = loop {
@@ -136,12 +142,54 @@ async fn stopped(stderr: &Mutex<String>) -> String {
 }
 
 /// Hamlib 4.5 prints a line per backend as it loads; skip those.
-fn is_message(line: &str) -> bool {
+pub(crate) fn is_message(line: &str) -> bool {
     let l = line.trim();
     !l.is_empty() && !l.contains("_init") && !l.starts_with("initrigs")
 }
 
-fn command(exe: &Path) -> Command {
+/// On Windows, put `child` in a job that ends it when QSOXchange ends, however it ends: a
+/// crash, or being ended from Task Manager or an installer, mustn't leave rigctld or rotctld
+/// running (holding the serial port, and their files in the install folder). Linux does the
+/// same with PR_SET_PDEATHSIG, in `command`.
+#[cfg(windows)]
+fn contain(child: &Child) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    // The job's handle is never closed: Windows closes it when QSOXchange ends, which ends
+    // everything in the job. Kept as an address, as a raw handle can't be shared between threads.
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return 0;
+        }
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        job as usize
+    });
+    if job == 0 {
+        return;
+    }
+    if let Some(handle) = child.raw_handle() {
+        unsafe {
+            AssignProcessToJobObject(job as _, handle as _);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn contain(_child: &Child) {}
+
+pub(crate) fn command(exe: &Path) -> Command {
     let mut cmd = Command::new(exe);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -157,25 +205,28 @@ fn command(exe: &Path) -> Command {
 }
 
 fn find_rigctld(resource_dir: Option<&Path>) -> Option<PathBuf> {
-    let exe = if cfg!(windows) { "rigctld.exe" } else { "rigctld" };
+    find_tool("rigctld", resource_dir)
+}
+
+/// One of Hamlib's programs (`rigctld`, `rotctld`): bundled on Windows, else on the PATH.
+pub(crate) fn find_tool(tool: &str, resource_dir: Option<&Path>) -> Option<PathBuf> {
+    let exe = if cfg!(windows) { format!("{tool}.exe") } else { tool.to_string() };
     let mut dirs: Vec<PathBuf> = resource_dir.map(|d| d.join("hamlib")).into_iter().collect();
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
     }
     // Apps started from the macOS Finder don't get the shell's PATH.
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
-    dirs.into_iter().map(|d| d.join(exe)).find(|p| p.is_file())
+    dirs.into_iter().map(|d| d.join(&exe)).find(|p| p.is_file())
 }
 
-fn not_found() -> String {
+pub(crate) fn not_found(tool: &str) -> String {
     if cfg!(target_os = "macos") {
-        "Hamlib's rigctld isn't installed. Install it with Homebrew: brew install hamlib".into()
+        format!("Hamlib's {tool} isn't installed. Install it with Homebrew: brew install hamlib")
     } else if cfg!(windows) {
-        "rigctld.exe is missing; reinstall QSOXchange".into()
+        format!("{tool}.exe is missing; reinstall QSOXchange")
     } else {
-        "Hamlib's rigctld isn't installed. Install it with: sudo apt install libhamlib-utils \
-         (Fedora: sudo dnf install hamlib)"
-            .into()
+        format!("Hamlib's {tool} isn't installed. Install it with: sudo apt install libhamlib-utils (Fedora: sudo dnf install hamlib)")
     }
 }
 
@@ -188,23 +239,40 @@ pub struct RigModel {
 
 /// The radios this Hamlib supports, from `rigctld -l`.
 pub async fn models(resource_dir: Option<&Path>) -> Result<Vec<RigModel>, String> {
-    let exe = find_rigctld(resource_dir).ok_or_else(not_found)?;
+    let exe = find_rigctld(resource_dir).ok_or_else(|| not_found("rigctld"))?;
     let out = command(&exe)
         .arg("-l")
         .stdin(Stdio::null())
         .output()
         .await
         .map_err(|e| format!("Couldn't run {}: {e}", exe.display()))?;
-    let models = parse_models(&String::from_utf8_lossy(&out.stdout));
+    let models = parse_models(&String::from_utf8_lossy(&out.stdout), "Rig #");
     if models.is_empty() {
         return Err("rigctld didn't list any radio models".into());
     }
     Ok(models)
 }
 
-/// Parse the `rigctld -l` table, using the header to find the columns.
-fn parse_models(text: &str) -> Vec<RigModel> {
-    let mut lines = text.lines().skip_while(|l| !l.trim_start().starts_with("Rig #"));
+/// The rotators this Hamlib supports, from `rotctld -l`.
+pub async fn rotator_models(resource_dir: Option<&Path>) -> Result<Vec<RigModel>, String> {
+    let exe = find_tool("rotctld", resource_dir).ok_or_else(|| not_found("rotctld"))?;
+    let out = command(&exe)
+        .arg("-l")
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("Couldn't run {}: {e}", exe.display()))?;
+    let models = parse_models(&String::from_utf8_lossy(&out.stdout), "Rot #");
+    if models.is_empty() {
+        return Err("rotctld didn't list any rotator models".into());
+    }
+    Ok(models)
+}
+
+/// Parse a `rigctld -l` or `rotctld -l` table, whose first column is headed `header`, using
+/// the header to find the columns.
+fn parse_models(text: &str, header: &str) -> Vec<RigModel> {
+    let mut lines = text.lines().skip_while(|l| !l.trim_start().starts_with(header));
     let Some(header) = lines.next() else {
         return Vec::new();
     };
@@ -297,7 +365,7 @@ mod tests {
      5  TRXManager             TRXManager 5.7.630+     20210613.0      Stable      RIG_MODEL_TRXMANAGER_RIG
   3081  Icom                   IC-9700                 20220128.6      Stable      RIG_MODEL_IC9700
 ";
-        let models = parse_models(text);
+        let models = parse_models(text, "Rig #");
         assert_eq!(models.len(), 3);
         assert_eq!(
             models[2],
@@ -308,6 +376,18 @@ mod tests {
             }
         );
         assert_eq!(models[1].model, "TRXManager 5.7.630+");
+    }
+
+    #[test]
+    fn parses_rotator_list() {
+        let text = "
+ Rot #  Mfg                    Model                   Version         Status      Macro
+     1  Hamlib                 Dummy                   20200606.0      Stable      ROT_MODEL_DUMMY
+   601  Yaesu                  GS-232A                 20220109.0      Stable      ROT_MODEL_GS232A
+";
+        let models = parse_models(text, "Rot #");
+        assert_eq!(models.len(), 2);
+        assert_eq!((models[1].id, models[1].mfg.as_str(), models[1].model.as_str()), (601, "Yaesu", "GS-232A"));
     }
 
     #[test]

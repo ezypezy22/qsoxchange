@@ -9,6 +9,7 @@
     type QsoRow,
   } from "$lib/api";
   import { wpxPrefix } from "$lib/callsign";
+  import { rotator, turnToCall } from "$lib/rotator.svelte";
   import Countdown from "./Countdown.svelte";
 
   let {
@@ -791,6 +792,16 @@
 {#if menu}
   <div class="menu" role="menu" bind:this={menuEl} style:left="{menu.x}px" style:top="{menu.y}px">
     {#if !menu.many}<button role="menuitem" onclick={menuEdit}>Edit {menu.row.call}…</button>{/if}
+    {#if !menu.many && rotator.status.set_up}
+      {@const row = menu.row}
+      <button
+        role="menuitem"
+        onclick={() => {
+          closeMenu();
+          turnToCall(row.call, row.rcvd_locator);
+        }}>Turn rotator to {row.call}</button
+      >
+    {/if}
     {#if onupload}
       {@const sending = menu.many ? pickedRows : [menu.row]}
       {@const what = menu.many ? `${sending.length} selected` : menu.row.call}

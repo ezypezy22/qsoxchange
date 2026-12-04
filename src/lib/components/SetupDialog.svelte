@@ -100,7 +100,7 @@
           cluster: $state.snapshot(cluster) as ClusterConfig,
           clublog: { ...($state.snapshot(clublog) as ClubLogConfig), callsign: clublog.callsign.trim() || settings.station.callsign },
           chat: { ...($state.snapshot(chat) as ChatConfig), server: chat.server.trim() || DEFAULT_CHAT_SERVER },
-          wsjtx: { ...($state.snapshot(wsjtx) as WsjtxConfig), address: wsjtx.address.trim() || "127.0.0.1", port: Number(wsjtx.port) || 2237 },
+          wsjtx: { ...($state.snapshot(wsjtx) as WsjtxConfig), address: wsjtx.address.trim() || "127.0.0.1", port: Number(wsjtx.port) || 2237, adif_port: Number(wsjtx.adif_port) || 2333 },
           backup: { ...($state.snapshot(backup) as BackupConfig), folder: backup.folder.trim(), keep: Math.max(1, Math.round(Number(backup.keep)) || 20) },
           lotw: {
             ...($state.snapshot(lotw) as LotwConfig),
