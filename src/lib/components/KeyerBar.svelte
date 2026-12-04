@@ -27,6 +27,7 @@
     onsettings,
     tools,
     activity = $bindable(null),
+    keySet = $bindable(null),
   }: {
     config: KeyerConfig;
     /** Voice messages only play in phone modes. */
@@ -48,9 +49,14 @@
     tools?: Snippet;
     /** What the keyer is doing, for the entry line's status line to show: none when it's idle. */
     activity?: { kind: "rec" | "tx" | "repeat" | "note"; text: string } | null;
+    /** Run or S&P, as the keyer has it now, for the entry line to log with. */
+    keySet?: KeySet | null;
   } = $props();
 
   let set = $state<KeySet>("run");
+  $effect(() => {
+    keySet = set;
+  });
   /** Where Run was chosen (the Run button or Alt+U): the CQ frequency. F1 doesn't
    * move it, so sending CQ on a spot you're pouncing on can't change what Run means. */
   let runHz: number | null = null;

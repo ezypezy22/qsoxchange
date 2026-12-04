@@ -429,6 +429,8 @@ export interface QsoInput {
   name: string;
   qth: string;
   comment: string;
+  /** Logged while running (the keyer's Run set), not S&P: not spotted on the SDR's band display. */
+  run?: boolean;
 }
 
 /** Whether a country has been worked before (on a band, in a mode class). */

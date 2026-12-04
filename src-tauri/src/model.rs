@@ -158,6 +158,9 @@ pub struct QsoInput {
     pub name: String,
     pub qth: String,
     pub comment: String,
+    /// Logged while running (calling CQ), not searching and pouncing: it isn't spotted on the
+    /// SDR's band display, where it would only pile up on your own frequency.
+    pub run: bool,
 }
 
 #[cfg(test)]

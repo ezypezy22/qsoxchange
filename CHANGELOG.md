@@ -9,6 +9,12 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.11] - 2026-12-05
+
+### Changed
+
+- **Contacts logged while running aren't spotted on the SDR's band display** (Thetis and other TCI software, and FlexRadio) any more: they only piled up on your own frequency. Contacts logged while searching and pouncing still are. Run or S&P is as the keyer bar has it: Run (or Alt+U) at your CQ frequency, and S&P once you tune away from it.
+
 ## [26.12.10] - 2026-12-05
 
 ### Added

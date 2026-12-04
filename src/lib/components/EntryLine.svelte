@@ -26,6 +26,7 @@
     type LogSetup,
     type QrzInfo,
     type QsoInput,
+    type KeySet,
     type QsoRow,
     type RigStatus,
     type ScpMatches,
@@ -108,6 +109,8 @@
   let busy = $state(false);
 
   let callInput: HTMLInputElement | undefined = $state();
+  /** Run or S&P, from the keyer bar: Run contacts aren't spotted on the SDR. None without the keyer bar. */
+  let keySet = $state<KeySet | null>(null);
   let nrInput: HTMLInputElement | undefined = $state();
   let exchInput: HTMLInputElement | undefined = $state();
   let sentExchInput: HTMLInputElement | undefined = $state();
@@ -198,6 +201,7 @@
       name: name.trim() || (useKnown ? knownName : "") || "",
       qth: "",
       comment: comment.trim(),
+      run: keySet === "run",
     };
   }
 
@@ -836,6 +840,7 @@
       onsettings={onkeyersettings}
       tools={entryTools}
       bind:activity={keyerState}
+      bind:keySet
     />
   {:else}
     <div class="funcs" role="group" aria-label="Entry functions">{@render entryTools()}</div>

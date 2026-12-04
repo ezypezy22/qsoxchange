@@ -1448,6 +1448,7 @@ pub fn log_qso_inner(
         let rig = state.settings.guard().rig.clone();
         if local
             && rig.spots
+            && !input.run
             && let Some(khz) = q.freq_khz
         {
             let hz = (khz * 1000.0).round() as u64;
