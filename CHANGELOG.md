@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.16] - 2026-12-05
+
 ### Fixed
 
 - **The radio is never left transmitting by a voice message.** If the radio was slow to answer the key-up, the message gave up but its key-up still reached the radio later, with nothing to unkey it. Now an unkey always follows. Pressing another F-key during a message no longer unkeys the radio while the new one plays (messages take turns, as CW already did), and quitting QSOXchange during a message unkeys the radio first.
