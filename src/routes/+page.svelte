@@ -1837,6 +1837,7 @@
   <EditQsoDialog
     row={editRow}
     contest={view.contest}
+    qrzEnabled={!!settings?.qrz.enabled}
     onsave={saveQso}
     ondelete={deleteQso}
     onclose={() => {

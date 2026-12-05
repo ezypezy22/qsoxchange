@@ -2,6 +2,8 @@
   import { untrack } from "svelte";
   import Modal from "./Modal.svelte";
   import {
+    api,
+    errorText,
     reportProblem,
     dateTimeText,
     isFutureQsoTime,
@@ -15,12 +17,15 @@
   let {
     row,
     contest,
+    qrzEnabled,
     onsave,
     ondelete,
     onclose,
   }: {
     row: QsoRow;
     contest: ContestDef;
+    /** Whether QRZ.com lookups are on in Settings. */
+    qrzEnabled: boolean;
     onsave: (qso: Qso) => void;
     ondelete: (id: number) => void;
     onclose: () => void;
@@ -65,6 +70,52 @@
   let bandChoices = $derived(contest.bands.includes(r.band) ? contest.bands : [...contest.bands, r.band]);
   let modeChoices = $derived(contest.modes.includes(r.mode) ? contest.modes : [...contest.modes, r.mode]);
 
+  let looking = $state(false);
+  let lookupNote = $state("");
+  let lookupBad = $state(false);
+
+  /** Fill this contact's name, QTH and grid from QRZ.com: blanks only, what's already here is kept. */
+  async function lookup() {
+    const call = qso.call.trim();
+    if (!call || looking) return;
+    looking = true;
+    lookupNote = "";
+    lookupBad = false;
+    try {
+      let info = await api.qrzLookup(call);
+      // A portable call (VK2YI/P) is listed under the part that names the station.
+      if (!info && call.includes("/")) info = await api.qrzLookup(call.split("/").sort((a, b) => b.length - a.length)[0]);
+      if (!info) {
+        lookupNote = `${call.toUpperCase()} isn't on QRZ.com`;
+        lookupBad = true;
+        return;
+      }
+      const wanted: [string, "name" | "qth" | "rcvd_locator", string][] = [];
+      if (general) {
+        wanted.push(["name", "name", info.name], ["QTH", "qth", [info.city, info.state].filter(Boolean).join(" ")]);
+      }
+      if (general || hasLoc) wanted.push(["locator", "rcvd_locator", info.grid.toUpperCase().slice(0, 10)]);
+      const filled: string[] = [];
+      const kept: string[] = [];
+      for (const [label, field, value] of wanted) {
+        if (!value) continue;
+        if (!qso[field].trim()) {
+          qso[field] = value;
+          filled.push(label);
+        } else if (qso[field].trim().toLowerCase() !== value.toLowerCase()) {
+          kept.push(`${label} (QRZ: ${value})`);
+        }
+      }
+      const said = [filled.length ? `Filled ${filled.join(", ")}.` : "", kept.length ? `Kept yours: ${kept.join(", ")}.` : ""].filter(Boolean);
+      lookupNote = said.length ? said.join(" ") : "Nothing new: this contact already has what QRZ.com has.";
+    } catch (e) {
+      lookupNote = errorText(e);
+      lookupBad = true;
+    } finally {
+      looking = false;
+    }
+  }
+
   const QSL_STATUS: [string, string][] = [
     ["", "—"],
     ["Y", "Yes"],
@@ -107,6 +158,16 @@
     <div class="row">
       <label>Time ({zoneLabel()}) <input class="mono" bind:value={timeText} /></label>
       <label>Call <input class="mono" bind:value={qso.call} /></label>
+    </div>
+    <div class="lookup">
+      <button
+        onclick={lookup}
+        disabled={!qrzEnabled || looking || !qso.call.trim()}
+        title={qrzEnabled ? "Fill the blank name, QTH and grid from QRZ.com; what's already here is kept" : "Turn on QRZ.com in Settings first"}
+      >
+        {looking ? "Looking up…" : "Look up on QRZ"}
+      </button>
+      {#if lookupNote}<span class="note" class:bad={lookupBad}>{lookupNote}</span>{/if}
     </div>
     {#if futureTime}
       <p class="warn">QSO time is in the future</p>
@@ -183,6 +244,18 @@
     flex-direction: column;
     gap: 3px;
     font-size: 0.85rem;
+  }
+  .lookup {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .note {
+    font-size: 0.8rem;
+    color: var(--ok);
+  }
+  .note.bad {
+    color: var(--bad);
   }
   .row {
     display: grid;

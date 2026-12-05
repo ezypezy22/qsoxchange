@@ -9,8 +9,11 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.14] - 2026-12-05
+
 ### Added
 
+- **Look up on QRZ in a log entry.** The edit dialog has a **Look up on QRZ** button that fills the contact's blank name, QTH and grid square from QRZ.com (the locator only, in a contest that has no name or QTH). What's already there is kept, and where QRZ.com differs, it says so. Nothing is saved until you click Save. Needs QRZ.com turned on in Settings; QRZ.com gives the grid and city only to accounts with an XML subscription.
 - **A rotator on the network.** With **Controller on a USB or serial port (Hamlib)**, choose **Other…** and enter an address and port, such as `10.43.10.235:10010`, to use a controller on a serial server (a Lantronix XPort, for one). Hamlib opens the connection itself. Most of these take one connection at a time.
 
 ### Fixed
