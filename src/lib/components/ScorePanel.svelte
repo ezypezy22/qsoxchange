@@ -335,6 +335,9 @@
     if ((e.target as HTMLElement | null)?.closest("input, textarea, select")) return;
     expanded = null;
   }
+  /** What's drawn: the shown tiles, and Chat even when hidden: unmounted, it would close its connection and stop its
+   * notifications, which hiding the panel isn't meant to do. (The others start afresh when they're shown again.) */
+  let mounted = $derived(only ? tiles : order.filter((t) => tiles.includes(t) || (t === "chat" && available("chat") && off.includes("chat"))));
   /** The hidden tiles that would be here otherwise: what can be brought back. */
   let restorable = $derived(only ? [] : order.filter((t) => available(t) && off.includes(t)));
 
@@ -567,7 +570,7 @@
   {:else if id === "rotator"}
     <RotatorPanel call={entryCall} locator={check?.known_locator ?? null} {place} onopen={onrotator} />
   {:else if id === "chat" && chat}
-    <ChatPanel config={chat} call={stationCall} {oncall} onpopout={pop("chat")} />
+    <ChatPanel config={chat} call={stationCall} {oncall} onpopout={pop("chat")} hidden={!only && off.includes("chat")} />
   {:else if id === "previous" && check}
     <section>
       <h3>Worked before</h3>
@@ -597,8 +600,8 @@
 <svelte:window {onkeydown} />
 
 <aside class:alone={!!only} class:focus={!!expanded} class:moving={!!dragging} bind:this={column} onpointerdown={grab} ondblclick={headerDblclick}>
-  {#each tiles as id (id)}
-    <div class="tile" class:dragged={dragging === id} class:expanded={expanded === id} data-tile={id}>
+  {#each mounted as id (id)}
+    <div class="tile" class:gone={!tiles.includes(id)} class:dragged={dragging === id} class:expanded={expanded === id} data-tile={id}>
       {#if !only && expanded === id}
         <button class="back" onclick={() => (expanded = null)} title="Back to the column (Esc)">⤡ Back</button>
       {:else if !only && !expanded}
@@ -669,6 +672,9 @@
   }
   .tile {
     position: relative;
+  }
+  .tile.gone {
+    display: none;
   }
   /* One tile filling the column: the rest are out of sight, not gone. */
   aside.focus > .tile:not(.expanded) {

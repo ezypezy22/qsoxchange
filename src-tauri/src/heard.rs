@@ -1,7 +1,7 @@
 //! Where you are heard: reports of your own callsign from the Reverse Beacon Network (CW and RTTY skimmers, by telnet)
 //! and PSK Reporter (digital modes, by its query service). Each report says who heard you, on what, and where they are.
 
-use crate::cluster::{asks_for_login, parse_live, strip_telnet, ClusterConfig};
+use crate::cluster::{asks_for_login, parse_live, ClusterConfig, Telnet};
 use crate::commands::AppState;
 use crate::lock::LockExt;
 use crate::{bands, callsign, geo};
@@ -213,6 +213,7 @@ async fn rbn_session(shared: &Shared, me: &str) -> String {
     };
     let started = tokio::time::Instant::now();
     let mut pending = String::new();
+    let mut telnet = Telnet::default();
     let mut logged_in = false;
     let mut buf = [0u8; 4096];
     loop {
@@ -230,7 +231,7 @@ async fn rbn_session(shared: &Shared, me: &str) -> String {
             }
             Err(_) => 0,
         };
-        pending.push_str(&String::from_utf8_lossy(&strip_telnet(&buf[..n])));
+        pending.push_str(&String::from_utf8_lossy(&telnet.strip(&buf[..n])));
         if !logged_in && (asks_for_login(&pending) || started.elapsed() >= CONNECT_TIMEOUT) {
             if stream.write_all(format!("{me}\r\n").as_bytes()).await.is_err() {
                 return "The Reverse Beacon Network closed the connection".into();

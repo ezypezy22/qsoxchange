@@ -284,6 +284,30 @@ fn bind_adif(ip: Ipv4Addr, port: u16) -> Result<(std::net::UdpSocket, std::net::
     Ok((udp, tcp))
 }
 
+/// What to do after a receive error. Not wait at first: Windows reports an earlier send's ICMP "port unreachable" as
+/// one, which is common and harmless, and good datagrams behind it shouldn't be held up. Then a wait that grows with
+/// the errors in a row, so one that stays doesn't spin the task; said on the first and then every hundredth.
+#[derive(Default)]
+struct Backoff {
+    errors: u32,
+}
+
+impl Backoff {
+    fn ok(&mut self) {
+        self.errors = 0;
+    }
+
+    async fn error(&mut self, what: &str, e: &std::io::Error) {
+        self.errors = self.errors.saturating_add(1);
+        if self.errors == 1 || self.errors % 100 == 0 {
+            eprintln!("{what}: {e}");
+        }
+        if self.errors > 3 {
+            tokio::time::sleep(std::time::Duration::from_millis((u64::from(self.errors) * 20).min(1000))).await;
+        }
+    }
+}
+
 /// WSJT-X's own messages (its UDP Server), on a socket from `bind`.
 async fn listen_wsjtx(app: AppHandle, shared: Shared, socket: std::net::UdpSocket) {
     let socket = match tokio::net::UdpSocket::from_std(socket) {
@@ -295,13 +319,15 @@ async fn listen_wsjtx(app: AppHandle, shared: Shared, socket: std::net::UdpSocke
         }
     };
     let mut buf = vec![0u8; 65_536];
+    let mut backoff = Backoff::default();
     loop {
         let n = match socket.recv_from(&mut buf).await {
-            Ok((n, _)) => n,
+            Ok((n, _)) => {
+                backoff.ok();
+                n
+            }
             Err(e) => {
-                // Windows reports an ICMP "port unreachable" for an earlier send as a
-                // receive error; nothing is wrong with listening.
-                eprintln!("WSJT-X: {e}");
+                backoff.error("WSJT-X", &e).await;
                 continue;
             }
         };
@@ -317,11 +343,15 @@ async fn listen_wsjtx(app: AppHandle, shared: Shared, socket: std::net::UdpSocke
 /// The ADIF broadcast by UDP: each datagram is a contact's ADIF.
 async fn listen_adif_udp(app: AppHandle, shared: Shared, socket: tokio::net::UdpSocket) {
     let mut buf = vec![0u8; 65_536];
+    let mut backoff = Backoff::default();
     loop {
         let n = match socket.recv_from(&mut buf).await {
-            Ok((n, _)) => n,
+            Ok((n, _)) => {
+                backoff.ok();
+                n
+            }
             Err(e) => {
-                eprintln!("WSJT-X ADIF: {e}");
+                backoff.error("WSJT-X ADIF", &e).await;
                 continue;
             }
         };

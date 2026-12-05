@@ -178,34 +178,62 @@ pub fn parse_show_dx(line: &str) -> Option<Spot> {
     spot(time, words[0], words[1], spotter, words[4..words.len() - 1].join(" "))
 }
 
-/// Remove telnet commands (IAC sequences) from received bytes.
-pub(crate) fn strip_telnet(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 0xFF {
-            // IAC IAC is a literal 0xFF; IAC SB ... IAC SE is a subnegotiation;
-            // anything else is IAC plus a command and an option.
-            match bytes.get(i + 1) {
+/// Remove telnet commands (IAC sequences) from received bytes, read by read. A command can be cut in two between reads,
+/// so what's unfinished at the end of one is kept and finished with the next, instead of leaking into the text.
+#[derive(Default)]
+pub(crate) struct Telnet {
+    carry: Vec<u8>,
+}
+
+/// The most of an unfinished subnegotiation kept for the next read: past this it's taken as never ending, and dropped.
+const TELNET_CARRY_MAX: usize = 4096;
+
+impl Telnet {
+    pub(crate) fn strip(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut data = std::mem::take(&mut self.carry);
+        data.extend_from_slice(bytes);
+        let mut out = Vec::with_capacity(data.len());
+        let mut i = 0;
+        while i < data.len() {
+            if data[i] != 0xFF {
+                out.push(data[i]);
+                i += 1;
+                continue;
+            }
+            // IAC IAC is a literal 0xFF; IAC SB ... IAC SE is a subnegotiation; WILL, WONT, DO and DONT are IAC, the
+            // command and an option; any other command (NOP, GA...) is just IAC and the command.
+            match data.get(i + 1) {
                 Some(0xFF) => {
                     out.push(0xFF);
                     i += 2;
                 }
                 Some(0xFA) => {
-                    i += 2;
-                    while i + 1 < bytes.len() && !(bytes[i] == 0xFF && bytes[i + 1] == 0xF0) {
-                        i += 1;
-                    }
-                    i += 2;
+                    let Some(end) = (i + 2..data.len().saturating_sub(1)).find(|&j| data[j] == 0xFF && data[j + 1] == 0xF0) else {
+                        // Not ended yet: the rest waits for the next read.
+                        if data.len() - i <= TELNET_CARRY_MAX {
+                            self.carry = data[i..].to_vec();
+                        }
+                        break;
+                    };
+                    i = end + 2;
                 }
-                _ => i += 3,
+                Some(0xFB..=0xFE) if i + 2 < data.len() => i += 3,
+                // WILL, WONT, DO or DONT without its option yet, or a lone IAC: finished by the next read.
+                Some(0xFB..=0xFE) | None => {
+                    self.carry = data[i..].to_vec();
+                    break;
+                }
+                Some(_) => i += 2,
             }
-        } else {
-            out.push(bytes[i]);
-            i += 1;
         }
+        out
     }
-    out
+}
+
+/// `Telnet::strip` for bytes that stand alone: anything unfinished at the end is dropped.
+#[cfg(test)]
+pub(crate) fn strip_telnet(bytes: &[u8]) -> Vec<u8> {
+    Telnet::default().strip(bytes)
 }
 
 /// Why the node turned the login away, or cut the session, if this line says it did.
@@ -313,6 +341,7 @@ async fn session(
         .map_err(|_| format!("{node} did not answer"))?
         .map_err(|e| format!("{node}: {e}"))?;
     let mut pending = String::new();
+    let mut telnet = Telnet::default();
     // The node's last words that weren't a spot, for saying why it hung up.
     let mut last_said = String::new();
     let mut logged_in = false;
@@ -345,7 +374,7 @@ async fn session(
                 Err(_) => 0,
             },
         };
-        let bytes = strip_telnet(&buf[..n]);
+        let bytes = telnet.strip(&buf[..n]);
         pending.push_str(&String::from_utf8_lossy(&bytes));
         // The login prompt has no line ending, so look at what's waiting too.
         if !logged_in && (asks_for_login(&pending) || started.elapsed() >= LOGIN_WAIT) {
@@ -399,6 +428,8 @@ impl Cluster {
             });
             return;
         }
+        // Not connected until the new session says so: a spot sent now would be queued for a login that hasn't happened.
+        shared.publish(ClusterStatus { node: node.clone(), ..Default::default() });
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         *self.outbox.guard() = Some(tx);
         let task = tauri::async_runtime::spawn(async move {
@@ -416,6 +447,9 @@ impl Cluster {
                     node: node.clone(),
                     error: Some(error),
                 });
+                // What was queued for the session that ended (a spot, sh/dx) isn't sent at the next login, minutes later
+                // and maybe for a station that's gone: dropped. New ones aren't taken while it's down (`spot` checks).
+                while rx.try_recv().is_ok() {}
                 tokio::time::sleep(wait).await;
             }
         });
@@ -529,6 +563,21 @@ mod tests {
     fn telnet_and_login() {
         assert_eq!(strip_telnet(b"\xFF\xFB\x01login: \xFF\xFF"), b"login: \xFF");
         assert_eq!(strip_telnet(b"a\xFF\xFA\x18\x01\xFF\xF0b"), b"ab");
+        // A two-byte command (NOP, GA) takes nothing of what follows it with it.
+        assert_eq!(strip_telnet(b"\xFF\xF1DX de K1ABC"), b"DX de K1ABC");
+        assert_eq!(strip_telnet(b"x\xFF\xF9\xFF\xFD\x18y"), b"xy");
+        // A lone IAC at the end is dropped, and nothing is read past it.
+        assert_eq!(strip_telnet(b"ab\xFF"), b"ab");
+        // Cut between reads: what's unfinished waits for the next, and none of it reaches the text.
+        let mut t = Telnet::default();
+        assert_eq!(t.strip(b"a\xFF"), b"a");
+        assert_eq!(t.strip(b"\xFB\x01DX de K1ABC"), b"DX de K1ABC");
+        let mut t = Telnet::default();
+        assert_eq!(t.strip(b"a\xFF\xFD"), b"a");
+        assert_eq!(t.strip(b"\x18b"), b"b");
+        let mut t = Telnet::default();
+        assert_eq!(t.strip(b"x\xFF\xFA\x18\x01ab"), b"x");
+        assert_eq!(t.strip(b"cd\xFF\xF0y"), b"y");
         assert!(asks_for_login("=== \r\nlogin: "));
         assert!(asks_for_login("Please enter your call: "));
         assert!(!asks_for_login("Welcome to the cluster"));

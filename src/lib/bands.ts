@@ -29,6 +29,8 @@ export function bandOfKhz(khz: number): string | null {
  * a number under that is read as MHz (1296 is the 23cm band, 144.3 is 2m).
  */
 export function parseFreqKhz(text: string): number | null {
+  // Digits with a point or comma, nothing else: Number() would take "0x1F" and "1e3".
+  if (!/^(\d+([.,]\d*)?|[.,]\d+)$/.test(text.trim())) return null;
   const n = Number(text.trim().replace(",", "."));
   if (!Number.isFinite(n) || n <= 0) return null;
   return Math.round((n < 1800 ? n * 1000 : n) * 10) / 10;

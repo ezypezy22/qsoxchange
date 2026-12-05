@@ -33,10 +33,12 @@ const MAX_OPERATORS: usize = 16;
 /// A joined computer says it's there every ten seconds or so; one that is silent for this long is let go, so a dropped
 /// connection doesn't leave a ghost on the list of operators.
 const SILENT: Duration = Duration::from_secs(45);
-/// How long a new connection has to say hello.
+/// How long a new connection has to open its WebSocket and say hello, both together.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 /// The shortest passphrase: it crosses the network, and guesses are only slowed, not stopped.
 const MIN_PASSPHRASE: usize = 8;
+/// Of those, how many one address may hold: one computer can't take every place.
+const MAX_UNKNOWN_PER_IP: usize = 4;
 /// Connections that haven't yet said who they are, at once: past this, new ones are dropped.
 const MAX_UNKNOWN: usize = 32;
 /// Wrong passphrases from one address before it's turned away, and for how long.
@@ -249,22 +251,62 @@ impl Failures {
     }
 }
 
+/// A place among the connections that haven't yet said who they are: given up when it's dropped, once the connection
+/// has said hello or gone.
+struct Stranger {
+    _place: OwnedSemaphorePermit,
+    ip: IpAddr,
+    per_ip: Arc<Mutex<HashMap<IpAddr, usize>>>,
+}
+
+impl Stranger {
+    /// A place for a connection from `ip`, if there's one free and that address hasn't taken its share.
+    fn admit(places: &Arc<Semaphore>, per_ip: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr) -> Option<Self> {
+        let mut held = per_ip.guard();
+        let n = held.entry(ip).or_insert(0);
+        if *n >= MAX_UNKNOWN_PER_IP {
+            return None;
+        }
+        let place = places.clone().try_acquire_owned().ok()?;
+        *n += 1;
+        Some(Stranger { _place: place, ip, per_ip: per_ip.clone() })
+    }
+}
+
+impl Drop for Stranger {
+    fn drop(&mut self) {
+        let mut held = self.per_ip.guard();
+        if let Some(n) = held.get_mut(&self.ip) {
+            *n -= 1;
+            if *n == 0 {
+                held.remove(&self.ip);
+            }
+        }
+    }
+}
+
 async fn serve(host: Arc<dyn Host>, listener: std::net::TcpListener, passphrase: String, mut stopped: watch::Receiver<bool>) {
     let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
         return;
     };
     let unknown = Arc::new(Semaphore::new(MAX_UNKNOWN));
+    let per_ip = Arc::new(Mutex::new(HashMap::new()));
     let failures = Arc::new(Failures::default());
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let Ok((stream, from)) = accepted else { continue };
-                // Too many strangers at once, or one that keeps getting it wrong: dropped without a word.
-                let Ok(permit) = unknown.clone().try_acquire_owned() else { continue };
+                let Ok((stream, from)) = accepted else {
+                    // An accept that keeps failing (out of file handles, say) mustn't spin.
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                };
+                // One that keeps getting it wrong, too many strangers at once, or too many from one address:
+                // dropped without a word.
                 if failures.blocked(from.ip()) {
                     continue;
                 }
-                tauri::async_runtime::spawn(session(host.clone(), stream, from.ip(), passphrase.clone(), permit, failures.clone(), stopped.clone()));
+                let Some(stranger) = Stranger::admit(&unknown, &per_ip, from.ip()) else { continue };
+                tauri::async_runtime::spawn(session(host.clone(), stream, from.ip(), passphrase.clone(), stranger, failures.clone(), stopped.clone()));
             }
             _ = stopped.changed() => break,
         }
@@ -314,19 +356,22 @@ async fn session(
     stream: tokio::net::TcpStream,
     ip: IpAddr,
     passphrase: String,
-    stranger: OwnedSemaphorePermit,
+    stranger: Stranger,
     failures: Arc<Failures>,
     mut stopped: watch::Receiver<bool>,
 ) {
     let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
-    let Ok(ws) = tokio_tungstenite::accept_async_with_config(stream, Some(config)).await else {
+    // One deadline for the handshake and the hello together: a connection that never finishes either would hold its
+    // place among the strangers.
+    let deadline = tokio::time::Instant::now() + HELLO_WAIT;
+    let Ok(Ok(ws)) = tokio::time::timeout_at(deadline, tokio_tungstenite::accept_async_with_config(stream, Some(config))).await else {
         return;
     };
     let (mut tx, mut rx) = ws.split();
     let say = |v: Value| Message::Text(v.to_string().into());
 
     // Who is it, and do they know the passphrase?
-    let hello = match tokio::time::timeout(HELLO_WAIT, rx.next()).await {
+    let hello = match tokio::time::timeout_at(deadline, rx.next()).await {
         Ok(Some(Ok(Message::Text(t)))) => serde_json::from_str::<Value>(&t).ok().filter(|v| v["type"] == "hello"),
         _ => None,
     };
@@ -766,6 +811,21 @@ mod tests {
         println!("sharing on {port}");
         std::thread::sleep(Duration::from_secs(40));
         stop(&host.state);
+    }
+
+    #[test]
+    fn one_address_cannot_take_every_place_for_strangers() {
+        let places = Arc::new(Semaphore::new(MAX_UNKNOWN));
+        let per_ip = Arc::new(Mutex::new(HashMap::new()));
+        let (me, other): (IpAddr, IpAddr) = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
+        let mine: Vec<Stranger> = (0..MAX_UNKNOWN_PER_IP).map(|_| Stranger::admit(&places, &per_ip, me).unwrap()).collect();
+        assert!(Stranger::admit(&places, &per_ip, me).is_none(), "its share is taken");
+        assert!(Stranger::admit(&places, &per_ip, other).is_some(), "another address still gets in");
+        // Given back when they've said hello or gone.
+        drop(mine);
+        assert!(Stranger::admit(&places, &per_ip, me).is_some());
+        assert_eq!(places.available_permits(), MAX_UNKNOWN, "every place free again");
+        assert!(per_ip.guard().is_empty(), "nothing left behind for the addresses");
     }
 
     #[test]

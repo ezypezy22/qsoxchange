@@ -11,6 +11,13 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Fixed
 
+- **Hiding the Chat panel no longer disconnects you from the chat.** It stays connected, so you stay online, but quiet: no notifications while it's hidden, and it shows the newest messages when you bring it back.
+- **Sharing a log is harder to tie up.** A connection that never finished opening could hold a place among those that haven't yet said who they are, and enough of them kept operators out. Now a connection has 10 seconds in all to open and say hello, and one address can hold at most 4 of those places. The share server also waits a moment after a failed accept instead of looping.
+- **Telnet commands from a DX cluster or the Reverse Beacon Network no longer lose a line.** A "do nothing" command (NOP, GA) swallowed the first character of the next line, and a command cut in two between reads leaked into the text; either could lose a spot.
+- **A spot goes out only on a live cluster connection.** After the settings change, one isn't taken until the new connection is up; and one queued just before a connection dropped is no longer sent later, at the next login.
+- **A contact WSJT-X logs twice at once** (its UDP message and its ADIF broadcast) is logged once, and a contact that can't be logged says why. A WSJT-X receive error that persists no longer spins the CPU, and an occasional one doesn't hold up the next contact.
+- **A chat message posted just as you connect no longer shows twice.**
+- **The spot box** takes only a plain number for the frequency (not `0x1F` or `1e3`), and no longer moves the cursor to the end when you type a lowercase letter in the call.
 - **The callsign in the title bar is no longer cut off.** In a narrow window the title bar squeezed its own box, and the callsign at its end was trimmed or lost. It's always whole now; the log's name beside it is what gives way (shortened, and dropped in a window under 1400 px wide, where it's still shown when you point at the callsign).
 
 ## [26.12.15] - 2026-12-05

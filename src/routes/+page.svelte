@@ -910,8 +910,15 @@
     }
   }
 
-  /** A contact WSJT-X (or JTDX) logged: log it here too, as if it had been typed in. */
-  async function logWsjtx(q: WsjtxQso) {
+  /** A contact WSJT-X (or JTDX) logged: log it here too, as if it had been typed in. One at a time: the same contact can
+   * arrive twice at once (its UDP message and its ADIF broadcast), and the second must find the first already in the log. */
+  let wsjtxQueue: Promise<void> = Promise.resolve();
+  function logWsjtx(q: WsjtxQso): Promise<void> {
+    // A failure is said, and the queue goes on: one contact that couldn't be logged doesn't stop the next.
+    wsjtxQueue = wsjtxQueue.then(() => logWsjtxNow(q)).catch((e) => say(`Couldn't log a contact from ${q.program || "WSJT-X"}: ${errorText(e)}`, true));
+    return wsjtxQueue;
+  }
+  async function logWsjtxNow(q: WsjtxQso) {
     const from = q.program || "WSJT-X";
     if (!view) {
       say(`${from} logged ${q.call}, but no log is open to log it in`, true);

@@ -30,13 +30,15 @@
   let sending = $state(false);
   let error = $state("");
 
+  /** In capitals, however it's typed: the box only shows capitals (CSS), so the caret isn't moved by rewriting the text. */
+  let callUp = $derived(call.trim().toUpperCase());
   let khz = $derived(parseFreqKhz(freqText));
   let band = $derived(khz != null ? bandOfKhz(khz) : null);
-  let callOk = $derived(/^[A-Z0-9/]{3,}$/.test(call) && /\d/.test(call) && /[A-Z]/.test(call));
+  let callOk = $derived(/^[A-Z0-9/]{3,}$/.test(callUp) && /\d/.test(callUp) && /[A-Z]/.test(callUp));
   let ready = $derived(connected && callOk && khz != null && !sending);
   /** The line as the cluster will get it (the comment cut to 30 characters, as it is on the way out). */
   let line = $derived(
-    khz != null && callOk ? `DX ${khz.toFixed(1)} ${call} ${comment.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 30).trim()}`.trim() : "",
+    khz != null && callOk ? `DX ${khz.toFixed(1)} ${callUp} ${comment.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 30).trim()}`.trim() : "",
   );
 
   // Changing anything takes the first click back, and clears the last error.
@@ -56,7 +58,7 @@
     }
     sending = true;
     try {
-      onsent(await api.clusterSpot(call, khz, comment.trim()));
+      onsent(await api.clusterSpot(callUp, khz, comment.trim()));
     } catch (e) {
       error = errorText(e);
       armed = false;
@@ -78,7 +80,7 @@
       <label>
         Call
         <!-- svelte-ignore a11y_autofocus -->
-        <input class="mono" bind:value={call} oninput={() => (call = call.toUpperCase())} autofocus spellcheck="false" autocomplete="off" />
+        <input class="mono call" bind:value={call} onblur={() => (call = callUp)} autofocus spellcheck="false" autocomplete="off" />
       </label>
       <label>
         Frequency (kHz, or MHz)
@@ -100,7 +102,7 @@
     {#if line}<p class="line mono" title="What the cluster will receive">{line}</p>{/if}
     {#if !connected}
       <p class="error">Not connected to a DX cluster: turn it on under Settings › DX cluster.</p>
-    {:else if call && !callOk}
+    {:else if callUp && !callOk}
       <p class="hint">That doesn't look like a callsign yet.</p>
     {/if}
     {#if error}<p class="error">{error}</p>{/if}
@@ -133,6 +135,9 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
+  }
+  input.call {
+    text-transform: uppercase;
   }
   .hint {
     margin: 0;

@@ -10,6 +10,7 @@
     call,
     oncall,
     onpopout,
+    hidden = false,
   }: {
     config: ChatConfig;
     /** The station's callsign, which it chats as. */
@@ -18,6 +19,8 @@
     oncall?: (call: string) => void;
     /** Pop this panel out into its own window; none when it already is. */
     onpopout?: () => void;
+    /** Hidden from the side column: still connected, so it stays online, but quiet. */
+    hidden?: boolean;
   } = $props();
 
   type Room = { id: string; name: string };
@@ -88,7 +91,8 @@
   let allowed: boolean | null = null;
 
   async function notifyOf(msg: ChatMessage) {
-    if (config.notify === false || msg.call.toUpperCase() === me.toUpperCase()) return;
+    // Hidden is "not now": no notifications or bouncing for it until it's shown again.
+    if (hidden || config.notify === false || msg.call.toUpperCase() === me.toUpperCase()) return;
     const front = document.hasFocus();
     if (front && inSight && msg.room === room) return;
     if (!front) getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});
@@ -128,6 +132,10 @@
     await tick();
     list?.scrollTo({ top: list.scrollHeight });
   }
+  // Shown again after being hidden: what came in meanwhile is at the bottom, so go there.
+  $effect(() => {
+    if (!hidden) scrollDown();
+  });
 
   // Connect while chat is on, and reconnect (waiting longer each time) if the line drops.
   $effect(() => {
@@ -229,6 +237,8 @@
           scrollDown();
         } else if (m.type === "message") {
           const msg = m as unknown as ChatMessage;
+          // One posted as we joined can be in the history already as well as arriving live.
+          if (messages.some((x) => x.id === msg.id)) return;
           messages = [...messages.slice(-(KEEP - 1)), msg];
           if (msg.room !== room) unread[msg.room] = (unread[msg.room] ?? 0) + 1;
           else scrollDown();
