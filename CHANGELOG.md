@@ -9,6 +9,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **A rotator on the network.** With **Controller on a USB or serial port (Hamlib)**, choose **Other…** and enter an address and port, such as `10.43.10.235:10010`, to use a controller on a serial server (a Lantronix XPort, for one). Hamlib opens the connection itself. Most of these take one connection at a time.
+
+### Fixed
+
+- **Turn rotator to a contact in the log no longer crashes the window** with a "500 Internal Error" page: the menu was read after it had closed.
+- **The rotator's needle takes the short way round.** A turn across north (350° to 10°) swung the needle nearly all the way round the dial.
+- The diagnostics report shows the keyer's settings (a setting named "keyer" was taken for a key and hidden); passwords, keys and tokens are still left out.
+
 ## [26.12.13] - 2026-12-05
 
 ### Added

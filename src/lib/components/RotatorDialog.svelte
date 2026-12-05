@@ -38,7 +38,9 @@
       return words.every((w) => text.includes(w));
     });
   });
-  let portMissing = $derived(!!config.serial_port && !ports.some((p) => p.path === config.serial_port));
+  /** A serial server on the network, as host:port (10.0.0.5:10010), rather than a serial port's name. */
+  const isNetwork = (name: string) => /^[^\s/\\:]+:\d{1,5}$/.test(name.trim());
+  let portMissing = $derived(!!config.serial_port && !isNetwork(config.serial_port) && !ports.some((p) => p.path === config.serial_port));
 
   async function loadHamlib() {
     modelsError = "";
@@ -98,6 +100,9 @@
               {#each ports as p (p.path)}
                 <option value={p.path}>{p.label}</option>
               {/each}
+              {#if isNetwork(config.serial_port) && !otherPort}
+                <option value={config.serial_port}>{config.serial_port} (network)</option>
+              {/if}
               {#if portMissing && !otherPort}
                 <option value={config.serial_port}>{config.serial_port} (not found)</option>
               {/if}
@@ -109,7 +114,7 @@
         {#if otherPort}
           <label>
             Port name
-            <input class="mono" bind:value={config.serial_port} placeholder="/dev/ttyUSB0 or COM4" />
+            <input class="mono" bind:value={config.serial_port} placeholder="/dev/ttyUSB0, COM4 or 10.0.0.5:10010" />
           </label>
         {/if}
         <div class="row">
@@ -134,6 +139,11 @@
         <p class="hint">
           QSOXchange runs Hamlib's rotctld for you while connected. If the rotator doesn't answer, set the baud rate to
           match the controller (a GS-232 is often 9600).
+        </p>
+        <p class="hint">
+          A controller on the network through a serial server (such as a Lantronix XPort): choose <strong>Other…</strong>
+          and enter its address and port, e.g. <code>10.43.10.235:10010</code>. The baud rate is then set in the server,
+          not here, and most take one connection at a time: close anything else using the controller.
         </p>
       {/if}
     {:else if config.kind !== "none"}

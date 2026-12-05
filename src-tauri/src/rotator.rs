@@ -113,6 +113,17 @@ impl Drop for Rotctld {
     }
 }
 
+/// Whether `name` is a network address, `host:port` (as `10.0.0.5:10010`), rather than a serial port's name:
+/// Hamlib opens a TCP connection to it. A serial port's name has no colon (COM4, /dev/ttyUSB0, /dev/cu.x).
+fn is_network_address(name: &str) -> bool {
+    let Some((host, port)) = name.trim().rsplit_once(':') else {
+        return false;
+    };
+    !host.is_empty()
+        && !host.contains(['/', '\\', ' '])
+        && port.parse::<u16>().is_ok_and(|p| p > 0)
+}
+
 impl Rotctld {
     async fn connect(host: &str, port: u16) -> Result<Self, String> {
         let stream = timeout(TIMEOUT, TcpStream::connect((host, port)))
@@ -128,7 +139,8 @@ impl Rotctld {
         if cfg.model == 0 || port_name.is_empty() {
             return Err("Choose your rotator model and serial port in Rotator…".into());
         }
-        if cfg!(unix) && !Path::new(port_name).exists() {
+        // An address and port (a serial server on the network, such as a Lantronix XPort) is for Hamlib to open.
+        if cfg!(unix) && !is_network_address(port_name) && !Path::new(port_name).exists() {
             return Err(format!("{port_name} not found; is the rotator controller plugged in and switched on?"));
         }
         let exe = hamlib::find_tool("rotctld", resource_dir).ok_or_else(|| hamlib::not_found("rotctld"))?;
@@ -562,6 +574,15 @@ mod tests {
         assert_eq!(normalize(360.0), 0.0);
         assert_eq!(apart(359.0, 2.0), 3.0);
         assert_eq!(apart(90.0, 270.0), 180.0);
+    }
+
+    #[test]
+    fn tells_a_network_address_from_a_serial_port() {
+        assert!(is_network_address("10.43.10.235:10010"));
+        assert!(is_network_address(" rotator.local:4533 "));
+        for serial in ["COM4", "/dev/ttyUSB0", "/dev/cu.usbserial-1410", "C:\\ports\\x", "", "10.0.0.5", "host:", "host:0", "host:70000", ":4533"] {
+            assert!(!is_network_address(serial), "{serial}");
+        }
     }
 
     #[test]

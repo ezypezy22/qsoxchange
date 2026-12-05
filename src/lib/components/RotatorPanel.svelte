@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { Place } from "$lib/api";
   import { compass } from "$lib/geo";
   import { locatorToLatLon } from "$lib/contestinfo";
@@ -21,6 +22,17 @@
   } = $props();
 
   let status = $derived(rotator.status);
+  /** The needle's angle, kept continuous: turned by the CSS, 350° to 10° would swing back through the whole dial,
+   * so each new heading is reached by the short way (a turn across north is 20°, not 340°). */
+  let needle = $state<number | null>(null);
+  $effect(() => {
+    const az = status.azimuth;
+    untrack(() => {
+      if (az == null) needle = null;
+      else if (needle == null) needle = az;
+      else needle += ((((az - needle) % 360) + 540) % 360) - 180;
+    });
+  });
   let there = $derived((locator ? locatorToLatLon(locator) : null) ?? place);
   let to = $derived(call.trim() ? headingsTo(there) : null);
   let noHome = $derived(!locatorToLatLon(rotator.home));
@@ -88,7 +100,7 @@
         <line x1={C} y1={C} x2={t.x} y2={t.y} class="target" />
       {/if}
       {#if status.azimuth != null}
-        <g class="needle" style:transform="rotate({status.azimuth}deg)">
+        <g class="needle" style:transform="rotate({needle ?? status.azimuth}deg)">
           <polygon points="{C},{C - 50} {C - 4},{C} {C + 4},{C}" />
           <polygon points="{C},{C + 12} {C - 4},{C} {C + 4},{C}" class="tail" />
         </g>

@@ -133,6 +133,13 @@
     editRow(row);
   }
 
+  /** Read the contact before the menu closes: closing clears it, and reading it afterwards throws. */
+  function menuTurn() {
+    const row = menu!.row;
+    closeMenu();
+    turnToCall(row.call, row.rcvd_locator);
+  }
+
   function menuUpload(sending: QsoRow[], to: "qrz" | "clublog" | "lotw") {
     closeMenu();
     onupload?.(sending, to);
@@ -793,14 +800,7 @@
   <div class="menu" role="menu" bind:this={menuEl} style:left="{menu.x}px" style:top="{menu.y}px">
     {#if !menu.many}<button role="menuitem" onclick={menuEdit}>Edit {menu.row.call}…</button>{/if}
     {#if !menu.many && rotator.status.set_up}
-      {@const row = menu.row}
-      <button
-        role="menuitem"
-        onclick={() => {
-          closeMenu();
-          turnToCall(row.call, row.rcvd_locator);
-        }}>Turn rotator to {row.call}</button
-      >
+      <button role="menuitem" onclick={menuTurn}>Turn rotator to {menu.row.call}</button>
     {/if}
     {#if onupload}
       {@const sending = menu.many ? pickedRows : [menu.row]}
