@@ -86,16 +86,24 @@ pub fn tail(path: &Path, max: u64) -> Option<String> {
     Some(if start > 0 { text.split_once('\n').map_or(text.clone(), |(_, rest)| rest.to_string()) } else { text })
 }
 
-/// Words that mark a setting as a secret: its value is left out of the report.
-const SECRET: [&str; 7] = ["password", "key", "token", "secret", "passphrase", "email", "api"];
+/// Words that mark a setting as a secret: its value is left out of the report. Whole words of the
+/// setting's name ("logbook_key", "keys"), not any text in it: "keyer" isn't a key.
+const SECRET: [&str; 12] = [
+    "password", "passwords", "key", "keys", "token", "tokens", "secret", "secrets", "passphrase", "email", "api", "apikey",
+];
+
+fn is_secret(name: &str) -> bool {
+    name.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| SECRET.contains(&word))
+}
 
 /// Settings as JSON, with every secret's value replaced by whether it's set.
 pub fn redact(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for (name, v) in map.iter_mut() {
-                let lower = name.to_ascii_lowercase();
-                if SECRET.iter().any(|s| lower.contains(s)) {
+                if is_secret(name) {
                     let set = match v {
                         Value::Null => false,
                         Value::String(s) => !s.trim().is_empty(),
@@ -149,5 +157,19 @@ mod tests {
         assert_eq!(v["qrz"]["logbook_key"], "(not set)");
         assert_eq!(v["station"]["callsign"], "VK2YI");
         assert_eq!(v["qrz"]["realtime"], true);
+    }
+
+    #[test]
+    fn a_keyer_is_not_a_key() {
+        let mut v = serde_json::json!({
+            "keyer": {"output": "COM3", "ptt": true},
+            "rig": {"api_key": "x", "apiKey": "y", "poll_ms": 500},
+            "capital": "Canberra",
+        });
+        redact(&mut v);
+        assert_eq!(v["keyer"]["output"], "COM3", "the keyer's settings are shown");
+        assert_eq!(v["capital"], "Canberra", "'api' inside another word isn't a secret");
+        assert_eq!(v["rig"]["api_key"], "(set, not shown)");
+        assert_eq!(v["rig"]["poll_ms"], 500);
     }
 }
