@@ -11,6 +11,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Added
 
+- **Spot a station from the log.** Right-click a contact and choose **Spot … on the cluster…**: the first click asks (with the frequency, the mode and, for an older contact, when it was worked), and the second posts it to the DX cluster, with the mode as the comment. Needs the cluster connected and a frequency on the contact.
 - **Hide a panel.** Point at a panel in the side column and a small **✕** shows on its top edge, at the right: it hides the panel. The hidden ones are listed at the foot of the column (**＋ DX cluster**, and so on) to bring them back, and **Reset layout** brings back all. Kept on this computer.
 - **A mode filter in the DXCC award window.** **Any mode** beside the band filter narrows the country table, the marks and numbers by band, and the Over time chart to one mode in your log (FT8, SSB, RTTY…), within the Mixed, Phone, CW or Data box chosen. The award progress and totals stay by those four boxes.
 - **More on the Rotator tile.**

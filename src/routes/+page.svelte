@@ -186,6 +186,23 @@
     return view.qsos.filter((q) => inRange(q.time));
   });
 
+  /** Post a contact's station to the DX cluster: its call, at the frequency it was worked on, with its mode as the comment. */
+  async function spotFromLog(row: QsoRow) {
+    if (row.freq_khz == null) {
+      say(`${row.call} has no frequency in the log, which a spot needs`, true);
+      return;
+    }
+    if (!clusterStatus.connected) {
+      say("Not connected to a DX cluster: turn it on under Settings › DX cluster", true);
+      return;
+    }
+    try {
+      say(`Spotted: ${await api.clusterSpot(row.call, row.freq_khz, row.mode)}`);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
   function say(text: string, isError = false) {
     notice = text;
     noticeIsError = isError;
@@ -1516,6 +1533,7 @@
                     onedit={(r) => (editRow = r)}
                     ondelete={(r) => deleteQso(r.id)}
                     ondeleteMany={(rs) => deleteQsos(rs.map((r) => r.id))}
+                    onspot={spotFromLog}
                     onupload={joined ? undefined : uploadRows}
                     uploadStatus={upload}
                     onuploadclose={() => (upload = null)}
