@@ -292,6 +292,9 @@ pub struct QsoRow<Q = Qso, R = QsoResult> {
     /// In the QRZ Logbook.
     #[serde(skip_serializing_if = "engine::is_false")]
     qrz_sent: bool,
+    /// Confirmed in the QRZ Logbook.
+    #[serde(skip_serializing_if = "engine::is_false")]
+    qrz_confirmed: bool,
 }
 
 /// What logging a contact changed: in a general log, usually just the new row
@@ -453,6 +456,7 @@ fn general_row(cty: &Cty, q: &Qso, new_dxcc: bool) -> QsoRow {
         confirmed: confirmed(q),
         clublog_sent: clublog::was_sent(q),
         qrz_sent: crate::qrz::was_sent(q),
+        qrz_confirmed: crate::confirm::qrz_confirmed(q),
         qtc: qtc_view(q),
         qso: q.clone(),
         result: QsoResult::default(),
@@ -490,6 +494,7 @@ fn rows<'a>(log: &'a OpenLog, cty: &Cty, results: &'a [QsoResult]) -> Vec<QsoRow
                 confirmed: confirmed(qso),
                 clublog_sent: clublog::was_sent(qso),
                 qrz_sent: crate::qrz::was_sent(qso),
+                qrz_confirmed: crate::confirm::qrz_confirmed(qso),
                 qtc: qtc_view(qso),
                 qso,
                 result,
@@ -1357,6 +1362,7 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
                 confirmed: confirmed(qso),
                 clublog_sent: clublog::was_sent(qso),
                 qrz_sent: crate::qrz::was_sent(qso),
+                qrz_confirmed: crate::confirm::qrz_confirmed(qso),
                 qtc: qtc_view(qso),
                 qso: qso.clone(),
                 result,
@@ -1485,6 +1491,7 @@ pub fn log_qso_inner(
                     confirmed: confirmed(&q),
                     clublog_sent: clublog::was_sent(&q),
                     qrz_sent: crate::qrz::was_sent(&q),
+                    qrz_confirmed: crate::confirm::qrz_confirmed(&q),
                     qtc: qtc_view(&q),
                     qso: q,
                     result: QsoResult::default(),
@@ -1629,6 +1636,7 @@ fn scored_changes(
             confirmed: confirmed(q),
             clublog_sent: clublog::was_sent(q),
             qrz_sent: crate::qrz::was_sent(q),
+            qrz_confirmed: crate::confirm::qrz_confirmed(q),
             qtc: qtc_view(q),
             qso: q.clone(),
             result: r.clone(),

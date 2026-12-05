@@ -9,6 +9,8 @@
   --label: #d39a4c;
   --accent: #ffa630;
   --ok: #5fd38a;
+  /* Confirmed (LoTW, Club Log, QRZ badges in the log). */
+  --cfm: #4da3ff;
   --bad: #ff5c4d;
   --warn: #f0d85a;
   --hover: #272a2f;
@@ -47,6 +49,7 @@
   --label: #9a5200;
   --accent: #b85c00;
   --ok: #1d7f43;
+  --cfm: #1f62c4;
   --bad: #c0392b;
   --warn: #866a00;
   --hover: #ddd6ca;

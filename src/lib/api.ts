@@ -241,6 +241,8 @@ export type QsoRow = Qso &
     clublog_sent: boolean;
     /** In the QRZ Logbook. */
     qrz_sent: boolean;
+    /** Confirmed in the QRZ Logbook. */
+    qrz_confirmed: boolean;
     /** Set for a QTC (WAE), which reports earlier contacts instead of being one. */
     qtc?: QtcView;
   };
@@ -271,6 +273,7 @@ const ROW_DEFAULTS = {
   confirmed: false,
   clublog_sent: false,
   qrz_sent: false,
+  qrz_confirmed: false,
 } as const;
 
 const RESULT_DEFAULTS: QsoResult = {

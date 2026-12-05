@@ -247,9 +247,25 @@
     const s = lotwState(r);
     return s === "cfm" ? "LoTW: confirmed" : s === "sent" ? "LoTW: uploaded, not confirmed yet" : "LoTW: not uploaded";
   }
-  /** For sorting the column: confirmed, then uploaded, then by Club Log and QRZ, then nothing. */
-  const onlineRank = (r: QsoRow) =>
-    ({ cfm: 8, sent: 4, "": 0 })[lotwState(r)] + (r.clublog_sent ? 2 : 0) + (r.qrz_sent ? 1 : 0);
+  /** Club Log has no confirmations of its own: it counts a QSL card or LoTW, as DXCC does. */
+  const clublogState = (r: QsoRow) =>
+    r.clublog_sent && (r.qsl_rcvd.toUpperCase() === "Y" || r.lotw_rcvd.toUpperCase() === "Y")
+      ? "cfm"
+      : r.clublog_sent
+        ? "sent"
+        : "";
+  function clublogTitle(r: QsoRow): string {
+    const s = clublogState(r);
+    return s === "cfm" ? "Club Log: sent, confirmed by card or LoTW" : s === "sent" ? "Club Log: sent, not confirmed yet" : "Club Log: not sent";
+  }
+  const qrzState = (r: QsoRow) => (r.qrz_confirmed ? "cfm" : r.qrz_sent ? "sent" : "");
+  function qrzTitle(r: QsoRow): string {
+    const s = qrzState(r);
+    return s === "cfm" ? "QRZ Logbook: confirmed" : s === "sent" ? "QRZ Logbook: in it, not confirmed yet" : "QRZ Logbook: not sent";
+  }
+  const RANK = { cfm: 2, sent: 1, "": 0 };
+  /** For sorting the column: by LoTW, then Club Log, then QRZ; confirmed before sent before nothing. */
+  const onlineRank = (r: QsoRow) => RANK[lotwState(r)] * 9 + RANK[clublogState(r)] * 3 + RANK[qrzState(r)];
 
   let timeLabel = $derived(zoneLabel() === "UTC" ? "UTC" : "Local");
   /** Where the contact was, as a frequency in kHz, or its band when the frequency isn't known. */
@@ -762,9 +778,9 @@
               </td>
               <td title={r.name}>{r.name}</td>
               <td class="online">
-                <span class="badge {lotwState(r)}" title={lotwTitle(r)}>L{lotwState(r) === "cfm" ? "✓" : ""}</span>
-                <span class="badge" class:sent={r.clublog_sent} title={r.clublog_sent ? "Club Log: sent" : "Club Log: not sent"}>C</span>
-                <span class="badge" class:sent={r.qrz_sent} title={r.qrz_sent ? "QRZ Logbook: in it" : "QRZ Logbook: not sent"}>Q</span>
+                <span class="badge {lotwState(r)}" title={lotwTitle(r)}>L</span>
+                <span class="badge {clublogState(r)}" title={clublogTitle(r)}>C</span>
+                <span class="badge {qrzState(r)}" title={qrzTitle(r)}>Q</span>
               </td>
               {#if showComment}<td class="muted" title={r.comment}>{r.comment}</td>{/if}
               {#if showOperator}<td class="mono">{operatorOf(r)}</td>{/if}
@@ -1185,7 +1201,7 @@
     color: var(--bg);
     font-weight: 600;
   }
-  /* LoTW and Club Log at a glance: dim when not sent, outlined when sent, filled when confirmed. */
+  /* LoTW, Club Log and QRZ at a glance: dim when not sent, outlined when sent, blue when confirmed. */
   .online {
     white-space: nowrap;
   }
@@ -1211,7 +1227,7 @@
   .badge.cfm {
     opacity: 1;
     color: var(--panel);
-    background: var(--ok);
-    border-color: var(--ok);
+    background: var(--cfm);
+    border-color: var(--cfm);
   }
 </style>

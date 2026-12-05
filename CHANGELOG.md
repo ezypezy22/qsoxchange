@@ -9,6 +9,10 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Changed
+
+- **The L, C and Q badges in the log turn blue when confirmed.** They're outlined while sent and not confirmed yet, and filled blue once confirmed: L by LoTW, Q by the QRZ Logbook, and C by a QSL card or LoTW (Club Log has no confirmations of its own, and counts those, as DXCC does). Before, only L showed a confirmation, and in green.
+
 ### Fixed
 
 - **The DXCC award window labels its "Any" column.** The column after the country, showing whether it's worked or confirmed on any band, had no heading, so its ticks looked like a band's. It's headed **Any**, with its count of confirmed countries, and set apart from the bands.

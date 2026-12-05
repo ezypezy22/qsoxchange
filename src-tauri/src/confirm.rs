@@ -35,7 +35,12 @@ pub struct MergeSummary {
 /// Whether a contact is confirmed by LoTW, a QSL card or QRZ Logbook.
 pub fn confirmed(q: &Qso) -> bool {
     let d = &q.details;
-    d.qsl_rcvd == "Y" || d.lotw_rcvd == "Y" || d.adif.get(QRZ_STATUS).is_some_and(|s| s == "C")
+    d.qsl_rcvd == "Y" || d.lotw_rcvd == "Y" || qrz_confirmed(q)
+}
+
+/// Whether the QRZ Logbook has confirmed a contact.
+pub fn qrz_confirmed(q: &Qso) -> bool {
+    q.details.adif.get(QRZ_STATUS).is_some_and(|s| s == "C")
 }
 
 /// Mark confirmed whatever `rec` confirms. Only ever sets a status to
