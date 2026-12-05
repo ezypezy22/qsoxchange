@@ -122,6 +122,9 @@
     });
   });
 
+  /** Countries confirmed on any band, for the mode shown: the Any column's count. */
+  let anyConfirmed = $derived(entities.filter((e) => cellOf(e, "") === 2).length);
+
   const CELL_TEXT = ["", "W", "✓"];
   const CELL_TITLE = ["not worked", "worked, not confirmed", "confirmed"];
   const short = (b: string) => b.replace(/m$/, "");
@@ -215,7 +218,10 @@
           <tr>
             <th class="pfx">Prefix</th>
             <th>Country</th>
-            <th></th>
+            <th class="band any" title="Any band: {anyConfirmed} confirmed">
+              <span>Any</span>
+              <small>{anyConfirmed}</small>
+            </th>
             {#each BANDS as b (b)}
               {@const c = bandCounts.get(b)!}
               <th class="band" class:sel={band === b} title="{b}: {c.confirmed} confirmed, {c.worked} worked">
@@ -231,7 +237,7 @@
             <tr>
               <td class="pfx mono">{e.prefix}</td>
               <td class="name" title="DXCC {e.dxcc} · {e.cont}">{e.name}</td>
-              <td class="cell c{all}" title={CELL_TITLE[all]}>{CELL_TEXT[all]}</td>
+              <td class="cell any c{all}" title="{e.name} on any band: {CELL_TITLE[all]}">{CELL_TEXT[all]}</td>
               {#each BANDS as b (b)}
                 {@const c = cellOf(e, b)}
                 <td class="cell c{c}" class:sel={band === b} title="{e.name} on {b}: {CELL_TITLE[c]}">{CELL_TEXT[c]}</td>
@@ -400,6 +406,16 @@
     font-size: 0.75rem;
     border: none;
     background: none;
+  }
+  th.band.any span {
+    display: block;
+    padding: 1px 4px;
+    font-size: 0.75rem;
+  }
+  /* Set apart from the bands it sums up. */
+  th.any,
+  td.any {
+    border-right: 1px solid var(--border);
   }
   th.band small {
     display: block;

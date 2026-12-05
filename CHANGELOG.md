@@ -9,6 +9,10 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Fixed
+
+- **The DXCC award window labels its "Any" column.** The column after the country, showing whether it's worked or confirmed on any band, had no heading, so its ticks looked like a band's. It's headed **Any**, with its count of confirmed countries, and set apart from the bands.
+
 ## [26.12.16] - 2026-12-05
 
 ### Fixed
