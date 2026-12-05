@@ -74,6 +74,7 @@
     heardStatus = null,
     onlookup,
     onsettings,
+    onspotbox,
     alertSpotted = true,
     entryCall = "",
     onrotator,
@@ -122,6 +123,7 @@
     onlookup?: (spot: Spot) => void;
     /** Open the DX cluster settings, from its tile. */
     onsettings?: () => void;
+    onspotbox?: () => void;
     /** Mark your own callsign when it's spotted. */
     alertSpotted?: boolean;
     /** The callsign on the entry line, for the rotator to turn to. */
@@ -302,6 +304,37 @@
   }
   // A popped-out window shows its own panel whatever was hidden from the column.
   let tiles = $derived(order.filter((t) => available(t) && (only || !off.includes(t))));
+
+  // ---- Double-click a tile's title: it fills the column; double-click again and it opens in a window of its own. ----
+  /** The tile filling the column, the others kept (out of sight) so a map's view or a chat's connection isn't lost. */
+  let expanded = $state<TileId | null>(null);
+  /** The tiles that can open in a window of their own. */
+  const POPPABLE: TileId[] = ["dxcc", "bands", "info", "conditions", "map", "cluster", "dxped", "chat"];
+  // Gone from the column (hidden, popped out, another log): nothing to be expanded.
+  $effect(() => {
+    if (expanded && !tiles.includes(expanded)) expanded = null;
+  });
+
+  function headerDblclick(e: MouseEvent) {
+    if (only) return;
+    const target = e.target as HTMLElement;
+    if (!target.closest("h3") || target.closest("button, input, select, a, label")) return;
+    const id = target.closest<HTMLElement>("[data-tile]")?.dataset.tile as TileId | undefined;
+    if (!id) return;
+    if (expanded !== id) {
+      expanded = id;
+      return;
+    }
+    // The second double-click: out into a window, for the tiles that can be; the rest just shrink back.
+    expanded = null;
+    if (POPPABLE.includes(id)) onpopout?.(id as PanelId);
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !expanded || e.defaultPrevented) return;
+    if ((e.target as HTMLElement | null)?.closest("input, textarea, select")) return;
+    expanded = null;
+  }
   /** The hidden tiles that would be here otherwise: what can be brought back. */
   let restorable = $derived(only ? [] : order.filter((t) => available(t) && off.includes(t)));
 
@@ -327,7 +360,7 @@
 
   /** Drag tile `id` up or down the column; a line shows where it will go. */
   function startDrag(e: PointerEvent, id: TileId) {
-    if (only || e.button !== 0 || !column) return;
+    if (only || expanded || e.button !== 0 || !column) return;
     e.preventDefault();
     e.stopPropagation();
     const col = column;
@@ -437,7 +470,7 @@
       qsos={view.qsos}
       {general}
       locator={view.setup.station.locator}
-      fill={!!only}
+      fill={!!only || expanded === "map"}
       call={stationCall}
       {ownSpots}
       {heard}
@@ -455,6 +488,7 @@
       {onspot}
       {onlookup}
       {onsettings}
+      onspotbox={only ? undefined : onspotbox}
       {alertSpotted}
       myCall={stationCall}
       onpopout={pop("cluster")}
@@ -560,14 +594,18 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<aside class:alone={!!only} class:moving={!!dragging} bind:this={column} onpointerdown={grab}>
+<svelte:window {onkeydown} />
+
+<aside class:alone={!!only} class:focus={!!expanded} class:moving={!!dragging} bind:this={column} onpointerdown={grab} ondblclick={headerDblclick}>
   {#each tiles as id (id)}
-    <div class="tile" class:dragged={dragging === id} data-tile={id}>
-      {#if !only}
+    <div class="tile" class:dragged={dragging === id} class:expanded={expanded === id} data-tile={id}>
+      {#if !only && expanded === id}
+        <button class="back" onclick={() => (expanded = null)} title="Back to the column (Esc)">⤡ Back</button>
+      {:else if !only && !expanded}
         <button
           class="grip"
           aria-label="Move this panel: drag it up or down"
-          title="Drag to move"
+          title="Drag to move; double-click the title to fill the column, and again for a window of its own"
           tabindex="-1"
           onpointerdown={(e) => startDrag(e, id)}
         ></button>
@@ -582,7 +620,7 @@
     </div>
   {/each}
   {#if dragging}<div class="drop" style:top="{dropY}px" aria-hidden="true"></div>{/if}
-  {#if restorable.length}
+  {#if restorable.length && !expanded}
     <div class="hidden-tiles">
       <span class="muted">Hidden:</span>
       {#each restorable as id (id)}
@@ -631,6 +669,40 @@
   }
   .tile {
     position: relative;
+  }
+  /* One tile filling the column: the rest are out of sight, not gone. */
+  aside.focus > .tile:not(.expanded) {
+    display: none;
+  }
+  aside.focus > .tile.expanded {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  aside.focus > .tile.expanded > :global(section) {
+    flex: 1;
+    min-height: 0;
+  }
+  aside.focus :global(ul) {
+    max-height: none;
+  }
+  .back {
+    all: unset;
+    position: absolute;
+    top: -2px;
+    right: 10px;
+    z-index: 2;
+    box-sizing: border-box;
+    height: 16px;
+    padding: 0 8px;
+    line-height: 14px;
+    font-size: 0.65rem;
+    color: var(--accent);
+    border-radius: 5px;
+    background: var(--panel);
+    border: 1px solid var(--accent);
+    cursor: pointer;
   }
   /* A handle on each tile's top edge, shown on hover, as on the main column's panels. */
   .grip {

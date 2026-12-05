@@ -79,6 +79,7 @@
   import { rotator, togglePath, turnToCall, watchRotator } from "$lib/rotator.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
   import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
+  import SpotDialog from "$lib/components/SpotDialog.svelte";
   import CabrilloDialog from "$lib/components/CabrilloDialog.svelte";
   import AboutDialog from "$lib/components/AboutDialog.svelte";
   import WelcomeWizard from "$lib/components/WelcomeWizard.svelte";
@@ -211,6 +212,11 @@
 
   /** The station being looked up, from a right-click on a spot. */
   let lookupSpot = $state<Spot | null>(null);
+  /** The box to spot a station by typing it: started from the call on the entry line and the radio's frequency. */
+  let spotBox = $state<{ call: string; freq: number | null } | null>(null);
+  function openSpotBox() {
+    spotBox = { call: typedCall.trim().toUpperCase(), freq: rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null };
+  }
   /** The QTC window (WAE) is open. */
   let qtcDialog = $state(false);
   /** The windows for sharing this computer's log, and for joining another's. */
@@ -1577,6 +1583,7 @@
           place={check?.place ?? null}
           onlookup={(s) => (lookupSpot = s)}
           onsettings={() => openSettings("cluster")}
+          onspotbox={openSpotBox}
           alertSpotted={settings?.cluster.alert_spotted ?? true}
           {ownSpots}
           {heard}
@@ -1846,6 +1853,23 @@
     onconnect={connectRotator}
     onclose={() => {
       rotatorDialog = false;
+      refocus();
+    }}
+  />
+{/if}
+
+{#if spotBox}
+  <SpotDialog
+    call={spotBox.call}
+    freqKhz={spotBox.freq}
+    connected={clusterStatus.connected}
+    onsent={(line) => {
+      spotBox = null;
+      say(`Spotted: ${line}`);
+      refocus();
+    }}
+    onclose={() => {
+      spotBox = null;
       refocus();
     }}
   />

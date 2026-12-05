@@ -175,30 +175,35 @@
           </button>
         </div>
       {/if}
-      <form class="buttons" onsubmit={typedTurn}>
-        <input bind:value={typed} placeholder="Heading" inputmode="numeric" aria-label="Heading to turn to" />
-        <button type="button" class="spin" class:on={rotatorPrefs.spin === "ccw"} aria-pressed={rotatorPrefs.spin === "ccw"} onclick={() => spin("ccw")} title="180° turns anticlockwise (click again to let it go either way)">↺</button>
-        <button type="button" class="spin" class:on={rotatorPrefs.spin === "cw"} aria-pressed={rotatorPrefs.spin === "cw"} onclick={() => spin("cw")} title="180° turns clockwise (click again to let it go either way)">↻</button>
-        <button
-          type="button"
-          onclick={turnAround}
-          disabled={status.azimuth == null && status.target == null}
-          title={roundTitle}>180°</button
-        >
-        <button class="stop" type="button" onclick={stopRotator} title="Stop turning">Stop</button>
-      </form>
-      {#if rotatorPrefs.presets.length || sunUp}
-        <div class="buttons presets">
-          {#each rotatorPrefs.presets as p, i (i)}
-            <button type="button" onclick={() => turnTo(p.az, p.label)} title="Turn to {p.label}, {degText(p.az)}">{p.label}</button>
-          {/each}
-          {#if sunUp && sun}
-            <button type="button" class="sunbtn" onclick={() => turnTo(Math.round(sun.azimuth), "the sun")} title="Turn to the sun: {degText(sun.azimuth)}, {Math.round(sun.elevation)}° up">☀ {degText(sun.azimuth)}</button>
-          {/if}
+      <form class="turn" onsubmit={typedTurn}>
+        <div class="line">
+          <input bind:value={typed} placeholder="Heading" inputmode="numeric" aria-label="Heading to turn to" />
+          <button class="stop" type="button" onclick={stopRotator} title="Stop turning">Stop</button>
         </div>
-      {/if}
+        <div class="seg" role="group" aria-label="Turn round">
+          <button type="button" class:on={rotatorPrefs.spin === "ccw"} aria-pressed={rotatorPrefs.spin === "ccw"} onclick={() => spin("ccw")} title="180° turns anticlockwise (click again to let it go either way)">↺</button>
+          <button
+            type="button"
+            class="round"
+            onclick={turnAround}
+            disabled={status.azimuth == null && status.target == null}
+            title={roundTitle}>180°</button
+          >
+          <button type="button" class:on={rotatorPrefs.spin === "cw"} aria-pressed={rotatorPrefs.spin === "cw"} onclick={() => spin("cw")} title="180° turns clockwise (click again to let it go either way)">↻</button>
+        </div>
+      </form>
     </div>
   </div>
+  {#if rotatorPrefs.presets.length || sunUp}
+    <div class="chips">
+      {#each rotatorPrefs.presets as p, i (i)}
+        <button type="button" onclick={() => turnTo(p.az, p.label)} title="Turn to {p.label}, {degText(p.az)}">{p.label}</button>
+      {/each}
+      {#if sunUp && sun}
+        <button type="button" class="sunbtn" onclick={() => turnTo(Math.round(sun.azimuth), "the sun")} title="Turn to the sun: {degText(sun.azimuth)}, {Math.round(sun.elevation)}° up">☀ {degText(sun.azimuth)}</button>
+      {/if}
+    </div>
+  {/if}
   {#if noHome}
     <p class="bad small">Set your grid square in the log setup to turn to stations.</p>
   {:else if status.error}
@@ -326,31 +331,83 @@
   .readout.dim {
     color: var(--muted);
   }
+  /* SP and LP: two buttons of one width. */
   .buttons {
     display: flex;
-    flex-wrap: wrap;
     gap: 6px;
   }
-  .buttons button.spin {
-    padding-inline: 8px;
-  }
-  .buttons button.spin.on,
-  .buttons button.sunbtn {
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 600;
-  }
-  .buttons.presets button {
-    padding-inline: 8px;
+  .buttons > button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: 4px;
+    white-space: nowrap;
   }
   .buttons button.aimed {
     border-color: var(--accent);
     color: var(--accent);
     font-weight: 600;
   }
-  .buttons input {
-    width: 5.5em;
+  /* The typed heading, with Stop beside it, and the turn-round buttons joined under them. */
+  .turn {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .line {
+    display: flex;
+    gap: 6px;
+  }
+  .line input {
+    flex: 1 1 0;
+    width: auto;
     min-width: 0;
+  }
+  .line .stop {
+    flex: none;
+  }
+  .seg {
+    display: flex;
+  }
+  .seg button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: 4px;
+    border-radius: 0;
+  }
+  .seg button + button {
+    margin-left: -1px;
+  }
+  .seg button:first-child {
+    border-top-left-radius: var(--radius);
+    border-bottom-left-radius: var(--radius);
+  }
+  .seg button:last-child {
+    border-top-right-radius: var(--radius);
+    border-bottom-right-radius: var(--radius);
+  }
+  .seg .round {
+    flex: 2 1 0;
+  }
+  .seg button.on {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+    position: relative;
+  }
+  /* Presets and the sun: a row of their own, the width of the tile. */
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .chips button {
+    padding-inline: 8px;
+  }
+  .chips button.sunbtn {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
   }
   p {
     margin: 0;

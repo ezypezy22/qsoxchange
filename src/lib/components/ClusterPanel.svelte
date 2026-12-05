@@ -12,6 +12,7 @@
     onspot,
     onlookup,
     onsettings,
+    onspotbox,
     myCall = "",
     alertSpotted = true,
     onpopout,
@@ -26,6 +27,8 @@
     onlookup?: (spot: Spot) => void;
     /** Open the DX cluster settings: the login, and the band and mode filters. */
     onsettings?: () => void;
+    /** Open the box to spot a station by typing its call, frequency and comment; none in a window of its own. */
+    onspotbox?: () => void;
     /** Your own callsign: when it's spotted, its row is marked here. */
     myCall?: string;
     alertSpotted?: boolean;
@@ -159,6 +162,9 @@
       <span class="count" title={query ? "Spots matching the search" : "Needed spots in this time frame"}
         >{shown.length}{shown.length === MAX_SHOWN ? "+" : ""}</span
       >
+    {/if}
+    {#if onspotbox}
+      <button class="cog spotbox" onclick={onspotbox} title="Spot a station: type its call, frequency and a comment" aria-label="Spot a station">Spot…</button>
     {/if}
     <button
       class="cog"
@@ -331,6 +337,13 @@
   .cog:focus-visible {
     color: var(--accent);
     background: var(--hover);
+  }
+  /* A word, not an icon: wider than the others. */
+  .cog.spotbox {
+    width: auto;
+    padding: 0 6px;
+    font-size: 0.75rem;
+    border: 1px solid var(--border);
   }
   /* Your own callsign, spotted: red, and flashing while it's fresh. */
   .mine {

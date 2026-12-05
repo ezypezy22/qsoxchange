@@ -11,6 +11,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Added
 
+- **Double-click a panel's title to fill the side column**, and double-click it again to open it in a window of its own. The other panels are kept, just out of sight. **⤡ Back** (or Esc) returns it to the column without opening a window; a panel that can't open as a window (Rotator, the contest panels) shrinks back instead.
+- **Spot a station by typing it.** **Spot…** in the DX cluster tile opens a box for a callsign, a frequency (in kHz, or MHz: 14195 or 14.195) and a comment of up to 30 characters, starting from the call on the entry line and the radio's frequency. It shows the band and the line the cluster will get, and a second click sends it.
 - **Spot a station from the log.** Right-click a contact and choose **Spot … on the cluster…**: the first click asks (with the frequency, the mode and, for an older contact, when it was worked), and the second posts it to the DX cluster, with the mode as the comment. Needs the cluster connected and a frequency on the contact.
 - **Hide a panel.** Point at a panel in the side column and a small **✕** shows on its top edge, at the right: it hides the panel. The hidden ones are listed at the foot of the column (**＋ DX cluster**, and so on) to bring them back, and **Reset layout** brings back all. Kept on this computer.
 - **A mode filter in the DXCC award window.** **Any mode** beside the band filter narrows the country table, the marks and numbers by band, and the Over time chart to one mode in your log (FT8, SSB, RTTY…), within the Mixed, Phone, CW or Data box chosen. The award progress and totals stay by those four boxes.
@@ -19,6 +21,10 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   - **Presets**: buttons you name and give a heading, for a direction you often want or where to park.
   - **The sun**: a marker on the compass at its bearing while it's up, and a **☀** button that turns the antenna to it.
   - **↺ and ↻ by the 180° button** make it turn anticlockwise or clockwise. They use the rotator's **travel** (0 to 360° unless you set otherwise, such as 0 to 450° for one that overlaps north), and a turn that would go past either end isn't sent.
+
+### Changed
+
+- **The Rotator tile is tidier.** The typed heading and Stop share a row, ↺ | 180° | ↻ are one joined group, SP and LP are two equal buttons, and the presets and the sun button have a row of their own under the compass.
 
 ### Fixed
 
