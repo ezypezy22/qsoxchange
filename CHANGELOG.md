@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.15] - 2026-12-05
+
 ### Added
 
 - **Double-click a panel's title to fill the side column**, and double-click it again to open it in a window of its own. The other panels are kept, just out of sight. **⤡ Back** (or Esc) returns it to the column without opening a window; a panel that can't open as a window (Rotator, the contest panels) shrinks back instead.
