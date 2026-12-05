@@ -23,6 +23,8 @@
   let entities = $state<DxccEntity[]>([]);
   let loadError = $state("");
   let mode = $state<ModeKey>("all");
+  /** One mode within the box chosen (FT8, say, under Data): "" for any. */
+  let specific = $state("");
   let band = $state("");
   let show = $state<"all" | "unconfirmed" | "unworked">("all");
   let search = $state("");
@@ -41,9 +43,9 @@
   const confirmedForDxcc = (r: QsoRow) =>
     r.lotw_rcvd.toUpperCase() === "Y" || r.qsl_rcvd.toUpperCase() === "Y" || (countQrz && r.confirmed);
 
-  /** For each mode: each country's best (worked or confirmed), overall and by band. */
+  /** For each mode class and each mode in the log ("m:FT8"): each country's best (worked or confirmed), overall and by band. */
   let tally = $derived.by(() => {
-    const t = new Map<ModeKey, { any: Map<number, Cell>; bands: Map<string, Cell> }>();
+    const t = new Map<string, { any: Map<number, Cell>; bands: Map<string, Cell> }>();
     for (const m of MODES) t.set(m.key, { any: new Map(), bands: new Map() });
     const raise = <K,>(map: Map<K, Cell>, k: K, c: Cell) => {
       if ((map.get(k) ?? 0) < c) map.set(k, c);
@@ -51,8 +53,9 @@
     for (const r of qsos) {
       if (r.dxcc == null || r.qtc) continue;
       const c: Cell = confirmedForDxcc(r) ? 2 : 1;
-      for (const key of ["all", modeClass(r.mode)] as ModeKey[]) {
-        const m = t.get(key)!;
+      for (const key of ["all", modeClass(r.mode), `m:${r.mode.toUpperCase()}`]) {
+        let m = t.get(key);
+        if (!m) t.set(key, (m = { any: new Map(), bands: new Map() }));
         raise(m.any, r.dxcc, c);
         if (BANDS.includes(r.band)) raise(m.bands, `${r.dxcc}|${r.band}`, c);
       }
@@ -62,8 +65,8 @@
 
   let current = $derived(new Set(entities.map((e) => e.dxcc)));
   /** Worked and confirmed current entities, in a mode, overall or on a band. */
-  function counts(key: ModeKey, onBand = "") {
-    const m = tally.get(key)!;
+  function counts(key: string, onBand = "") {
+    const m = tally.get(key) ?? { any: new Map<number, Cell>(), bands: new Map<string, Cell>() };
     let worked = 0;
     let confirmed = 0;
     for (const e of entities) {
@@ -76,7 +79,19 @@
 
   let total = $derived(entities.length);
   let modeCounts = $derived(new Map(MODES.map((m) => [m.key, counts(m.key)])));
-  let bandCounts = $derived(new Map(BANDS.map((b) => [b, counts(mode, b)])));
+  /** What the table shows: the box chosen, or one mode within it. */
+  let key = $derived(specific ? `m:${specific}` : mode);
+  /** The modes in the log that count for the box chosen, the commonest first. */
+  let modeChoices = $derived.by(() => {
+    const n = new Map<string, number>();
+    for (const r of qsos) {
+      if (r.dxcc == null || r.qtc) continue;
+      const m = r.mode.toUpperCase();
+      if (mode === "all" || modeClass(m) === mode) n.set(m, (n.get(m) ?? 0) + 1);
+    }
+    return [...n].sort((a, b) => b[1] - a[1]).map(([m]) => m);
+  });
+  let bandCounts = $derived(new Map(BANDS.map((b) => [b, counts(key, b)])));
   let mixedBands = $derived(new Map(BANDS.map((b) => [b, counts("all", b)])));
   /** DXCC Challenge: confirmed countries on each band, 160 to 6 metres, added up. */
   let challenge = $derived(BANDS.reduce((n, b) => n + mixedBands.get(b)!.confirmed, 0));
@@ -94,7 +109,7 @@
   });
 
   const cellOf = (e: DxccEntity, b: string): Cell => {
-    const m = tally.get(mode)!;
+    const m = tally.get(key) ?? { any: new Map<number, Cell>(), bands: new Map<string, Cell>() };
     return b ? (m.bands.get(`${e.dxcc}|${b}`) ?? 0) : (m.any.get(e.dxcc) ?? 0);
   };
 
@@ -121,7 +136,10 @@
     <div class="modes" role="tablist">
       {#each MODES as m (m.key)}
         {@const c = modeCounts.get(m.key)!}
-        <button role="tab" aria-selected={mode === m.key} class:on={mode === m.key} onclick={() => (mode = m.key)}>
+        <button role="tab" aria-selected={mode === m.key} class:on={mode === m.key} onclick={() => {
+            mode = m.key;
+            specific = "";
+          }}>
           <span class="mname">{m.name}</span>
           <span class="mnum"><b>{c.confirmed}</b> / {c.worked}</span>
         </button>
@@ -168,9 +186,9 @@
       <DxccTimeline
         {qsos}
         {current}
-        counts={(r) => mode === "all" || modeClass(r.mode) === mode}
+        counts={(r) => (mode === "all" || modeClass(r.mode) === mode) && (!specific || r.mode.toUpperCase() === specific)}
         confirmedOf={confirmedForDxcc}
-        label={MODES.find((m) => m.key === mode)!.name}
+        label={specific || MODES.find((m) => m.key === mode)!.name}
       />
     {:else}
     <div class="filters">
@@ -179,6 +197,10 @@
         <option value="all">All countries</option>
         <option value="unconfirmed">Not confirmed</option>
         <option value="unworked">Not worked</option>
+      </select>
+      <select bind:value={specific} aria-label="Which mode">
+        <option value="">Any mode</option>
+        {#each modeChoices as m (m)}<option value={m}>{m}</option>{/each}
       </select>
       <select bind:value={band} aria-label="On which band">
         <option value="">Any band</option>

@@ -2186,6 +2186,13 @@ pub fn rotator_turn(state: State<AppState>, azimuth: f64) -> CmdResult<()> {
     Ok(state.rotator.turn(azimuth)?)
 }
 
+/// Turn the antenna to exactly `azimuth` as the controller counts it (below 0 or past 360 included), for a turn
+/// that has to go clockwise or anticlockwise.
+#[tauri::command]
+pub fn rotator_turn_exact(state: State<AppState>, azimuth: f64) -> CmdResult<()> {
+    Ok(state.rotator.turn_exact(azimuth)?)
+}
+
 /// Stop the rotator where it is.
 #[tauri::command]
 pub fn rotator_stop(state: State<AppState>) -> CmdResult<()> {

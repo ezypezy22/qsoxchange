@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import Modal from "./Modal.svelte";
   import { api, errorText, type RigModel, type RotatorConfig, type RotatorKind, type RotatorStatus, type SerialPort } from "$lib/api";
-  import { degText } from "$lib/rotator.svelte";
+  import { degText, rotatorPrefs } from "$lib/rotator.svelte";
 
   let {
     initial,
@@ -54,6 +54,11 @@
   $effect(() => {
     if (config.kind === "hamlib") untrack(loadHamlib);
   });
+
+  const MAX_PRESETS = 8;
+  function addPreset() {
+    if (rotatorPrefs.presets.length < MAX_PRESETS) rotatorPrefs.presets.push({ label: "New", az: 0 });
+  }
 
   function kindChanged() {
     if (defaultPorts[config.kind]) config.port = defaultPorts[config.kind];
@@ -167,6 +172,37 @@
         </p>
       {/if}
     {/if}
+    <h4>On the Rotator tile</h4>
+    <div class="row" style="grid-template-columns: repeat(3, 1fr)">
+      <label>
+        Beamwidth (°)
+        <input type="number" min="0" max="180" step="5" bind:value={rotatorPrefs.beamwidth} />
+      </label>
+      <label>
+        Travel from (°)
+        <input type="number" step="10" bind:value={rotatorPrefs.travel.min} />
+      </label>
+      <label>
+        to (°)
+        <input type="number" step="10" bind:value={rotatorPrefs.travel.max} />
+      </label>
+    </div>
+    <p class="hint">
+      Beamwidth is the width of the antenna's main lobe, drawn as a wedge on the compass (0 for just the needle). Travel
+      is how far the rotator turns, as its controller counts: 0 to 360, or 0 to 450 if it overlaps north (-180 to 180 for
+      some with a south stop). The ↻ and ↺ switches by 180° use it: a 180° turn that would go past either end isn't sent.
+    </p>
+    <div class="presets">
+      {#each rotatorPrefs.presets as p, i (i)}
+        <div class="preset">
+          <input class="name" bind:value={p.label} maxlength="10" placeholder="Name" aria-label="Preset name" />
+          <input class="deg" type="number" min="0" max="360" bind:value={p.az} aria-label="Preset heading" />°
+          <button type="button" onclick={() => rotatorPrefs.presets.splice(i, 1)} aria-label="Remove {p.label}">✕</button>
+        </div>
+      {/each}
+      <button type="button" onclick={addPreset} disabled={rotatorPrefs.presets.length >= MAX_PRESETS}>Add preset</button>
+      <span class="muted">Presets are buttons on the tile that turn to a heading: a direction you often want, or where to park.</span>
+    </div>
     <p class="status">
       Status:
       {#if status.connected && status.azimuth != null}
@@ -217,6 +253,30 @@
   }
   .refresh {
     justify-self: start;
+  }
+  h4 {
+    margin: 10px 0 2px;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--label);
+  }
+  .presets {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: flex-start;
+  }
+  .preset {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .preset .name {
+    width: 8em;
+  }
+  .preset .deg {
+    width: 5em;
   }
   .hint {
     font-size: 0.8rem;

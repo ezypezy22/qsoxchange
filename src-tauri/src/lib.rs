@@ -201,6 +201,7 @@ pub fn run() {
             commands::rotator_connect,
             commands::rotator_status,
             commands::rotator_turn,
+            commands::rotator_turn_exact,
             commands::rotator_stop,
             commands::flex_discover,
             commands::serial_ports,

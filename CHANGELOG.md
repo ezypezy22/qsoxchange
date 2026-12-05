@@ -9,6 +9,19 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **A mode filter in the DXCC award window.** **Any mode** beside the band filter narrows the country table, the marks and numbers by band, and the Over time chart to one mode in your log (FT8, SSB, RTTY…), within the Mixed, Phone, CW or Data box chosen. The award progress and totals stay by those four boxes.
+- **More on the Rotator tile.**
+  - The antenna's **beamwidth** is drawn as a wedge on the compass (set it in Rotator…, 0 for just the needle).
+  - **Presets**: buttons you name and give a heading, for a direction you often want or where to park.
+  - **The sun**: a marker on the compass at its bearing while it's up, and a **☀** button that turns the antenna to it.
+  - **↺ and ↻ by the 180° button** make it turn anticlockwise or clockwise. They use the rotator's **travel** (0 to 360° unless you set otherwise, such as 0 to 450° for one that overlaps north), and a turn that would go past either end isn't sent.
+
+### Fixed
+
+- **A band button's tooltip no longer says a prefix is "not worked".** With only `SV2` typed, it said "SV2 not worked, Greece confirmed"; it now gives the country alone until a station's call is typed.
+
 ## [26.12.14] - 2026-12-05
 
 ### Added

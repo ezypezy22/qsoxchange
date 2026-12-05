@@ -567,6 +567,8 @@ export interface RotatorStatus {
   connected: boolean;
   /** Where it points, degrees from north. */
   azimuth: number | null;
+  /** The same as the controller counts it: past 360 or below 0 where it can. */
+  raw_azimuth: number | null;
   elevation: number | null;
   /** Where it was last sent, until it gets there or is stopped. */
   target: number | null;
@@ -1141,6 +1143,8 @@ export const api = {
   rotatorStatus: () => invoke<RotatorStatus>("rotator_status"),
   /** Turn the antenna to `azimuth`, degrees from north. */
   rotatorTurn: (azimuth: number) => invoke<void>("rotator_turn", { azimuth }),
+  /** To exactly this number as the controller counts it (below 0 or past 360 too): no wrapping, no second try. */
+  rotatorTurnExact: (azimuth: number) => invoke<void>("rotator_turn_exact", { azimuth }),
   rotatorStop: () => invoke<void>("rotator_stop"),
   appVersion: () => invoke<string>("app_version"),
   scpStatus: () => invoke<ScpStatus>("scp_status"),

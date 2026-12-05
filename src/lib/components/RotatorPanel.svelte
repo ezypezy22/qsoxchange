@@ -3,7 +3,8 @@
   import type { Place } from "$lib/api";
   import { compass } from "$lib/geo";
   import { locatorToLatLon } from "$lib/contestinfo";
-  import { aimedAt, degText, headingsTo, rotator, stopRotator, turnAround, turnTo } from "$lib/rotator.svelte";
+  import { aimedAt, degText, headingsTo, rotator, rotatorPrefs, stopRotator, turnAround, turnTo } from "$lib/rotator.svelte";
+  import { sunPosition } from "$lib/sun";
 
   let {
     call = "",
@@ -41,6 +42,35 @@
   let C_ = $derived(call.trim().toUpperCase());
 
   let typed = $state("");
+
+  // The sun, from the station's grid square: where it is now, refreshed twice a minute.
+  let clock = $state(Date.now());
+  $effect(() => {
+    const t = setInterval(() => (clock = Date.now()), 30_000);
+    return () => clearInterval(t);
+  });
+  let homeAt = $derived(locatorToLatLon(rotator.home));
+  let sun = $derived(homeAt ? sunPosition(homeAt.lat, homeAt.lon, new Date(clock)) : null);
+  let sunUp = $derived(!!sun && sun.elevation > 0);
+
+  /** The antenna's lobe as a wedge pointing north, turned with the needle. */
+  let lobe = $derived.by(() => {
+    const width = rotatorPrefs.beamwidth;
+    if (!(width > 0)) return "";
+    const half = Math.min(width, 359) / 2;
+    const a = at(-half, 50);
+    const b = at(half, 50);
+    return `M${C},${C} L${a.x},${a.y} A50,50 0 ${width > 180 ? 1 : 0} 1 ${b.x},${b.y} Z`;
+  });
+
+  const spin = (way: "cw" | "ccw") => (rotatorPrefs.spin = rotatorPrefs.spin === way ? "auto" : way);
+  let roundTitle = $derived(
+    rotatorPrefs.spin === "cw"
+      ? "Turn round, 180° clockwise (↻ is on)"
+      : rotatorPrefs.spin === "ccw"
+        ? "Turn round, 180° anticlockwise (↺ is on)"
+        : "Turn round, 180° from where it's pointing, whichever way its numbers lead (↻ or ↺ to choose the way)",
+  );
 
   function typedTurn(e: SubmitEvent) {
     e.preventDefault();
@@ -99,6 +129,16 @@
         {@const t = at(status.target, 52)}
         <line x1={C} y1={C} x2={t.x} y2={t.y} class="target" />
       {/if}
+      {#if sunUp && sun}
+        {@const p = at(sun.azimuth, 47)}
+        <g class="sun">
+          <circle cx={p.x} cy={p.y} r="3.8" />
+          <title>Sun {degText(sun.azimuth)}, {Math.round(sun.elevation)}° up</title>
+        </g>
+      {/if}
+      {#if status.azimuth != null && lobe}
+        <g class="needle lobe" style:transform="rotate({needle ?? status.azimuth}deg)"><path d={lobe} /></g>
+      {/if}
       {#if status.azimuth != null}
         <g class="needle" style:transform="rotate({needle ?? status.azimuth}deg)">
           <polygon points="{C},{C - 50} {C - 4},{C} {C + 4},{C}" />
@@ -137,14 +177,26 @@
       {/if}
       <form class="buttons" onsubmit={typedTurn}>
         <input bind:value={typed} placeholder="Heading" inputmode="numeric" aria-label="Heading to turn to" />
+        <button type="button" class="spin" class:on={rotatorPrefs.spin === "ccw"} aria-pressed={rotatorPrefs.spin === "ccw"} onclick={() => spin("ccw")} title="180° turns anticlockwise (click again to let it go either way)">↺</button>
+        <button type="button" class="spin" class:on={rotatorPrefs.spin === "cw"} aria-pressed={rotatorPrefs.spin === "cw"} onclick={() => spin("cw")} title="180° turns clockwise (click again to let it go either way)">↻</button>
         <button
           type="button"
           onclick={turnAround}
           disabled={status.azimuth == null && status.target == null}
-          title="Turn round, 180° from where it's pointing (short path to long, and back)">180°</button
+          title={roundTitle}>180°</button
         >
         <button class="stop" type="button" onclick={stopRotator} title="Stop turning">Stop</button>
       </form>
+      {#if rotatorPrefs.presets.length || sunUp}
+        <div class="buttons presets">
+          {#each rotatorPrefs.presets as p, i (i)}
+            <button type="button" onclick={() => turnTo(p.az, p.label)} title="Turn to {p.label}, {degText(p.az)}">{p.label}</button>
+          {/each}
+          {#if sunUp && sun}
+            <button type="button" class="sunbtn" onclick={() => turnTo(Math.round(sun.azimuth), "the sun")} title="Turn to the sun: {degText(sun.azimuth)}, {Math.round(sun.elevation)}° up">☀ {degText(sun.azimuth)}</button>
+          {/if}
+        </div>
+      {/if}
     </div>
   </div>
   {#if noHome}
@@ -238,6 +290,18 @@
   .needle .tail {
     fill: var(--muted);
   }
+  .lobe path {
+    fill: var(--accent);
+    fill-opacity: 0.18;
+    stroke: var(--accent);
+    stroke-opacity: 0.5;
+    stroke-width: 0.6;
+  }
+  .sun circle {
+    fill: #f2b705;
+    stroke: rgb(255 255 255 / 0.55);
+    stroke-width: 0.8;
+  }
   .hub {
     fill: var(--fg);
   }
@@ -264,7 +328,20 @@
   }
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
+  }
+  .buttons button.spin {
+    padding-inline: 8px;
+  }
+  .buttons button.spin.on,
+  .buttons button.sunbtn {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .buttons.presets button {
+    padding-inline: 8px;
   }
   .buttons button.aimed {
     border-color: var(--accent);

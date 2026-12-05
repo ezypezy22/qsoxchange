@@ -2,8 +2,60 @@
 // and turning it to a heading, a callsign or a grid square.
 import { listen } from "@tauri-apps/api/event";
 import { api, errorText, ROTATOR_STATUS_EVENT, type RotatorStatus } from "$lib/api";
+import { turnRound, type Spin, type Travel } from "$lib/rotatorturn";
 import { locatorToLatLon } from "$lib/contestinfo";
 import { compass, path, type LatLon } from "$lib/geo";
+
+/** What the Rotator tile shows and does, kept on this computer. */
+export interface RotatorPrefs {
+  /** The width of the antenna's main lobe, drawn on the compass; 0 draws just the needle. */
+  beamwidth: number;
+  /** Buttons that turn to a heading you've set: a direction you often want, or where to park. */
+  presets: { label: string; az: number }[];
+  /** Which way the 180° button turns it. */
+  spin: Spin;
+  /** How far the rotator turns, as its controller counts it. */
+  travel: Travel;
+}
+
+const PREFS_KEY = "qsox-rotator";
+const DEFAULT_PREFS: RotatorPrefs = { beamwidth: 60, presets: [], spin: "auto", travel: { min: 0, max: 360 } };
+
+function loadPrefs(): RotatorPrefs {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null");
+    if (saved && typeof saved === "object") {
+      const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+      return {
+        beamwidth: Math.min(180, Math.max(0, num(saved.beamwidth, DEFAULT_PREFS.beamwidth))),
+        presets: Array.isArray(saved.presets)
+          ? saved.presets
+              .filter((p: { label?: unknown; az?: unknown }) => typeof p?.label === "string" && typeof p?.az === "number")
+              .slice(0, 8)
+          : [],
+        spin: saved.spin === "cw" || saved.spin === "ccw" ? saved.spin : "auto",
+        travel: { min: num(saved.travel?.min, 0), max: num(saved.travel?.max, 360) },
+      };
+    }
+  } catch {
+    // Unreadable or unavailable: the defaults.
+  }
+  return structuredClone(DEFAULT_PREFS);
+}
+
+export const rotatorPrefs = $state<RotatorPrefs>(loadPrefs());
+
+// Saved whenever it changes, from the Rotator settings or the tile.
+$effect.root(() => {
+  $effect(() => {
+    const text = JSON.stringify(rotatorPrefs);
+    try {
+      localStorage.setItem(PREFS_KEY, text);
+    } catch {
+      // Not stored: it still applies until the window closes.
+    }
+  });
+});
 
 export const rotator = $state<{
   status: RotatorStatus;
@@ -16,7 +68,7 @@ export const rotator = $state<{
    * and what Alt+T toggles. None after turning to a heading. */
   aimed: { call: string; long: boolean } | null;
 }>({
-  status: { set_up: false, connected: false, azimuth: null, elevation: null, target: null, error: null },
+  status: { set_up: false, connected: false, azimuth: null, raw_azimuth: null, elevation: null, target: null, error: null },
   home: "",
   message: "",
   error: false,
@@ -74,6 +126,18 @@ export async function turnTo(az: number, what = "", aimed: { call: string; long:
   }
 }
 
+/** Turn to exactly `az` as the controller counts it, so it goes the one way round: for a clockwise or anticlockwise turn. */
+async function turnExact(az: number, what: string, aimed: { call: string; long: boolean } | null): Promise<string> {
+  const heading = ((az % 360) + 360) % 360;
+  rotator.aimed = aimed;
+  try {
+    await api.rotatorTurnExact(az);
+    return said(`Turning to ${degText(heading)} ${compass(heading)}${what ? ` (${what})` : ""}`);
+  } catch (e) {
+    return said(`Rotator: ${errorText(e)}`, true);
+  }
+}
+
 /** Turn to a station: the short path, or the long one. */
 export async function turnToCall(call: string, locator?: string | null, long = false): Promise<string> {
   if (!locatorToLatLon(rotator.home)) return said("Set your grid square in the log setup to turn to a station", true);
@@ -94,13 +158,20 @@ export function togglePath(call: string, locator?: string | null): Promise<strin
   return turnToCall(call, locator, aimedAt(call) === false);
 }
 
-/** Turn the antenna round: 180 degrees from where it's going (or pointing). */
+/** Turn the antenna round: 180 degrees from where it's going (or pointing), the way the 180° switch says. */
 export function turnAround(): Promise<string> {
   const s = rotator.status;
-  const from = s.target ?? s.azimuth;
+  const from = s.target ?? s.raw_azimuth ?? s.azimuth;
   if (from == null) return Promise.resolve(said("The rotator hasn't said where it's pointing yet", true));
   const a = rotator.aimed;
-  return turnTo(from + 180, "turned round", a ? { call: a.call, long: !a.long } : null);
+  const aimed = a ? { call: a.call, long: !a.long } : null;
+  // An emptied box in the settings is not a number: the usual 0 to 360 stands in for it.
+  const { min, max } = rotatorPrefs.travel;
+  const t = turnRound(from, rotatorPrefs.spin, { min: Number.isFinite(min) ? min : 0, max: Number.isFinite(max) ? max : 360 });
+  if ("refused" in t) return Promise.resolve(said(t.refused, true));
+  const way = rotatorPrefs.spin === "cw" ? "clockwise" : rotatorPrefs.spin === "ccw" ? "anticlockwise" : "";
+  const what = way ? `180° ${way}` : "turned round";
+  return t.exact ? turnExact(t.az, what, aimed) : turnTo(t.az, what, aimed);
 }
 
 export async function stopRotator(): Promise<string> {

@@ -80,6 +80,9 @@ pub struct RotatorStatus {
     pub connected: bool,
     /// Where it points, degrees from north (0 to 360).
     pub azimuth: Option<f64>,
+    /// The same as the controller counts it: past 360 on a rotator that overlaps north, below 0 on one that
+    /// counts from -180. What a turn that must go one way round (clockwise or not) is worked out from.
+    pub raw_azimuth: Option<f64>,
     pub elevation: Option<f64>,
     /// Where it was last sent, until it gets there or is stopped.
     pub target: Option<f64>,
@@ -237,7 +240,7 @@ impl Rotctld {
         let az = self.line().await?.map_err(rprt_text)?;
         let el = self.line().await?.map_err(rprt_text)?;
         let az = az.parse::<f64>().map_err(|_| format!("Unexpected azimuth from rotctld: {az}"))?;
-        Ok((normalize(az), el.parse().unwrap_or(0.0)))
+        Ok((az, el.parse().unwrap_or(0.0)))
     }
 
     async fn turn(&mut self, az: f64, el: f64) -> Result<(), String> {
@@ -247,6 +250,12 @@ impl Rotctld {
             Err(-1) if az > 180.0 => self.set(&format!("P {:.1} {el:.1}\n", az - 360.0)).await?.map_err(rprt_text),
             Err(code) => Err(rprt_text(code)),
         }
+    }
+
+    /// Turn to exactly `az` as the controller counts, which may be past 360 or below 0: no wrapping it into range
+    /// and no second try, so it goes the way round that was asked for, or says it can't.
+    async fn turn_exact(&mut self, az: f64, el: f64) -> Result<(), String> {
+        self.set(&format!("P {az:.1} {el:.1}\n")).await?.map_err(rprt_text)
     }
 
     async fn stop(&mut self) -> Result<(), String> {
@@ -331,7 +340,7 @@ impl PstRotator {
     }
 
     async fn turn(&self, az: f64) -> Result<(), String> {
-        self.send(&format!("<PST><AZIMUTH>{}</AZIMUTH></PST>", az.round() as i64 % 360)).await
+        self.send(&format!("<PST><AZIMUTH>{}</AZIMUTH></PST>", (az.round() as i64).rem_euclid(360))).await
     }
 
     async fn stop(&self) -> Result<(), String> {
@@ -384,6 +393,14 @@ impl Conn {
         }
     }
 
+    /// Like `turn`, but to exactly `az`, past 360 or below 0 included. PstRotator only has 0 to 360.
+    async fn turn_exact(&mut self, az: f64, el: f64) -> Result<(), String> {
+        match self {
+            Conn::Rotctld(c) => c.turn_exact(az, el).await,
+            Conn::Pst(c) => c.turn(normalize(az)).await,
+        }
+    }
+
     async fn stop(&mut self) -> Result<(), String> {
         match self {
             Conn::Rotctld(c) => c.stop().await,
@@ -394,6 +411,8 @@ impl Conn {
 
 enum Command {
     Turn(f64),
+    /// To exactly this number, as the controller counts (see `Rotctld::turn_exact`).
+    TurnExact(f64),
     Stop,
 }
 
@@ -440,6 +459,12 @@ async fn run(
                                     turned_at = Some(Instant::now());
                                     conn.turn(az, el).await
                                 }
+                                Command::TurnExact(az) => {
+                                    let el = shared.guard().elevation.unwrap_or(0.0);
+                                    update(&app, &shared, |s| s.target = Some(az));
+                                    turned_at = Some(Instant::now());
+                                    conn.turn_exact(az, el).await
+                                }
                                 Command::Stop => {
                                     update(&app, &shared, |s| s.target = None);
                                     turned_at = None;
@@ -466,7 +491,8 @@ async fn run(
                                 turned_at = None;
                             }
                             s.connected = true;
-                            s.azimuth = Some(az);
+                            s.azimuth = Some(normalize(az));
+                            s.raw_azimuth = Some(az);
                             s.elevation = Some(el);
                             s.error = None;
                         }),
@@ -474,6 +500,7 @@ async fn run(
                         Ok(None) => update(&app, &shared, |s| {
                             s.connected = false;
                             s.azimuth = None;
+                            s.raw_azimuth = None;
                             s.error = Some(format!(
                                 "PstRotator isn't answering on {}:{}: check it's running, with Setup › UDP Control on",
                                 cfg.host.trim(),
@@ -539,6 +566,15 @@ impl Rotator {
             return Err("That isn't a heading".into());
         }
         self.send(Command::Turn(normalize(azimuth)))
+    }
+
+    /// Turn to exactly `azimuth`, as the controller counts it (below 0 or past 360 if it can): the way round is the
+    /// one that number is, so a rotator that can't go there says so instead of taking the other way.
+    pub fn turn_exact(&self, azimuth: f64) -> Result<(), String> {
+        if !azimuth.is_finite() {
+            return Err("That isn't a heading".into());
+        }
+        self.send(Command::TurnExact(azimuth))
     }
 
     pub fn halt(&self) -> Result<(), String> {

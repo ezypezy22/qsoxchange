@@ -331,16 +331,22 @@
     const ct = countryNeed.get(`${b}|${c}`);
     return ct === "confirmed" ? "cc" : ct === "worked" ? "cw" : "";
   }
+  /** Whether what's typed is a station's call (SV2AOB), not just a prefix on the way to one (SV2): only then is "the call
+   * not worked" worth saying. A call is a prefix's digit followed by letters, in any part of a portable one. */
+  let wholeCall = $derived(callKey.split("/").some((part) => /\d[A-Z]+$/.test(part)));
   /** What a band button says when pointed at: going there, and how the call and its country stand on it. */
   function bandTitle(b: string): string {
     const go = rigDriven ? `Tune the radio to ${b}` : `Go to ${b}`;
     if (!callKey || !general) return go;
+    // A prefix says nothing of any one station: just its country, which is what it does tell.
+    if (!wholeCall && !check?.dx) return go;
     const parts = CLASSES.map(([c, name]) => {
       const st = stationNeed.get(`${b}|${c}`);
       const ct = countryNeed.get(`${b}|${c}`);
       const who = st ? `${callKey} ${st}` : `${callKey} not worked`;
-      const where = check?.dx ? (ct ? `, ${check.dx.country.country} ${ct}` : `, ${check.dx.country.country} not worked`) : "";
-      return `${name}: ${who}${where}`;
+      const country = check?.dx ? `${check.dx.country.country} ${ct ?? "not worked"}` : "";
+      if (!wholeCall) return `${name}: ${country}`;
+      return `${name}: ${who}${country ? `, ${country}` : ""}`;
     });
     return `${go}\n${parts.join("\n")}`;
   }
