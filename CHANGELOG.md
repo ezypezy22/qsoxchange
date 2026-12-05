@@ -9,6 +9,10 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Fixed
+
+- **The callsign in the title bar is no longer cut off.** In a narrow window the title bar squeezed its own box, and the callsign at its end was trimmed or lost. It's always whole now; the log's name beside it is what gives way (shortened, and dropped in a window under 1400 px wide, where it's still shown when you point at the callsign).
+
 ## [26.12.15] - 2026-12-05
 
 ### Added

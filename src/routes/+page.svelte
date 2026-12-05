@@ -1367,7 +1367,7 @@
       {#if version}<span class="version" data-tauri-drag-region>v{version}</span>{/if}
       {#if view}
         <span class="contest" title="The log's name in your database: {view.name}">{view.name}</span>
-        <span class="mono call">{view.setup.station.callsign}</span>
+        <span class="mono call" title="The log: {view.name}">{view.setup.station.callsign}</span>
       {/if}
     </div>
     <nav data-tauri-drag-region aria-label="Menu">
@@ -2016,8 +2016,9 @@
     display: flex;
     gap: 14px;
     align-items: center;
-    flex: 0 1 auto;
-    min-width: 0;
+    /* Never squeezed by the menu: the callsign at its end is cut off if the box is narrower than what's in it. The log's
+       name, which can be dropped, is what gives way (below). */
+    flex: none;
     white-space: nowrap;
     overflow: hidden;
   }
@@ -2034,6 +2035,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+    /* Only with room to spare: as the window narrows it shortens, and goes before the callsign or the menu do. */
+    max-width: min(16rem, calc(100vw - 1400px));
+  }
+  @media (max-width: 1400px) {
+    .title .contest {
+      display: none;
+    }
   }
   .title .call {
     font-weight: 700;
