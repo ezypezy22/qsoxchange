@@ -308,7 +308,14 @@ impl Keyer {
         let stop = self.begin();
         let shared = self.status.clone();
         let name = path.display().to_string();
+        let turn = self.cw_turn.clone();
         tauri::async_runtime::spawn(async move {
+            // One transmission at a time, as for CW: the message this replaces unkeys before this one keys, not after.
+            let _turn = turn.lock().await;
+            if stop.load(Ordering::Relaxed) {
+                // Replaced by another message before it started.
+                return;
+            }
             if !path.is_file() {
                 let error = Some(format!("No recording at {name}: record it with Ctrl+Shift+F-key"));
                 publish(&app, &shared, KeyerStatus { error, ..Default::default() });
@@ -329,6 +336,10 @@ impl Keyer {
                 play_with_ptt(&rig, &cfg, path, stop.clone()).await
             };
             let stopped = stop.load(Ordering::Relaxed);
+            // A message stopped by the next one leaves the status to that one.
+            if stopped && shared.guard().playing.as_deref() != Some(name.as_str()) {
+                return;
+            }
             publish(
                 &app,
                 &shared,
@@ -346,7 +357,15 @@ impl Keyer {
 /// output, and unkey.
 async fn play_with_ptt(rig: &Rig, cfg: &KeyerConfig, path: PathBuf, stop: Arc<AtomicBool>) -> Result<(), String> {
     let keyed = if cfg.ptt {
-        rig.ptt(true).await.map_err(|e| format!("PTT: {e}"))?
+        match rig.ptt(true).await {
+            Ok(keyed) => keyed,
+            Err(e) => {
+                // Timed out, the PTT-on may still be waiting its turn at the radio: an off queued behind it makes sure
+                // it isn't left transmitting when it gets there.
+                let _ = rig.ptt(false).await;
+                return Err(format!("PTT: {e}"));
+            }
+        }
     } else {
         false
     };

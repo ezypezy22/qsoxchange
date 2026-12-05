@@ -184,6 +184,10 @@ pub fn field_day(s: &str) -> Option<(String, String)> {
     let [class, section] = parts.as_slice() else {
         return None;
     };
+    // Counted in bytes below: a class is digits and a letter, all ASCII, or it isn't one.
+    if !class.is_ascii() {
+        return None;
+    }
     let digits = class.len() - 1;
     let ok = (1..=2).contains(&digits)
         && class[..digits].chars().all(|c| c.is_ascii_digit())
@@ -210,6 +214,13 @@ pub fn cq_zone(s: &str) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_field_day_class_that_isnt_ascii_is_refused_not_a_panic() {
+        assert!(field_day("3A CT").is_some());
+        assert_eq!(field_day("3\u{410} CT"), None);
+        assert_eq!(field_day("\u{ff13}\u{ff21} \u{ff23}\u{ff34}"), None);
+    }
 
     #[test]
     fn sweepstakes_has_83_unique_sections() {

@@ -232,9 +232,10 @@ fn exchange_warning(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places
         problems.push("outside the contest operating periods".to_string());
     }
     (!problems.is_empty()).then(|| {
-        let mut s = problems.join(", ");
-        s[..1].make_ascii_uppercase();
-        s
+        // A capital to start, by character: the first problem can begin with what was typed, which needn't be ASCII.
+        let s = problems.join(", ");
+        let mut chars = s.chars();
+        chars.next().map_or(s.clone(), |first| first.to_uppercase().chain(chars).collect())
     })
 }
 

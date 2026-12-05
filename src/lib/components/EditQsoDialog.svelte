@@ -148,7 +148,9 @@
         return;
       }
     }
-    qso.time = t;
+    // The box shows minutes: left as it was, the time keeps its seconds. Rounding them away would move the contact,
+    // and an online log that matches to the second would take it for another.
+    qso.time = timeText.trim() === dateTimeText(r.time) ? r.time : t;
     onsave($state.snapshot(qso) as Qso);
   }
 </script>

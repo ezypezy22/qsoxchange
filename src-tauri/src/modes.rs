@@ -106,7 +106,8 @@ fn is_rs(r: &str) -> bool {
 }
 
 fn is_rst(r: &str) -> bool {
-    r.len() == 3 && is_rs(&r[..2]) && (b'1'..=b'9').contains(&r.as_bytes()[2])
+    // ASCII first: three bytes can be "5é", and cutting at the second would land inside the é.
+    r.len() == 3 && r.is_ascii() && is_rs(&r[..2]) && (b'1'..=b'9').contains(&r.as_bytes()[2])
 }
 
 /// RS or RST, with an optional trailing plus (59, 599, 59+).
@@ -142,6 +143,13 @@ pub fn check_report(mode: &str, rst: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_that_isnt_ascii_is_a_problem_not_a_panic() {
+        assert!(check_report("CW", "5\u{e9}").is_some());
+        assert!(check_report("SSB", "\u{e9}9").is_some());
+        assert!(check_report("CW", "599").is_none());
+    }
 
     #[test]
     fn reports() {

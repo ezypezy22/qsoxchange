@@ -11,6 +11,14 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Fixed
 
+- **The radio is never left transmitting by a voice message.** If the radio was slow to answer the key-up, the message gave up but its key-up still reached the radio later, with nothing to unkey it. Now an unkey always follows. Pressing another F-key during a message no longer unkeys the radio while the new one plays (messages take turns, as CW already did), and quitting QSOXchange during a message unkeys the radio first.
+- **A typed é, Ü or Cyrillic letter can no longer crash a log.** In an exchange (a Field Day class, a shire code), a received locator, a call with no digit yet, or a signal report, a character that isn't plain ASCII could stop QSOXchange, and as the contact was already saved, stop the log every time it was opened.
+- **A confirmation from LoTW, Club Log or QRZ only confirms a contact of the same mode** (phone, CW or data). One for an SSB contact could mark a CW contact with the same station on the same band confirmed.
+- **Editing a contact keeps its seconds.** Saving any edit rounded the time to the minute, which moved the contact, and an online log matching to the second could take it for another.
+- **Pressing Enter just after correcting a call no longer logs the previous call's exchange, locator or name.**
+- **CW over TCI with a comma in the message** (TU, 5NN) is no longer cut short at the comma.
+- **Only one TQSL runs at a time:** an upload from the log no longer overlaps one made as a contact is logged.
+- **Importing into a contest with a text exchange** (a temperature, say) keeps the exchanges instead of clearing them.
 - **Hiding the Chat panel no longer disconnects you from the chat.** It stays connected, so you stay online, but quiet: no notifications while it's hidden, and it shows the newest messages when you bring it back.
 - **Sharing a log is harder to tie up.** A connection that never finished opening could hold a place among those that haven't yet said who they are, and enough of them kept operators out. Now a connection has 10 seconds in all to open and say hello, and one address can hold at most 4 of those places. The share server also waits a moment after a failed accept instead of looping.
 - **Telnet commands from a DX cluster or the Reverse Beacon Network no longer lose a line.** A "do nothing" command (NOP, GA) swallowed the first character of the next line, and a command cut in two between reads leaked into the text; either could lose a spot. A character such as Ü cut in two between reads also comes out whole now, instead of as two `�`.

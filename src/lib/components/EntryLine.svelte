@@ -184,8 +184,10 @@
     freqKhz = rig.freq_hz != null ? rig.freq_hz / 1000 : null;
   });
 
-  /** `useKnown` falls back to the locator and number last received from this station. */
+  /** `useKnown` falls back to the locator and number last received from this station, but only from a check of the call
+   * as it is now: one typed in the moment before (corrected, and Enter pressed before the next check) is another's. */
   function input(useKnown: boolean): QsoInput {
+    useKnown &&= checkedFor === call.trim().toUpperCase();
     return {
       time: manualTime ? parseDateTimeText(timeText) : null,
       call: call.trim().toUpperCase(),
@@ -206,6 +208,8 @@
   }
 
   let checkSeq = 0;
+  /** The call `check` was made for. */
+  let checkedFor = $state("");
   $effect(() => {
     const draft = input(false);
     logVersion;
@@ -213,7 +217,10 @@
     const timer = setTimeout(async () => {
       try {
         const result = await api.checkQso(draft);
-        if (seq === checkSeq) check = result;
+        if (seq === checkSeq) {
+          check = result;
+          checkedFor = draft.call;
+        }
       } catch {
         if (seq === checkSeq) check = null;
       }

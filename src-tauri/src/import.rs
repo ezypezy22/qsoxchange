@@ -127,7 +127,8 @@ fn to_qso(rec: &Record, def: &ContestDef, setup: &LogSetup) -> Result<Qso, Skip>
     if rcvd_exch.is_empty() {
         rcvd_exch = n1mm_exchange(rec, def);
     }
-    if !def.general && !def.has_field(ExchField::Number) {
+    // Only a contest with nowhere to keep them drops them: a number or a text exchange is kept in these.
+    if !def.general && !def.has_field(ExchField::Number) && !def.has_field(ExchField::Text) {
         sent_exch.clear();
         rcvd_exch.clear();
     }

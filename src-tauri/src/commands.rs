@@ -2666,7 +2666,11 @@ pub async fn lotw_upload(state: State<'_, AppState>, config: crate::lotw::LotwCo
         let message = if chosen.is_some() { "None of those can go to LoTW (a QTC isn't a contact)." } else { "Every contact in this log has been sent to LoTW already." };
         return Ok(LotwUpload { sent: 0, message: message.into(), view });
     }
-    let said = crate::lotw::upload(&tqsl, &config.station_location, &file).await;
+    // One TQSL at a time, as for the uploads made as contacts are logged.
+    let said = {
+        let _turn = TQSL_TURN.lock().await;
+        crate::lotw::upload(&tqsl, &config.station_location, &file).await
+    };
     let _ = std::fs::remove_file(&file);
     let said = said?;
     // Marked sent in the log they came from, if it's still the open one.

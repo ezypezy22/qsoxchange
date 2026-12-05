@@ -19,7 +19,8 @@ pub fn is_plausible(call: &str) -> bool {
 fn base_prefix(call: &str) -> String {
     match call.rfind(|c: char| c.is_ascii_digit()) {
         Some(i) => call[..=i].to_string(),
-        None => format!("{}0", &call[..call.len().min(2)]),
+        // By character: what's typed needn't be ASCII, and cutting inside a character would panic.
+        None => format!("{}0", call.chars().take(2).collect::<String>()),
     }
 }
 
@@ -76,6 +77,13 @@ pub fn matches_any(call: &str, prefixes: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_that_isnt_ascii_gives_a_prefix_not_a_panic() {
+        for call in ["F\u{c9}", "D\u{dc}", "\u{c9}", "\u{416}\u{416}\u{416}"] {
+            let _ = wpx_prefix(call);
+        }
+    }
 
     #[test]
     fn prefixes() {

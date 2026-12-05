@@ -256,6 +256,13 @@ pub fn run() {
             }
             if let tauri::RunEvent::Exit = event {
                 let state = app.state::<AppState>();
+                // Quitting during a message: unkey the radio while the connection is still there, as the message's own
+                // PTT-off won't get to run. Only then: another program may be transmitting through the same radio.
+                if state.keyer.status().playing.is_some() {
+                    tauri::async_runtime::block_on(async {
+                        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), state.rig.ptt(false)).await;
+                    });
+                }
                 state.keyer.stop();
                 state.keyer.winkeyer.close();
                 state.rig.shutdown();

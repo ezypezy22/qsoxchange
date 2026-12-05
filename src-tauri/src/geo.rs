@@ -68,7 +68,8 @@ pub fn distance_km_limited(a: &str, b: &str, max_chars: Option<usize>) -> Option
     let cut = |s: &str| -> String {
         let s = s.trim();
         match max_chars {
-            Some(n) if s.len() > n => s[..n].to_string(),
+            // By character, not byte: cutting inside one (a typed é) would panic.
+            Some(n) if s.chars().count() > n => s.chars().take(n).collect(),
             _ => s.to_string(),
         }
     };
@@ -89,6 +90,12 @@ pub fn distance_km(a: &str, b: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_locator_cut_inside_a_character_is_not_a_panic() {
+        let _ = distance_km_limited("QF22l\u{e9}", "QF56", Some(6));
+        let _ = distance_km_limited("QF\u{e9}\u{e9}\u{e9}", "QF56LB", Some(4));
+    }
 
     #[test]
     fn validity() {

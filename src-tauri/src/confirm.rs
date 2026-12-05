@@ -101,6 +101,8 @@ pub fn merge(qsos: &[Qso], records: &[Record]) -> (Vec<Qso>, MergeSummary) {
         let confirming = confirms(rec);
         summary.confirmed += confirming as usize;
         let call = callsign::normalize(rec.get("CALL").map_or("", String::as_str));
+        // Phone, CW or data, if the record says: a confirmation of an SSB contact isn't one of a CW contact.
+        let class = rec.get("MODE").map(|m| crate::modes::class(&m.trim().to_ascii_uppercase()));
         let (Some(time), Some(band)) = (time_of(rec), band_of(rec)) else {
             summary.unmatched += confirming as usize;
             continue;
@@ -110,7 +112,7 @@ pub fn merge(qsos: &[Qso], records: &[Record]) -> (Vec<Qso>, MergeSummary) {
             .into_iter()
             .flatten()
             .copied()
-            .filter(|&i| qsos[i].band == band)
+            .filter(|&i| qsos[i].band == band && class.is_none_or(|c| crate::modes::class(&qsos[i].mode) == c))
             .map(|i| (i, (qsos[i].time - time).num_seconds().abs()))
             .filter(|&(_, gap)| gap <= SLACK_SECS)
             .min_by_key(|&(_, gap)| gap);
@@ -161,6 +163,27 @@ mod tests {
 
     fn rec(fields: &[(&str, &str)]) -> Record {
         fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn a_confirmation_matches_a_contact_of_its_own_mode() {
+        let mut cw = qso(1, "JA1ABC", "20m", (10, 0));
+        cw.mode = "CW".into();
+        let mut ft8 = qso(2, "JA1ABC", "15m", (10, 0));
+        ft8.mode = "FT8".into();
+        let log = [cw, ft8];
+        let at = |band: &str, mode: &str| {
+            rec(&[("CALL", "JA1ABC"), ("QSO_DATE", "20250301"), ("TIME_ON", "1010"), ("BAND", band), ("MODE", mode), ("LOTW_QSL_RCVD", "Y")])
+        };
+        // An SSB contact confirmed isn't the CW one on the same band.
+        let (changed, s) = merge(&log, &[at("20m", "SSB")]);
+        assert!(changed.is_empty());
+        assert_eq!(s.unmatched, 1);
+        let (changed, _) = merge(&log, &[at("20m", "CW")]);
+        assert_eq!(changed.iter().map(|q| q.id).collect::<Vec<_>>(), [1]);
+        // Data is data, however the report names it.
+        let (changed, _) = merge(&log, &[at("15m", "MFSK")]);
+        assert_eq!(changed.iter().map(|q| q.id).collect::<Vec<_>>(), [2]);
     }
 
     #[test]

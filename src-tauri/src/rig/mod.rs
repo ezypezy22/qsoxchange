@@ -185,7 +185,8 @@ impl Client {
             // TCI's CW macros: the SDR makes the Morse itself.
             (Client::Tci(c), CwOp::Send(text, wpm)) => {
                 c.send(&format!("cw_macros_speed:{wpm};")).await?;
-                c.send(&format!("cw_macros:0,{text};")).await
+                // TCI separates its arguments with commas and ends a command with ";": neither can be in the text.
+                c.send(&format!("cw_macros:0,{};", text.replace([',', ';', ':'], " "))).await
             }
             (Client::Tci(c), CwOp::Stop) => c.send("cw_macros_stop;").await,
             (Client::Flex(c), CwOp::Send(text, wpm)) => c.send_cw(text, *wpm).await,
