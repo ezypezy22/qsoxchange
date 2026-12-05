@@ -335,9 +335,10 @@
     if ((e.target as HTMLElement | null)?.closest("input, textarea, select")) return;
     expanded = null;
   }
-  /** What's drawn: the shown tiles, and Chat even when hidden: unmounted, it would close its connection and stop its
-   * notifications, which hiding the panel isn't meant to do. (The others start afresh when they're shown again.) */
-  let mounted = $derived(only ? tiles : order.filter((t) => tiles.includes(t) || (t === "chat" && available("chat") && off.includes("chat"))));
+  /** What's drawn: the shown tiles, and Chat even when hidden, out of sight. Unmounted, it would close its connection
+   * and drop you from the chat's online list; hidden, it stays connected but is quiet (see ChatPanel's `hidden`). The
+   * others start afresh when they're shown again. */
+  let mounted = $derived(only ? tiles : order.filter((t) => available(t) && (t === "chat" || !off.includes(t))));
   /** The hidden tiles that would be here otherwise: what can be brought back. */
   let restorable = $derived(only ? [] : order.filter((t) => available(t) && off.includes(t)));
 

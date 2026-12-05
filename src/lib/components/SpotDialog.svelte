@@ -41,9 +41,10 @@
     khz != null && callOk ? `DX ${khz.toFixed(1)} ${callUp} ${comment.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 30).trim()}`.trim() : "",
   );
 
-  // Changing anything takes the first click back, and clears the last error.
+  // Changing anything takes the first click back, and clears the last error. The call as it will be sent, not as typed:
+  // putting it in capitals when the box loses focus (as the click on Send does) is no change, and mustn't disarm it.
   $effect(() => {
-    call;
+    callUp;
     freqText;
     comment;
     armed = false;

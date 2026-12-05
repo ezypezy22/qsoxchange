@@ -132,9 +132,10 @@
     await tick();
     list?.scrollTo({ top: list.scrollHeight });
   }
-  // Shown again after being hidden: what came in meanwhile is at the bottom, so go there.
+  // In sight again (shown after being hidden, or back from another panel filling the column): what came in meanwhile
+  // is at the bottom, so go there.
   $effect(() => {
-    if (!hidden) scrollDown();
+    if (inSight && !hidden) scrollDown();
   });
 
   // Connect while chat is on, and reconnect (waiting longer each time) if the line drops.

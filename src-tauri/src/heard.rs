@@ -231,7 +231,7 @@ async fn rbn_session(shared: &Shared, me: &str) -> String {
             }
             Err(_) => 0,
         };
-        pending.push_str(&String::from_utf8_lossy(&telnet.strip(&buf[..n])));
+        pending.push_str(&telnet.text(&buf[..n]));
         if !logged_in && (asks_for_login(&pending) || started.elapsed() >= CONNECT_TIMEOUT) {
             if stream.write_all(format!("{me}\r\n").as_bytes()).await.is_err() {
                 return "The Reverse Beacon Network closed the connection".into();

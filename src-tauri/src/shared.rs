@@ -37,10 +37,10 @@ const SILENT: Duration = Duration::from_secs(45);
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 /// The shortest passphrase: it crosses the network, and guesses are only slowed, not stopped.
 const MIN_PASSPHRASE: usize = 8;
-/// Of those, how many one address may hold: one computer can't take every place.
-const MAX_UNKNOWN_PER_IP: usize = 4;
 /// Connections that haven't yet said who they are, at once: past this, new ones are dropped.
 const MAX_UNKNOWN: usize = 32;
+/// Of those, how many one address may hold: one computer can't take every place.
+const MAX_UNKNOWN_PER_IP: usize = 4;
 /// Wrong passphrases from one address before it's turned away, and for how long.
 const MAX_FAILURES: u32 = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(300);
@@ -263,12 +263,12 @@ impl Stranger {
     /// A place for a connection from `ip`, if there's one free and that address hasn't taken its share.
     fn admit(places: &Arc<Semaphore>, per_ip: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr) -> Option<Self> {
         let mut held = per_ip.guard();
-        let n = held.entry(ip).or_insert(0);
-        if *n >= MAX_UNKNOWN_PER_IP {
+        if held.get(&ip).copied().unwrap_or(0) >= MAX_UNKNOWN_PER_IP {
             return None;
         }
+        // The place first: an address is only counted once it has one, so a refusal leaves nothing behind.
         let place = places.clone().try_acquire_owned().ok()?;
-        *n += 1;
+        *held.entry(ip).or_insert(0) += 1;
         Some(Stranger { _place: place, ip, per_ip: per_ip.clone() })
     }
 }
@@ -826,6 +826,13 @@ mod tests {
         assert!(Stranger::admit(&places, &per_ip, me).is_some());
         assert_eq!(places.available_permits(), MAX_UNKNOWN, "every place free again");
         assert!(per_ip.guard().is_empty(), "nothing left behind for the addresses");
+        // Every place taken: a newcomer is refused without leaving an entry behind.
+        let all: Vec<Stranger> = (0..MAX_UNKNOWN)
+            .map(|i| Stranger::admit(&places, &per_ip, IpAddr::from([10, 0, (i / 250) as u8, (i % 250) as u8])).unwrap())
+            .collect();
+        assert!(Stranger::admit(&places, &per_ip, other).is_none());
+        assert!(!per_ip.guard().contains_key(&other), "no empty entry for a refused address");
+        drop(all);
     }
 
     #[test]

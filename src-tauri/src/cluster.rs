@@ -9,6 +9,7 @@ use crate::{bands, callsign};
 use chrono::{DateTime, Duration as Days, NaiveDate, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::async_runtime::JoinHandle;
@@ -183,15 +184,35 @@ pub fn parse_show_dx(line: &str) -> Option<Spot> {
 #[derive(Default)]
 pub(crate) struct Telnet {
     carry: Vec<u8>,
+    /// The start of a UTF-8 character whose other bytes are in the next read.
+    utf8: Vec<u8>,
 }
 
-/// The most of an unfinished subnegotiation kept for the next read: past this it's taken as never ending, and dropped.
-const TELNET_CARRY_MAX: usize = 4096;
+/// The most of an unfinished subnegotiation kept for the next read: real ones (terminal type, window size) are a few
+/// bytes, so past this it's taken as never ending and dropped, and not much text is lost with it.
+const TELNET_CARRY_MAX: usize = 256;
 
 impl Telnet {
+    /// The text in a read: telnet commands out, and a character cut in two between reads kept for the next.
+    pub(crate) fn text(&mut self, bytes: &[u8]) -> String {
+        let mut clean = std::mem::take(&mut self.utf8);
+        clean.extend(self.strip(bytes));
+        let cut = incomplete_utf8(&clean);
+        self.utf8 = clean.split_off(clean.len() - cut);
+        String::from_utf8_lossy(&clean).into_owned()
+    }
+
     pub(crate) fn strip(&mut self, bytes: &[u8]) -> Vec<u8> {
-        let mut data = std::mem::take(&mut self.carry);
-        data.extend_from_slice(bytes);
+        // Nearly always nothing is carried: then the read is worked on as it is.
+        let joined;
+        let data: &[u8] = if self.carry.is_empty() {
+            bytes
+        } else {
+            let mut c = std::mem::take(&mut self.carry);
+            c.extend_from_slice(bytes);
+            joined = c;
+            &joined
+        };
         let mut out = Vec::with_capacity(data.len());
         let mut i = 0;
         while i < data.len() {
@@ -228,6 +249,24 @@ impl Telnet {
         }
         out
     }
+}
+
+/// How many bytes at the end of `b` start a UTF-8 character that isn't finished (0 if the last one is).
+fn incomplete_utf8(b: &[u8]) -> usize {
+    for back in 1..=b.len().min(3) {
+        let byte = b[b.len() - back];
+        if byte & 0xC0 == 0x80 {
+            continue;
+        }
+        let need = match byte {
+            0xF0.. => 4,
+            0xE0.. => 3,
+            0xC0.. => 2,
+            _ => 1,
+        };
+        return if need > back { back } else { 0 };
+    }
+    0
 }
 
 /// `Telnet::strip` for bytes that stand alone: anything unfinished at the end is dropped.
@@ -271,16 +310,25 @@ pub struct Cluster {
     task: Mutex<Option<JoinHandle<()>>>,
     status: Arc<Mutex<ClusterStatus>>,
     spots: Arc<Mutex<VecDeque<Spot>>>,
+    /// Which connection is the current one: counted up by each `start`.
+    epoch: Arc<AtomicU64>,
 }
 
 struct Shared {
     app: AppHandle,
     status: Arc<Mutex<ClusterStatus>>,
     spots: Arc<Mutex<VecDeque<Spot>>>,
+    epoch: Arc<AtomicU64>,
+    /// The connection this is for: once another has started, what this one says isn't the status any more.
+    mine: u64,
 }
 
 impl Shared {
     fn publish(&self, status: ClusterStatus) {
+        // An old connection, stopped but not yet at its next await, mustn't say it's connected over the new one.
+        if self.epoch.load(Ordering::SeqCst) != self.mine {
+            return;
+        }
         let mut cur = self.status.guard();
         if *cur != status {
             match (&status.error, status.connected) {
@@ -374,8 +422,7 @@ async fn session(
                 Err(_) => 0,
             },
         };
-        let bytes = telnet.strip(&buf[..n]);
-        pending.push_str(&String::from_utf8_lossy(&bytes));
+        pending.push_str(&telnet.text(&buf[..n]));
         // The login prompt has no line ending, so look at what's waiting too.
         if !logged_in && (asks_for_login(&pending) || started.elapsed() >= LOGIN_WAIT) {
             let hello = format!("{login}\r\nsh/dx {BACKLOG}\r\n");
@@ -400,6 +447,10 @@ async fn session(
                 last_said = line.trim().chars().take(140).collect();
             }
         }
+        // A node that never sends a line break shouldn't fill the memory (as for the RBN).
+        if pending.len() > 8192 {
+            pending.clear();
+        }
     }
 }
 
@@ -413,6 +464,8 @@ impl Cluster {
             app,
             status: self.status.clone(),
             spots: self.spots.clone(),
+            epoch: self.epoch.clone(),
+            mine: self.epoch.fetch_add(1, Ordering::SeqCst) + 1,
         };
         *self.outbox.guard() = None;
         if !cfg.enabled {
@@ -442,14 +495,16 @@ impl Cluster {
                     // once would only knock that program off in turn, so wait a while.
                     Err(End::Stop(e)) => (format!("{e}. Trying again in {} minutes.", RETRY_REFUSED.as_secs() / 60), RETRY_REFUSED),
                 };
+                // What was queued for the session that ended (a spot, sh/dx) isn't sent at the next login, minutes later
+                // and maybe for a station that's gone: dropped. A spot was said to be sent, so it's said that it wasn't.
+                // New ones aren't taken while it's down (`spot` checks).
+                let dropped: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok()).filter(|l| l.starts_with("DX ")).collect();
+                let error = if dropped.is_empty() { error } else { format!("{error}. Not sent, as the connection went: {}", dropped.join("; ")) };
                 shared.publish(ClusterStatus {
                     connected: false,
                     node: node.clone(),
                     error: Some(error),
                 });
-                // What was queued for the session that ended (a spot, sh/dx) isn't sent at the next login, minutes later
-                // and maybe for a station that's gone: dropped. New ones aren't taken while it's down (`spot` checks).
-                while rx.try_recv().is_ok() {}
                 tokio::time::sleep(wait).await;
             }
         });
@@ -578,6 +633,17 @@ mod tests {
         let mut t = Telnet::default();
         assert_eq!(t.strip(b"x\xFF\xFA\x18\x01ab"), b"x");
         assert_eq!(t.strip(b"cd\xFF\xF0y"), b"y");
+        // A subnegotiation that never ends costs a little text, not everything after it.
+        let mut t = Telnet::default();
+        let mut long = b"\xFF\xFA".to_vec();
+        long.extend(std::iter::repeat_n(b'z', TELNET_CARRY_MAX + 10));
+        assert!(t.strip(&long).is_empty());
+        assert_eq!(t.strip(b"DX de K1ABC"), b"DX de K1ABC");
+        // A character cut in two between reads comes out whole.
+        let mut t = Telnet::default();
+        assert_eq!(t.text(b"a\xC3"), "a");
+        assert_eq!(t.text(b"\x9Cb"), "\u{dc}b");
+        assert_eq!(t.text("\u{442}".as_bytes()), "\u{442}");
         assert!(asks_for_login("=== \r\nlogin: "));
         assert!(asks_for_login("Please enter your call: "));
         assert!(!asks_for_login("Welcome to the cluster"));
