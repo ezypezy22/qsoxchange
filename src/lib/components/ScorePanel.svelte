@@ -13,6 +13,8 @@
   };
   /** Where the tiles' order is kept on this computer. */
   export const TILE_ORDER_KEY = "qsoxchange.tiles.order";
+  /** Where the tiles hidden from the column are kept on this computer. */
+  export const TILE_HIDDEN_KEY = "qsoxchange.tiles.hidden";
 </script>
 
 <script lang="ts">
@@ -232,8 +234,46 @@
   }
   let order = $state<TileId[]>(savedOrder());
 
-  /** Whether a tile shows here, for this log. */
-  function present(t: TileId): boolean {
+  /** What each tile is called, to say which is hidden and to bring it back. */
+  const TILE_NAMES: Record<TileId, string> = {
+    dxcc: "DXCC countries",
+    bands: "By band",
+    info: "Contest info",
+    conditions: "Conditions",
+    map: "World map",
+    score: "Contacts",
+    time: "Contest time",
+    contestBands: "By band (contest)",
+    cluster: "DX cluster",
+    dxped: "DXpeditions",
+    chat: "Chat",
+    rotator: "Rotator",
+    previous: "Worked before",
+  };
+
+  // ---- Tiles hidden from the column, kept on this computer; brought back from the foot of the column. ----
+  function savedHidden(): TileId[] {
+    try {
+      const saved = JSON.parse(localStorage.getItem(TILE_HIDDEN_KEY) ?? "[]");
+      return Array.isArray(saved) ? saved.filter((t): t is TileId => DEFAULT_ORDER.includes(t)) : [];
+    } catch {
+      return [];
+    }
+  }
+  let off = $state<TileId[]>(savedHidden());
+  function setOff(next: TileId[]) {
+    off = next;
+    try {
+      localStorage.setItem(TILE_HIDDEN_KEY, JSON.stringify(off));
+    } catch {
+      // Not kept: they stay hidden until QSOXchange closes.
+    }
+  }
+  const hide = (id: TileId) => setOff([...off, id]);
+  const restore = (id: TileId) => setOff(off.filter((t) => t !== id));
+
+  /** Whether a tile belongs here, for this log, hidden or not. */
+  function available(t: TileId): boolean {
     switch (t) {
       case "dxcc":
         return general && shows("dxcc");
@@ -260,7 +300,10 @@
         return !only && !!check?.previous.length;
     }
   }
-  let tiles = $derived(order.filter(present));
+  // A popped-out window shows its own panel whatever was hidden from the column.
+  let tiles = $derived(order.filter((t) => available(t) && (only || !off.includes(t))));
+  /** The hidden tiles that would be here otherwise: what can be brought back. */
+  let restorable = $derived(only ? [] : order.filter((t) => available(t) && off.includes(t)));
 
   let column = $state<HTMLElement>();
   /** The tile being dragged, and where it would go (an index in `tiles`). */
@@ -528,11 +571,25 @@
           tabindex="-1"
           onpointerdown={(e) => startDrag(e, id)}
         ></button>
+        <button
+          class="hide"
+          aria-label="Hide {TILE_NAMES[id]}"
+          title="Hide this panel (bring it back from the foot of the column)"
+          onclick={() => hide(id)}>✕</button
+        >
       {/if}
       {@render tile(id)}
     </div>
   {/each}
   {#if dragging}<div class="drop" style:top="{dropY}px" aria-hidden="true"></div>{/if}
+  {#if restorable.length}
+    <div class="hidden-tiles">
+      <span class="muted">Hidden:</span>
+      {#each restorable as id (id)}
+        <button onclick={() => restore(id)} title="Show {TILE_NAMES[id]} again">＋ {TILE_NAMES[id]}</button>
+      {/each}
+    </div>
+  {/if}
 
 
 </aside>
@@ -596,8 +653,46 @@
     transition: opacity 0.15s;
   }
   .tile:hover > .grip,
+  .tile:hover > .hide,
+  .hide:focus-visible,
   aside.moving .grip {
     opacity: 1;
+  }
+  /* The same on the top border, at the right: hides the tile. */
+  .hide {
+    all: unset;
+    position: absolute;
+    top: -2px;
+    right: 10px;
+    z-index: 2;
+    box-sizing: border-box;
+    width: 22px;
+    height: 14px;
+    line-height: 12px;
+    text-align: center;
+    font-size: 0.6rem;
+    color: var(--muted);
+    border-radius: 5px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .hide:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .hidden-tiles {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+  }
+  .hidden-tiles button {
+    font-size: 0.75rem;
+    padding: 2px 8px;
   }
   .grip:hover {
     border-color: var(--accent);

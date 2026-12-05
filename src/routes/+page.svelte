@@ -62,7 +62,7 @@
   import BandSpectrum from "$lib/components/BandSpectrum.svelte";
   import { PLANS } from "$lib/bandplan";
   import LogTable from "$lib/components/LogTable.svelte";
-  import ScorePanel, { PANEL_TITLES, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
+  import ScorePanel, { PANEL_TITLES, TILE_HIDDEN_KEY, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
   import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { emit } from "@tauri-apps/api/event";
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
@@ -1267,7 +1267,7 @@
   /** Both columns back in their first order, and the side panel its first width. */
   function resetLayout() {
     try {
-      for (const key of [LEFT_KEY, TILE_ORDER_KEY, SIDE_KEY]) localStorage.removeItem(key);
+      for (const key of [LEFT_KEY, TILE_ORDER_KEY, TILE_HIDDEN_KEY, SIDE_KEY]) localStorage.removeItem(key);
     } catch {
       // Nothing kept to forget.
     }
