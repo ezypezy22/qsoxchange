@@ -19,6 +19,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 - **CW over TCI with a comma in the message** (TU, 5NN) is no longer cut short at the comma.
 - **Only one TQSL runs at a time:** an upload from the log no longer overlaps one made as a contact is logged.
 - **Importing into a contest with a text exchange** (a temperature, say) keeps the exchanges instead of clearing them.
+- **Saving an edit no longer undoes a confirmation or upload that arrived while the edit was open.** A QSL, LoTW or eQSL status you didn't change keeps whatever it became meanwhile.
+- **A contact logged while a contest log is being imported** (from WSJT-X, say) no longer lands in the half-imported log. The new log opens once its contacts are in.
 - **Hiding the Chat panel no longer disconnects you from the chat.** It stays connected, so you stay online, but quiet: no notifications while it's hidden, and it shows the newest messages when you bring it back.
 - **Sharing a log is harder to tie up.** A connection that never finished opening could hold a place among those that haven't yet said who they are, and enough of them kept operators out. Now a connection has 10 seconds in all to open and say hello, and one address can hold at most 4 of those places. The share server also waits a moment after a failed accept instead of looping.
 - **Telnet commands from a DX cluster or the Reverse Beacon Network no longer lose a line.** A "do nothing" command (NOP, GA) swallowed the first character of the next line, and a command cut in two between reads leaked into the text; either could lose a spot. A character such as Ü cut in two between reads also comes out whole now, instead of as two `�`.

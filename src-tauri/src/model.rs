@@ -140,6 +140,24 @@ pub struct QsoDetails {
     pub adif: BTreeMap<String, String>,
 }
 
+impl QsoDetails {
+    /// For each QSL status an edit left as it `was`, take the `stored` one instead.
+    pub fn keep_untouched_qsl(&mut self, was: &QsoDetails, stored: &QsoDetails) {
+        for (now, was, stored) in [
+            (&mut self.qsl_sent, &was.qsl_sent, &stored.qsl_sent),
+            (&mut self.qsl_rcvd, &was.qsl_rcvd, &stored.qsl_rcvd),
+            (&mut self.lotw_sent, &was.lotw_sent, &stored.lotw_sent),
+            (&mut self.lotw_rcvd, &was.lotw_rcvd, &stored.lotw_rcvd),
+            (&mut self.eqsl_sent, &was.eqsl_sent, &stored.eqsl_sent),
+            (&mut self.eqsl_rcvd, &was.eqsl_rcvd, &stored.eqsl_rcvd),
+        ] {
+            if now == was {
+                now.clone_from(stored);
+            }
+        }
+    }
+}
+
 /// A contact as entered on the entry line; the sent exchange is filled in by the backend.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -167,6 +185,21 @@ pub struct QsoInput {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn an_edit_keeps_a_confirmation_that_came_while_it_was_open() {
+        let was = QsoDetails::default();
+        // Confirmed on LoTW, and uploaded, while the edit was open.
+        let stored = QsoDetails { lotw_sent: "Y".into(), lotw_rcvd: "Y".into(), ..Default::default() };
+        // The edit changed only the paper QSL sent.
+        let mut edited = QsoDetails { qsl_sent: "Y".into(), ..Default::default() };
+        edited.keep_untouched_qsl(&was, &stored);
+        assert_eq!((edited.qsl_sent.as_str(), edited.lotw_sent.as_str(), edited.lotw_rcvd.as_str()), ("Y", "Y", "Y"));
+        // An edit that does change a status keeps its own.
+        let mut edited = QsoDetails { lotw_rcvd: "N".into(), ..Default::default() };
+        edited.keep_untouched_qsl(&was, &stored);
+        assert_eq!(edited.lotw_rcvd, "N");
+    }
 
     #[test]
     fn sent_to_the_ui() {

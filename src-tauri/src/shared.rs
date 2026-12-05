@@ -531,8 +531,11 @@ fn dispatch(host: &dyn Host, session: u64, operator: &str, cmd: &str, a: Value) 
             #[derive(Deserialize)]
             struct A {
                 qso: Qso,
+                #[serde(default)]
+                was: Option<Qso>,
             }
-            let change = commands::update_qso_inner(state, args::<A>(a)?.qso)?;
+            let a = args::<A>(a)?;
+            let change = commands::update_qso_inner(state, a.qso, a.was)?;
             tell_changed(&change);
             out(change)
         }

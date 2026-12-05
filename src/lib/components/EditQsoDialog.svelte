@@ -26,7 +26,8 @@
     contest: ContestDef;
     /** Whether QRZ.com lookups are on in Settings. */
     qrzEnabled: boolean;
-    onsave: (qso: Qso) => void;
+    /** The edited contact, and the contact as the edit began. */
+    onsave: (qso: Qso, was: Qso) => void;
     ondelete: (id: number) => void;
     onclose: () => void;
   } = $props();
@@ -58,6 +59,8 @@
     eqsl_sent: r.eqsl_sent,
     eqsl_rcvd: r.eqsl_rcvd,
   });
+  // As the edit began: a QSL status left as it was keeps whatever is stored by the time it's saved.
+  const was = $state.snapshot(qso) as Qso;
   let timeText = $state(dateTimeText(r.time));
   let futureTime = $derived(isFutureQsoTime(parseDateTimeText(timeText)));
   let error = $state("");
@@ -151,7 +154,7 @@
     // The box shows minutes: left as it was, the time keeps its seconds. Rounding them away would move the contact,
     // and an online log that matches to the second would take it for another.
     qso.time = timeText.trim() === dateTimeText(r.time) ? r.time : t;
-    onsave($state.snapshot(qso) as Qso);
+    onsave($state.snapshot(qso) as Qso, was);
   }
 </script>
 

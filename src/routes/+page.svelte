@@ -958,9 +958,9 @@
     }
   }
 
-  async function saveQso(qso: Qso) {
+  async function saveQso(qso: Qso, was: Qso) {
     try {
-      const change = await api.updateQso(qso);
+      const change = await api.updateQso(qso, was);
       if (view) setView(applyChange(view, change), change);
       editRow = null;
       refocus();

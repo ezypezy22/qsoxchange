@@ -1078,7 +1078,7 @@ export const api = {
             ? { ...l, rows: l.rows.map(fillRow) }
             : { kind: "view", view: fillView(l.view) },
     ),
-  updateQso: (qso: Qso) => routed<Changed>("update_qso", { qso }).then(fillChanged),
+  updateQso: (qso: Qso, was?: Qso) => routed<Changed>("update_qso", { qso, was }).then(fillChanged),
   deleteQso: (id: number) => routed<Changed>("delete_qso", { id }).then(fillChanged),
   /** Several contacts at once: the whole log comes back, scored again. */
   deleteQsos: (ids: number[]) => routed<Changed>("delete_qsos", { ids }).then(fillChanged),

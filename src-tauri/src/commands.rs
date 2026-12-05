@@ -685,10 +685,20 @@ pub fn save_settings(app: AppHandle, state: State<AppState>, mut settings: Setti
 
 /// Open the log `id` of the open database, making it the log being worked on.
 pub(crate) fn start_log(state: &AppState, db: &Database, id: i64) -> CmdResult<LogView> {
+    let log = load_log(state, db, id)?;
+    install_log(state, log)
+}
+
+/// The log `id` of the open database, read but not yet the log being worked on.
+fn load_log(state: &AppState, db: &Database, id: i64) -> CmdResult<OpenLog> {
     let (store, setup, name) = db.open_log(id)?;
     let def = state.contest_for(&setup)?;
     let qsos = store.qsos()?;
-    let mut log = OpenLog::new(db.path().to_path_buf(), id, name, store, setup, def, qsos);
+    Ok(OpenLog::new(db.path().to_path_buf(), id, name, store, setup, def, qsos))
+}
+
+/// Make `log` the log being worked on.
+fn install_log(state: &AppState, mut log: OpenLog) -> CmdResult<LogView> {
     let cty = state.cty.guard();
     log.fill_in_countries(&cty)?;
     let v = view(&mut log, &cty);
@@ -978,15 +988,14 @@ fn log_from_records(
     let guard = state.database.guard();
     let db = guard.as_ref().ok_or("Open your database first")?;
     let id = db.create_log(&name, &setup)?;
-    start_log(state, db, id)?;
-    let summary = with_log(state, |log| {
-        let (mut qsos, summary) = import::select(records, &log.def, &log.setup, &log.qsos, None, None);
-        log.store.insert_all(&mut qsos)?;
-        log.qsos.extend(qsos);
-        log.qsos.sort_by_key(|q| (q.time, q.id));
-        log.changed();
-        Ok(summary)
-    })?;
+    // The contacts go in before the new log is the open one, so nothing logged meanwhile
+    // (from WSJT-X, say) lands in a half-imported log.
+    let mut log = load_log(state, db, id)?;
+    let (mut qsos, summary) = import::select(records, &log.def, &log.setup, &log.qsos, None, None);
+    log.store.insert_all(&mut qsos)?;
+    log.qsos.extend(qsos);
+    log.qsos.sort_by_key(|q| (q.time, q.id));
+    install_log(state, log)?;
     Ok(ImportedLog { id, name, contest, summary })
 }
 
@@ -1500,13 +1509,16 @@ pub fn log_qso_inner(
 }
 
 #[tauri::command(async)]
-pub fn update_qso(state: State<AppState>, qso: Qso) -> CmdResult<Changed> {
-    let change = update_qso_inner(&state, qso)?;
+pub fn update_qso(state: State<AppState>, qso: Qso, was: Option<Qso>) -> CmdResult<Changed> {
+    let change = update_qso_inner(&state, qso, was)?;
     shared::announce_changed(&state, None, &shared::host_name(&state), &change);
     Ok(change)
 }
 
-pub fn update_qso_inner(state: &AppState, qso: Qso) -> CmdResult<Changed> {
+/// Save an edited contact. `was` is the contact as the edit began: a QSL status the edit
+/// left as it was keeps what's stored now, which an upload or a fetch of confirmations
+/// may have changed while the edit was open.
+pub fn update_qso_inner(state: &AppState, qso: Qso, was: Option<Qso>) -> CmdResult<Changed> {
     with_log(state, |log| {
         let mut qso = qso;
         qso.call = callsign::normalize(&qso.call);
@@ -1530,6 +1542,9 @@ pub fn update_qso_inner(state: &AppState, qso: Qso) -> CmdResult<Changed> {
         // The UI isn't sent these, so keep what's stored.
         qso.details.adif = stored.details.adif.clone();
         qso.details.dxcc = stored.details.dxcc;
+        if let Some(was) = &was {
+            qso.details.keep_untouched_qsl(&was.details, &stored.details);
+        }
         if old_call != qso.call {
             // A new call may be in another country: forget the old one's.
             for k in ["DXCC", "COUNTRY", "CONT", "CQZ", "ITUZ"] {
