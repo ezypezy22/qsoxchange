@@ -264,19 +264,29 @@ fn states_in(page: &Value) -> (Vec<Record>, Option<String>) {
 /// Every contact in the log on Club Log, as ADIF records: first the whole list (so each is
 /// marked as on Club Log), then the ones LoTW has a state for. A page is 500 contacts, so a
 /// log of 30,000 takes some 70 of Club Log's 500 requests a day.
-pub async fn fetch_log(cfg: &ClubLogConfig) -> Result<Vec<Record>, String> {
+pub async fn fetch_log(cfg: &ClubLogConfig, progress: &(dyn Fn(String) + Send + Sync)) -> Result<Vec<Record>, String> {
     cfg.check()?;
     let http = client(Duration::from_secs(60))?;
-    let mut records = fetch_pages(cfg, &http, "qsos").await?;
-    records.append(&mut fetch_pages(cfg, &http, "lotw-state").await?);
+    let call = cfg.call();
+    let mut records =
+        fetch_pages(cfg, &http, "qsos", &|n| progress(format!("Downloading {call}'s log from Club Log: {n} contacts so far…"))).await?;
+    records.append(
+        &mut fetch_pages(cfg, &http, "lotw-state", &|n| progress(format!("Downloading Club Log's LoTW matches: {n} so far…"))).await?,
+    );
     Ok(records)
 }
 
 /// Every page of `/logs/{call}/{what}`, as records.
-async fn fetch_pages(cfg: &ClubLogConfig, http: &reqwest::Client, what: &str) -> Result<Vec<Record>, String> {
+async fn fetch_pages(
+    cfg: &ClubLogConfig,
+    http: &reqwest::Client,
+    what: &str,
+    progress: &(dyn Fn(usize) + Send + Sync),
+) -> Result<Vec<Record>, String> {
     let mut records = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_PAGES {
+        progress(records.len());
         let mut url = format!("{API}/logs/{}/{what}?limit={PAGE}", cfg.call());
         if let Some(c) = &cursor {
             url.push_str(&format!("&cursor={c}"));

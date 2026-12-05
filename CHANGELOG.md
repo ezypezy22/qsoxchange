@@ -9,6 +9,10 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **Fetch confirmations from the log.** A **Fetch confirmations** button beside the log's dates fetches from LoTW, Club Log and the QRZ Logbook one after another, and marks the contacts they confirm. A line for each shows what it's doing as it goes (signing in, how much of the report has come, how many contacts so far, matching them with the log), how long it took, and what it found; one that isn't set up in Settings is skipped, and says so.
+
 ### Changed
 
 - **The L, C and Q badges in the log turn blue when confirmed.** They're outlined while sent and not confirmed yet, and filled blue once confirmed: L by LoTW, Q by the QRZ Logbook, and C by a QSL card or LoTW (Club Log has no confirmations of its own, and counts those, as DXCC does). Before, only L showed a confirmation, and in green.

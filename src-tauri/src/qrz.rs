@@ -350,7 +350,7 @@ pub async fn insert(client: &reqwest::Client, key: &str, agent: &str, record: &s
 
 /// Every contact in the QRZ Logbook that `key` opens, as ADIF records marked as in the
 /// logbook, with QRZ's confirmation where there is one.
-pub async fn fetch_log(key: &str, agent: &str) -> Result<Vec<crate::import::Record>, String> {
+pub async fn fetch_log(key: &str, agent: &str, progress: &(dyn Fn(String) + Send + Sync)) -> Result<Vec<crate::import::Record>, String> {
     let key = key.trim();
     if key.is_empty() {
         return Err("Enter your QRZ Logbook API key in Settings".into());
@@ -359,6 +359,11 @@ pub async fn fetch_log(key: &str, agent: &str) -> Result<Vec<crate::import::Reco
     let mut records = Vec::new();
     let mut after: u64 = 0;
     loop {
+        progress(if records.is_empty() {
+            "Downloading the QRZ Logbook…".into()
+        } else {
+            format!("Downloading the QRZ Logbook: {} contacts so far…", records.len())
+        });
         let option = format!("ALL,MAX:{LOGBOOK_PAGE},AFTERLOGID:{after}");
         let reply = client
             .post(LOGBOOK_URL)

@@ -2027,9 +2027,22 @@ pub async fn clublog_test(config: ClubLogConfig) -> CmdResult<String> {
 
 /// Mark the contacts LoTW has confirmed, as Club Log knows them, as confirmed.
 #[tauri::command]
-pub async fn clublog_sync(state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<SyncResult> {
-    let records = clublog::fetch_log(&config).await?;
+pub async fn clublog_sync(app: AppHandle, state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<SyncResult> {
+    let progress = confirm_progress(&app, "clublog");
+    let records = clublog::fetch_log(&config, &progress).await?;
+    progress(format!("Matching {} Club Log records with the log…", records.len()));
     merge_confirmations(&state, &records)
+}
+
+/// What a fetch of confirmations is doing now, for the log's Fetch confirmations button.
+pub const CONFIRM_PROGRESS_EVENT: &str = "confirm-progress";
+
+/// Tell the window what the fetch from `source` (lotw, clublog or qrz) is doing.
+fn confirm_progress(app: &AppHandle, source: &'static str) -> impl Fn(String) + Send + Sync {
+    let app = app.clone();
+    move |text: String| {
+        let _ = app.emit(CONFIRM_PROGRESS_EVENT, (source, text));
+    }
 }
 
 /// Add the contacts in an ADIF file to the open log, skipping ones already in it.
@@ -2511,8 +2524,10 @@ pub async fn qrz_test(state: State<'_, AppState>, config: QrzConfig) -> CmdResul
 /// Mark every contact in the QRZ Logbook as in it (Q), and the ones it confirms (QRZ, LoTW
 /// or card) as confirmed.
 #[tauri::command]
-pub async fn qrz_sync(state: State<'_, AppState>, key: String) -> CmdResult<SyncResult> {
-    let records = crate::qrz::fetch_log(&key, &qrz_agent()).await?;
+pub async fn qrz_sync(app: AppHandle, state: State<'_, AppState>, key: String) -> CmdResult<SyncResult> {
+    let progress = confirm_progress(&app, "qrz");
+    let records = crate::qrz::fetch_log(&key, &qrz_agent(), &progress).await?;
+    progress(format!("Matching {} QRZ Logbook records with the log…", records.len()));
     merge_confirmations(&state, &records)
 }
 
@@ -2630,7 +2645,13 @@ const LOTW_SINCE: &str = "lotw_since";
 /// Mark the contacts LoTW has confirmed as confirmed, logging in with `config` (which may not
 /// be saved yet): those confirmed since the last fetch for this log, or with `all` every one.
 #[tauri::command]
-pub async fn lotw_sync(state: State<'_, AppState>, config: crate::lotw::LotwConfig, all: Option<bool>) -> CmdResult<SyncResult> {
+pub async fn lotw_sync(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: crate::lotw::LotwConfig,
+    all: Option<bool>,
+) -> CmdResult<SyncResult> {
+    let progress = confirm_progress(&app, "lotw");
     let login = match config.callsign.trim() {
         "" => state.settings.guard().station.callsign.clone(),
         c => c.to_string(),
@@ -2639,7 +2660,8 @@ pub async fn lotw_sync(state: State<'_, AppState>, config: crate::lotw::LotwConf
         let since = if all.unwrap_or(false) { None } else { log.store.note(LOTW_SINCE)?.filter(|s| !s.is_empty()) };
         Ok((log.log_id, since))
     })?;
-    let (records, next) = crate::lotw::fetch_confirmations(&login, &config.password, &qrz_agent(), since.as_deref()).await?;
+    let (records, next) = crate::lotw::fetch_confirmations(&login, &config.password, &qrz_agent(), since.as_deref(), &progress).await?;
+    progress(format!("Matching {} LoTW confirmations with the log…", records.len()));
     let mut result = merge_confirmations(&state, &records)?;
     result.summary.since = since.clone().unwrap_or_default();
     // Next time, from the newest confirmation in this report (or where this one started).

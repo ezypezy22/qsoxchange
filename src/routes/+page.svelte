@@ -28,6 +28,9 @@
     QRZ_SENT_EVENT,
     LOTW_SENT_EVENT,
     UPLOAD_PROGRESS_EVENT,
+    CONFIRM_PROGRESS_EVENT,
+    type FetchStep,
+    type MergeSummary,
     CLUSTER_SPOT_EVENT,
     CLUSTER_STATUS_EVENT,
     HEARD_REPORTS_EVENT,
@@ -1064,6 +1067,80 @@
     }
   }
 
+  /** The log's Fetch confirmations: LoTW, Club Log and the QRZ Logbook in turn, each set up in Settings. */
+  let fetchSteps = $state<FetchStep[] | null>(null);
+  let fetchTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function fetchedText(s: MergeSummary): string {
+    const parts = [s.updated ? `${s.updated.toLocaleString()} newly confirmed` : `none newly confirmed`];
+    if (s.already) parts.push(`${s.already.toLocaleString()} already confirmed`);
+    if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log`);
+    if (s.on_clublog) parts.push(`${s.on_clublog.toLocaleString()} marked as on Club Log`);
+    if (s.on_qrz) parts.push(`${s.on_qrz.toLocaleString()} marked as in the QRZ Logbook`);
+    const since = s.since ? ` since ${s.since}` : "";
+    return `${s.confirmed.toLocaleString()} confirmations${since}: ${parts.join(", ")}`;
+  }
+
+  async function fetchConfirmations() {
+    if (!settings || fetchSteps?.some((s) => s.state === "wait" || s.state === "busy")) return;
+    clearTimeout(fetchTimer);
+    const cfg = settings;
+    const clublog = { ...cfg.clublog, callsign: cfg.clublog.callsign.trim() || myCall() };
+    const plan: { source: FetchStep["source"]; name: string; missing: string; run: () => Promise<{ summary: MergeSummary; view: LogView }> }[] = [
+      {
+        source: "lotw",
+        name: "LoTW",
+        missing: cfg.lotw.password ? "" : "Not set up: add your LoTW password in Settings › LoTW",
+        run: () => api.lotwSync(cfg.lotw),
+      },
+      {
+        source: "clublog",
+        name: "Club Log",
+        missing: clublog.token.trim() ? "" : "Not set up: add your Club Log API token in Settings › Club Log",
+        run: () => api.clublogSync(clublog),
+      },
+      {
+        source: "qrz",
+        name: "QRZ",
+        missing: cfg.qrz.logbook_key.trim() ? "" : "Not set up: add your QRZ Logbook API key in Settings › QRZ.com",
+        run: () => api.qrzSync(cfg.qrz.logbook_key),
+      },
+    ];
+    fetchSteps = plan.map((p) => ({
+      source: p.source,
+      name: p.name,
+      state: p.missing ? "skip" : "wait",
+      text: p.missing || "Waiting…",
+    }));
+    const set = (i: number, step: Partial<FetchStep>) => {
+      if (fetchSteps) fetchSteps[i] = { ...fetchSteps[i], ...step };
+    };
+    // Each service says what it's doing (signing in, how much has come, matching) as it goes.
+    const unlisten = await listen<[FetchStep["source"], string]>(CONFIRM_PROGRESS_EVENT, (e) => {
+      const i = fetchSteps?.findIndex((s) => s.source === e.payload[0] && s.state === "busy") ?? -1;
+      if (i >= 0) set(i, { text: e.payload[1] });
+    });
+    let failed = false;
+    try {
+      for (const [i, p] of plan.entries()) {
+        if (p.missing) continue;
+        set(i, { state: "busy", text: `Connecting to ${p.name}…`, started: Date.now() });
+        try {
+          const r = await p.run();
+          setView(r.view);
+          set(i, { state: "ok", text: fetchedText(r.summary), ended: Date.now() });
+        } catch (e) {
+          failed = true;
+          set(i, { state: "bad", text: errorText(e), ended: Date.now() });
+        }
+      }
+    } finally {
+      unlisten();
+    }
+    // A clean run tidies itself away after a while; a failure stays until it's dismissed.
+    if (!failed) fetchTimer = setTimeout(() => (fetchSteps = null), 30_000);
+  }
+
   async function showCabrillo() {
     try {
       const [text, findings] = await Promise.all([api.cabrilloText(), api.cabrilloCheck()]);
@@ -1550,6 +1627,12 @@
                     onupload={joined ? undefined : uploadRows}
                     uploadStatus={upload}
                     onuploadclose={() => (upload = null)}
+                    onfetch={joined || !view.contest.general ? undefined : fetchConfirmations}
+                    {fetchSteps}
+                    onfetchclose={() => {
+                      clearTimeout(fetchTimer);
+                      fetchSteps = null;
+                    }}
                     ondone={refocus}
                   />
                 </div>

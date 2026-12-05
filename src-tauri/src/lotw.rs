@@ -120,12 +120,17 @@ pub async fn fetch_confirmations(
     password: &str,
     agent: &str,
     since: Option<&str>,
+    progress: &(dyn Fn(String) + Send + Sync),
 ) -> Result<(Vec<Record>, Option<String>), String> {
     let (login, password) = (login.trim(), password.trim());
     if login.is_empty() || password.is_empty() {
         return Err("Enter your LoTW callsign and password under Settings › LoTW".into());
     }
-    let reply = reqwest::Client::new()
+    progress(match since {
+        Some(s) => format!("Signing in to LoTW and asking for confirmations since {s}…"),
+        None => "Signing in to LoTW and asking for every confirmation…".into(),
+    });
+    let mut response = reqwest::Client::new()
         .get(REPORT_URL)
         .header(reqwest::header::USER_AGENT, agent)
         .query(&[
@@ -139,10 +144,14 @@ pub async fn fetch_confirmations(
         .timeout(Duration::from_secs(180))
         .send()
         .await
-        .map_err(|e| format!("LoTW: {}", e.without_url()))?
-        .text()
-        .await
         .map_err(|e| format!("LoTW: {}", e.without_url()))?;
+    // LoTW takes a while to make the report (the wait above), and to send a big one: say how much has come.
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| format!("LoTW: {}", e.without_url()))? {
+        body.extend_from_slice(&chunk);
+        progress(format!("Downloading the LoTW report: {} KB…", body.len() / 1024));
+    }
+    let reply = String::from_utf8_lossy(&body).into_owned();
     // A refused login comes back as a web page, not a report.
     if !reply.to_ascii_lowercase().contains("<eoh>") {
         let lower = reply.to_ascii_lowercase();

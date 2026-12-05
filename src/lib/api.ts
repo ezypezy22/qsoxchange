@@ -775,6 +775,20 @@ export const QRZ_SENT_EVENT = "qrz-sent";
 export const LOTW_SENT_EVENT = "lotw-sent";
 /** How far a QRZ Logbook upload has got: [sent so far, all to send]. */
 export const UPLOAD_PROGRESS_EVENT = "upload-progress";
+/** What a fetch of confirmations is doing now: [source, text], source being lotw, clublog or qrz. */
+export const CONFIRM_PROGRESS_EVENT = "confirm-progress";
+
+/** One service's part in fetching confirmations from the log's button. */
+export interface FetchStep {
+  source: "lotw" | "clublog" | "qrz";
+  name: string;
+  /** Waiting its turn, under way, done, failed, or not set up (skipped). */
+  state: "wait" | "busy" | "ok" | "bad" | "skip";
+  text: string;
+  /** When it started and finished (ms), for how long it took. */
+  started?: number;
+  ended?: number;
+}
 
 export interface ChatConfig {
   enabled: boolean;

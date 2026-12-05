@@ -6,6 +6,7 @@
     zoneLabel,
     type ContestDef,
     type DateRange,
+    type FetchStep,
     type QsoRow,
   } from "$lib/api";
   import { wpxPrefix } from "$lib/callsign";
@@ -25,6 +26,9 @@
     onupload,
     uploadStatus = null,
     onuploadclose,
+    onfetch,
+    fetchSteps = null,
+    onfetchclose,
     ondone,
     hostCall = "",
   }: {
@@ -49,9 +53,25 @@
     /** An upload under way (with how far, when it's known) or how it went. */
     uploadStatus?: { text: string; state: "busy" | "ok" | "bad"; done?: number; total?: number } | null;
     onuploadclose?: () => void;
+    /** Fetch confirmations from LoTW, Club Log and the QRZ Logbook; none when it can't be done from here. */
+    onfetch?: () => void;
+    /** How the fetch is going, a step for each service; null when none has been made. */
+    fetchSteps?: FetchStep[] | null;
+    onfetchclose?: () => void;
     /** Escape in an empty search box, to hand focus back. */
     ondone?: () => void;
   } = $props();
+
+  let fetching = $derived(!!fetchSteps?.some((s) => s.state === "wait" || s.state === "busy"));
+  const FETCH_ICON = { wait: "·", ok: "✓", bad: "!", skip: "–", busy: "" } as const;
+  /** The time now, ticking while a fetch is under way, for how long each step has taken. */
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!fetching) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
 
   let hasNr = $derived(contest.exchange.includes("serial"));
   let hasExch = $derived(contest.exchange.includes("number") || contest.exchange.includes("text"));
@@ -673,6 +693,16 @@
       {#if dated}
         <button class="clear" onclick={() => (range = { from: "", to: "" })} title="Show all dates">Clear dates</button>
       {/if}
+      {#if onfetch}
+        <button
+          class="clear"
+          onclick={onfetch}
+          disabled={fetching}
+          title="Fetch confirmations from LoTW, Club Log and the QRZ Logbook, one after another, and mark the contacts they confirm"
+        >
+          {fetching ? "Fetching…" : "Fetch confirmations"}
+        </button>
+      {/if}
     {/if}
     {#if picked.length > 1}
       <span class="picked">{picked.length.toLocaleString()} selected</span>
@@ -707,6 +737,24 @@
       </span>
     {/if}
   </div>
+  {#if fetchSteps}
+    <div class="fetch" role="status" aria-live="polite" aria-label="Fetching confirmations">
+      {#each fetchSteps as s (s.source)}
+        {@const secs = s.started ? Math.max(0, Math.round(((s.ended ?? now) - s.started) / 1000)) : null}
+        <div class="fstep {s.state}">
+          <span class="ficon" aria-hidden="true">
+            {#if s.state === "busy"}<span class="spin"></span>{:else}{FETCH_ICON[s.state]}{/if}
+          </span>
+          <b>{s.name}</b>
+          <span class="ftext" title={s.text}>{s.text}</span>
+          {#if secs != null}<span class="ftime">{secs}s</span>{/if}
+        </div>
+      {/each}
+      {#if !fetching && onfetchclose}
+        <button class="uclose fclose" onclick={onfetchclose} aria-label="Dismiss">✕</button>
+      {/if}
+    </div>
+  {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
     class="wrap"
@@ -965,6 +1013,59 @@
   .uclose:hover,
   .uclose:focus-visible {
     color: var(--fg);
+  }
+  /* Fetching confirmations: a line for each service, under the search bar. */
+  .fetch {
+    position: relative;
+    display: grid;
+    gap: 2px;
+    margin-top: 6px;
+    padding: 6px 28px 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: 0.82rem;
+  }
+  .fstep {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .fstep b {
+    flex: 0 0 6.5em;
+  }
+  .ficon {
+    flex: 0 0 14px;
+    display: flex;
+    justify-content: center;
+    font-weight: 700;
+  }
+  .ftext {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .ftime {
+    flex: none;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .fstep.wait,
+  .fstep.skip {
+    color: var(--muted);
+  }
+  .fstep.ok .ficon {
+    color: var(--ok);
+  }
+  .fstep.bad {
+    color: var(--bad);
+  }
+  .fclose {
+    position: absolute;
+    top: 4px;
+    right: 4px;
   }
   .search {
     display: flex;
