@@ -122,6 +122,10 @@ pub struct AppState {
     pub log: Mutex<Option<OpenLog>>,
     /// A log the system asked to open (a double-clicked .qsox), until the page takes it.
     pub pending_open: Mutex<Option<String>>,
+    /// The call typed on the entry line but not logged yet: closing QSOXchange asks first, as N1MM+ does.
+    pub unlogged: Mutex<Option<String>>,
+    /// Closing has been asked about and agreed to: don't ask again.
+    pub quitting: std::sync::atomic::AtomicBool,
     pub contests: Mutex<Vec<ContestDef>>,
     pub contest_errors: Mutex<Vec<String>>,
     pub contest_dir: PathBuf,
@@ -192,6 +196,8 @@ impl AppState {
             documents_dir: documents_dir.to_path_buf(),
             qrz: Qrz::default(),
             pending_open: Mutex::new(None),
+            unlogged: Mutex::new(None),
+            quitting: std::sync::atomic::AtomicBool::new(false),
             cluster: Cluster::default(),
             heard: Default::default(),
             hub: shared::Hub::default(),
@@ -1266,6 +1272,39 @@ pub fn qtc_send_inner(
         let (rows, score) = scored_changes(log, &cty, &before, None);
         Ok(Changed::Rows { rows, removed: None, score: Some(score) })
     })
+}
+
+/// The page asks about closing with a contact not logged: `[call]`.
+pub const CONFIRM_CLOSE_EVENT: &str = "confirm-close";
+
+/// The call typed on the entry line and not yet logged (none when the line is empty), from the page.
+#[tauri::command]
+pub fn set_unlogged(state: State<AppState>, call: Option<String>) {
+    *state.unlogged.guard() = call.filter(|c| !c.trim().is_empty());
+}
+
+/// Closing without logging it was agreed to: quit.
+#[tauri::command]
+pub fn quit_now(app: AppHandle, state: State<AppState>) {
+    state.quitting.store(true, std::sync::atomic::Ordering::Relaxed);
+    app.exit(0);
+}
+
+/// Whether closing should wait to ask about a contact typed but not logged; if so, the page is asked.
+pub fn hold_for_unlogged(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    if state.quitting.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let Some(call) = state.unlogged.guard().clone() else {
+        return false;
+    };
+    let _ = app.emit_to("main", CONFIRM_CLOSE_EVENT, call);
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+    true
 }
 
 /// The log the system asked QSOXchange to open, if any, once.

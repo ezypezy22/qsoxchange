@@ -1081,6 +1081,10 @@ export const api = {
   logImportN1mm: (path: string) => invoke<ImportedN1mm>("log_import_n1mm", { path }),
   /** A file the system asked to open (a double-clicked .qsodb or .qsox), once. */
   takePendingOpen: () => invoke<string | null>("take_pending_open"),
+  /** The call typed on the entry line and not logged yet, or null: closing asks about it first. */
+  setUnlogged: (call: string | null) => invoke<void>("set_unlogged", { call }),
+  /** Close QSOXchange after all, without logging what's on the entry line. */
+  quitNow: () => invoke<void>("quit_now"),
   closeLog: () => invoke<void>("close_log"),
   getLog: () => routed<LogView | null>("get_log").then((v) => v && fillView(v)),
   updateSetup: (setup: LogSetup) => invoke<LogView>("update_setup", { setup }).then(fillView),
@@ -1223,6 +1227,9 @@ export const api = {
 
 export const RIG_STATUS_EVENT = "rig-status";
 export const ROTATOR_STATUS_EVENT = "rotator-status";
+/** Closing was held: a contact is typed but not logged. The payload is its call. */
+export const CONFIRM_CLOSE_EVENT = "confirm-close";
+
 /** A log is waiting to be opened: fetch it with `takePendingOpen`. */
 export const OPEN_FILE_EVENT = "open-file";
 export const CLUSTER_SPOT_EVENT = "cluster-spot";

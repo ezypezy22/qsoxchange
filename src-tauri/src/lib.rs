@@ -75,6 +75,13 @@ pub fn run() {
         // it: they'd otherwise keep it running, with no way back to the log (and an uninstaller
         // would find it still running).
         .on_window_event(|window, event| {
+            // A contact typed but not logged: ask first (the page does), as N1MM+ does.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+                && commands::hold_for_unlogged(window.app_handle())
+            {
+                api.prevent_close();
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
             }
@@ -162,6 +169,8 @@ pub fn run() {
             shared::share_stop,
             commands::log_open,
             commands::take_pending_open,
+            commands::set_unlogged,
+            commands::quit_now,
             commands::close_log,
             commands::get_log,
             commands::update_setup,
@@ -254,6 +263,13 @@ pub fn run() {
                 if let Some(path) = open_file::log_path_in(paths) {
                     open_file::deliver(app, path);
                 }
+            }
+            // Quitting from the menu (⌘Q) doesn't close the window first: ask here too. An exit the app makes
+            // itself (closing the window, or after asking) has a code, and goes ahead.
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = &event
+                && commands::hold_for_unlogged(app)
+            {
+                api.prevent_exit();
             }
             if let tauri::RunEvent::Exit = event {
                 let state = app.state::<AppState>();

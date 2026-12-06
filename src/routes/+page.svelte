@@ -14,6 +14,7 @@
     rangeTest,
     RIG_STATUS_EVENT,
     OPEN_FILE_EVENT,
+    CONFIRM_CLOSE_EVENT,
     GO_TO_BAND_EVENT,
     LOG_CHANGED_EVENT,
     TYPED_PLACE_EVENT,
@@ -140,6 +141,13 @@
   let noticeIsError = $state(false);
   let check = $state<CheckResult | null>(null);
   let typedCall = $state("");
+  // ---- Closing with a contact typed but not logged: asked about first, as N1MM+ does. ----
+  /** The call being asked about, while the question is up. */
+  let closeAsk = $state<string | null>(null);
+  $effect(() => {
+    // Only with a log open: the entry line keeps its last call when the log is closed.
+    api.setUnlogged((view && typedCall.trim()) || null).catch(() => {});
+  });
 
   /** Setup: the log's (or a new log's) setup, or none for the Lookups tab alone. */
   let setupDialog = $state<{ log: { initial: LogSetup; isNew: boolean } | null; tab?: "log" | SettingsSection } | null>(null);
@@ -186,12 +194,20 @@
     const more = nav.querySelector<HTMLElement>(".more");
     if (more) more.style.display = "";
     const away: Tuck[] = [];
+    const fits = () => nav.scrollWidth <= nav.clientWidth;
     for (const t of TUCK_ORDER) {
-      if (nav.scrollWidth <= nav.clientWidth) break;
+      if (fits()) break;
       const el = items.get(t);
       if (!el) continue;
       el.style.display = "none";
       away.push(t);
+    }
+    // Something wide that went late (the ticker) can leave room for what went before it: bring those back while they fit.
+    for (const t of [...away].reverse()) {
+      const el = items.get(t)!;
+      el.style.display = "";
+      if (fits()) away.splice(away.indexOf(t), 1);
+      else el.style.display = "none";
     }
     // More stays for the accent colour in a narrow window, even when every button fits.
     if (more && !away.some((t) => t !== "ticker") && !narrowTitle) more.style.display = "none";
@@ -254,20 +270,9 @@
   });
 
   /** Post a contact's station to the DX cluster: its call, at the frequency it was worked on, with its mode as the comment. */
-  async function spotFromLog(row: QsoRow) {
-    if (row.freq_khz == null) {
-      say(`${row.call} has no frequency in the log, which a spot needs`, true);
-      return;
-    }
-    if (!clusterStatus.connected) {
-      say("Not connected to a DX cluster: turn it on under Settings › DX cluster", true);
-      return;
-    }
-    try {
-      say(`Spotted: ${await api.clusterSpot(row.call, row.freq_khz, row.mode)}`);
-    } catch (e) {
-      say(errorText(e), true);
-    }
+  /** Spot a contact from the log: the spot box, with its call, frequency and mode, for a comment before it goes. */
+  function spotFromLog(row: QsoRow) {
+    spotBox = { call: row.call, freq: row.freq_khz ?? null, comment: row.mode, quick: true, worked: row.time };
   }
 
   function say(text: string, isError = false) {
@@ -279,7 +284,7 @@
   /** The station being looked up, from a right-click on a spot. */
   let lookupSpot = $state<Spot | null>(null);
   /** The box to spot a station by typing it: started from the call on the entry line and the radio's frequency. */
-  let spotBox = $state<{ call: string; freq: number | null } | null>(null);
+  let spotBox = $state<{ call: string; freq: number | null; comment?: string; quick?: boolean; worked?: string } | null>(null);
   function openSpotBox() {
     spotBox = { call: typedCall.trim().toUpperCase(), freq: rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null };
   }
@@ -577,6 +582,7 @@
   onMount(() => {
     const unlisten = listen<RigStatus>(RIG_STATUS_EVENT, (e) => (rig = e.payload));
     // A log double-clicked while QSOXchange is open.
+    const unlistenClose = listen<string>(CONFIRM_CLOSE_EVENT, (e) => (closeAsk = e.payload));
     const unlistenOpen = listen(OPEN_FILE_EVENT, async () => {
       const path = await api.takePendingOpen();
       if (path) await openPath(path);
@@ -701,6 +707,7 @@
     })();
     return () => {
       unlisten.then((f) => f());
+      unlistenClose.then((f) => f());
       unlistenOpen.then((f) => f());
       unlistenSpots.then((f) => f());
       unlistenCluster.then((f) => f());
@@ -1497,6 +1504,12 @@
       ).then((text) => say(text, rotator.error));
       return;
     }
+    // Alt+P spots the call on the entry line, as N1MM+'s Spot It does: the spot box, for a comment, then Enter.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "KeyP" && view && !document.querySelector("[role=dialog]")) {
+      e.preventDefault();
+      if (!entry?.spotIt()) say("Type a call to spot it", true);
+      return;
+    }
     const hasQtc = (view?.contest.scoring.qtc_points ?? 0) > 0;
     if (hasQtc && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyZ" && !qtcDialog && !document.querySelector("[role=dialog]")) {
       e.preventDefault();
@@ -1654,6 +1667,8 @@
             : `Update to ${updates.available.version}`}</button
         >
       {/if}
+      <!-- The strip's free room: a place to drag the window by (Tauri drags only by the element pressed itself). -->
+      <div class="navspace" data-tauri-drag-region></div>
       {#if showNotice || (notice && !dxTick)}
         <span class="notice" class:error={noticeIsError} title={notice}>{notice}</span>
       {:else if dxTick}
@@ -1772,6 +1787,7 @@
                   ongoband={goToBand}
                   onedit={editLast}
                   onnotice={say}
+                  onspotbox={(s) => (spotBox = { ...s, quick: true })}
                   onlookup={(s) => (lookupSpot = s)}
                   contest={view.contest}
                   setup={view.setup}
@@ -2129,6 +2145,9 @@
   <SpotDialog
     call={spotBox.call}
     freqKhz={spotBox.freq}
+    comment={spotBox.comment}
+    quick={spotBox.quick}
+    worked={spotBox.worked ?? null}
     connected={clusterStatus.connected}
     onsent={(line) => {
       spotBox = null;
@@ -2267,6 +2286,27 @@
       {/if}
     {/if}
   </div>
+{/if}
+{#if closeAsk}
+  <Modal
+    title="Close without logging {closeAsk}?"
+    onclose={() => {
+      closeAsk = null;
+      refocus();
+    }}
+  >
+    <p>{closeAsk} is on the entry line but hasn't been logged. Close QSOXchange without logging it?</p>
+    {#snippet footer()}
+      <button
+        class="primary"
+        onclick={() => {
+          closeAsk = null;
+          refocus();
+        }}>Go back and log it</button
+      >
+      <button class="danger" onclick={() => api.quitNow()}>Close without logging</button>
+    {/snippet}
+  </Modal>
 {/if}
 {#if openingsOpen && view}
   <BandOpeningsDialog qsos={view.qsos} onclose={() => (openingsOpen = false)} />
@@ -2566,6 +2606,11 @@
     top: 6px;
     right: 8px;
     cursor: pointer;
+  }
+  .navspace {
+    flex: 1 1 0;
+    align-self: stretch;
+    min-width: 0;
   }
   /* Minimal, Standard, Advanced: one segmented switch. */
   .views {

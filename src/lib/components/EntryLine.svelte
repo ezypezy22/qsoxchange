@@ -49,6 +49,7 @@
     ongoband,
     onedit,
     onnotice,
+    onspotbox,
     onlookup,
     check = $bindable(null),
     call = $bindable(""),
@@ -79,6 +80,8 @@
     onedit?: () => void;
     /** Say something in the toolbar. */
     onnotice?: (text: string, isError?: boolean) => void;
+    /** Spot the call on the entry line: the spot box, with its frequency and a comment to start from. */
+    onspotbox?: (spot: { call: string; freq: number | null; comment: string }) => void;
     /** Look a station up, from a spot on the spectrum. */
     onlookup?: (spot: Spot) => void;
     check?: CheckResult | null;
@@ -376,33 +379,18 @@
     api.keyerStop().catch(() => {});
   }
 
-  /** Spot It: two clicks, as a spot goes out to everyone on the cluster. */
-  let spotArmed = $state(false);
-  let spotTimer: ReturnType<typeof setTimeout> | undefined;
-  let canSpot = $derived(plausible && rig.connected && rig.freq_hz != null);
-  $effect(() => {
-    // Changing the call or frequency takes the first click back.
-    callKey;
-    rig.freq_hz;
-    spotArmed = false;
-  });
-
-  async function spotIt() {
-    if (!canSpot || rig.freq_hz == null) return;
-    if (!spotArmed) {
-      spotArmed = true;
-      clearTimeout(spotTimer);
-      spotTimer = setTimeout(() => (spotArmed = false), 4000);
-      return;
-    }
-    spotArmed = false;
-    clearTimeout(spotTimer);
-    try {
-      const sent = await api.clusterSpot(callKey, rig.freq_hz / 1000, comment.trim());
-      onnotice?.(`Spotted: ${sent}`);
-    } catch (e) {
-      onnotice?.(errorText(e), true);
-    }
+  /** Spot It: the spot box, with the call, the radio's frequency and a comment to start from (the entry line's,
+   * or the mode), to see and change before it goes to everyone on the cluster. */
+  let canSpot = $derived(plausible && !!onspotbox);
+  /** Spot the call on the entry line (the Spot button, or Alt+P): false if there's no call to spot. */
+  export function spotIt(): boolean {
+    if (!canSpot) return false;
+    onspotbox?.({
+      call: callKey,
+      freq: rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null,
+      comment: comment.trim() || mode,
+    });
+    return true;
   }
 
   /** Go to a band; false if it can't be changed here (the radio sets it, or the log doesn't offer it). */
@@ -830,14 +818,11 @@
     <button
       class="tool"
       tabindex="-1"
-      class:armed={spotArmed}
       onclick={spotIt}
       disabled={!canSpot}
-      title={canSpot
-        ? `Spot ${callKey} on ${((rig.freq_hz ?? 0) / 1000).toFixed(1)} to the DX cluster: click twice`
-        : "Needs a callsign and the radio's frequency"}
+      title={canSpot ? `Spot ${callKey} to the DX cluster (Alt+P): see the spot and add a comment, then Enter` : "Needs a callsign"}
     >
-      {spotArmed ? `Spot ${callKey} on ${((rig.freq_hz ?? 0) / 1000).toFixed(1)}?` : "Spot"}
+      Spot
     </button>
   {/snippet}
 

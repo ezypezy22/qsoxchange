@@ -1,12 +1,15 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import Modal from "./Modal.svelte";
-  import { api, errorText } from "$lib/api";
+  import { api, dateText, errorText, hhmm } from "$lib/api";
   import { bandOfKhz, parseFreqKhz } from "$lib/bands";
 
   let {
     call: initialCall = "",
     freqKhz = null,
+    comment: initialComment = "",
+    quick = false,
+    worked = null,
     connected,
     onsent,
     onclose,
@@ -15,6 +18,13 @@
     call?: string;
     /** The radio's frequency, if it's connected, to start from. */
     freqKhz?: number | null;
+    /** A comment to start from: the entry line's, or the contact's mode. */
+    comment?: string;
+    /** Opened to spot a station already chosen (from the entry line or the log): the cursor starts in the
+     * comment, and one press of Spot (or Enter) sends it. Opened blank, the first press asks first. */
+    quick?: boolean;
+    /** When the contact being spotted was made, from the log: a spot says it's on the air now. */
+    worked?: string | null;
     /** Whether the DX cluster is connected. */
     connected: boolean;
     /** The spot went out: the line that was sent. */
@@ -24,7 +34,7 @@
 
   let call = $state(untrack(() => initialCall.trim().toUpperCase()));
   let freqText = $state(untrack(() => (freqKhz != null ? freqKhz.toFixed(1) : "")));
-  let comment = $state("");
+  let comment = $state(untrack(() => initialComment.slice(0, 30)));
   /** A spot goes out to everyone on the cluster: the first click asks, the second sends. */
   let armed = $state(false);
   let sending = $state(false);
@@ -53,7 +63,7 @@
 
   async function send() {
     if (!ready || khz == null) return;
-    if (!armed) {
+    if (!armed && !quick) {
       armed = true;
       return;
     }
@@ -81,7 +91,7 @@
       <label>
         Call
         <!-- svelte-ignore a11y_autofocus -->
-        <input class="mono call" bind:value={call} onblur={() => (call = callUp)} autofocus spellcheck="false" autocomplete="off" />
+        <input class="mono call" bind:value={call} onblur={() => (call = callUp)} autofocus={!quick} spellcheck="false" autocomplete="off" />
       </label>
       <label>
         Frequency (kHz, or MHz)
@@ -98,23 +108,27 @@
     </p>
     <label>
       Comment (up to 30 characters)
-      <input bind:value={comment} maxlength="30" placeholder="e.g. FT8 -12dB, up 1, 5/9" spellcheck="false" autocomplete="off" />
+      <!-- svelte-ignore a11y_autofocus -->
+      <input bind:value={comment} maxlength="30" placeholder="e.g. FT8 -12dB, up 1, 5/9" spellcheck="false" autocomplete="off" autofocus={quick} />
     </label>
     {#if line}<p class="line mono" title="What the cluster will receive">{line}</p>{/if}
+    {#if worked && Date.now() - Date.parse(worked) > 2 * 3_600_000}
+      <p class="warn">Worked {dateText(worked)} {hhmm(worked)}: a spot tells everyone it's on the air now.</p>
+    {/if}
     {#if !connected}
       <p class="error">Not connected to a DX cluster: turn it on under Settings › DX cluster.</p>
     {:else if callUp && !callOk}
       <p class="hint">That doesn't look like a callsign yet.</p>
     {/if}
     {#if error}<p class="error">{error}</p>{/if}
-    <!-- Enter inside the form asks, and again sends. -->
+    <!-- Enter inside the form asks, and again sends (or sends at once, when the station was chosen first). -->
     <button type="submit" hidden aria-hidden="true" tabindex="-1">Spot</button>
   </form>
 
   {#snippet footer()}
     <button onclick={onclose}>Cancel</button>
     <button class="primary" class:armed onclick={send} disabled={!ready}>
-      {sending ? "Sending…" : armed ? "Send to everyone on the cluster" : "Spot"}
+      {sending ? "Sending…" : armed || quick ? "Send to everyone on the cluster" : "Spot"}
     </button>
   {/snippet}
 </Modal>

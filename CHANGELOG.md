@@ -9,6 +9,18 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.20] - 2026-12-07
+
+### Added
+
+- **Alt+P spots the call on the entry line**, as N1MM+'s Spot It does: the spot box opens with the cursor in the comment, and Enter sends it.
+- **A comment on a spot from the entry line or the log.** Spot on the entry line, and Spot in a contact's right-click menu, now open the spot box with the call and frequency filled in and the cursor in the comment: write one (or keep what's there) and press Enter. It starts with the entry line's comment, or the mode. Before, the entry line sent its contact comment without showing it, and the log sent just the mode. The box warns when the contact from the log was more than two hours ago. (#1)
+- **A warning before closing with a contact not logged**, as N1MM+ gives. Closing QSOXchange (its ✕, Alt+F4, or ⌘Q on a Mac) with a call on the entry line asks first: go back and log it, or close without logging. (#7)
+
+### Fixed
+
+- **The title bar's free room drags the window again.** When the DXpedition ticker didn't fit, the buttons put away to make room for it stayed away, leaving a gap that couldn't be used to drag the window. Now they come back while they fit, and any room left is a place to drag the window by.
+
 ## [26.12.19] - 2026-12-06
 
 ### Added

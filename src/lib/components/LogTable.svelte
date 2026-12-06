@@ -46,7 +46,7 @@
     ondelete: (row: QsoRow) => void;
     /** Several selected contacts deleted at once. */
     ondeleteMany?: (rows: QsoRow[]) => void;
-    /** Post this contact's station to the DX cluster as a spot, after a second click to confirm. */
+    /** Post this contact's station to the DX cluster as a spot: opens the spot box for a comment first. */
     onspot?: (row: QsoRow) => void;
     /** Send these contacts to an online log; none when it can't be done from here (a joined log). */
     onupload?: (rows: QsoRow[], to: "qrz" | "clublog" | "lotw") => void;
@@ -131,7 +131,7 @@
   });
 
   /** The right-click menu: which contact, where, and whether Delete was clicked once. */
-  let menu = $state<{ row: QsoRow; x: number; y: number; confirming: boolean; spotting: boolean; many: boolean } | null>(null);
+  let menu = $state<{ row: QsoRow; x: number; y: number; confirming: boolean; many: boolean } | null>(null);
   let menuEl: HTMLDivElement | undefined = $state();
 
   function openMenu(e: MouseEvent, row: QsoRow) {
@@ -142,7 +142,6 @@
       x: Math.min(e.clientX, innerWidth - 200),
       y: Math.min(e.clientY, innerHeight - (onupload ? 200 : 90) - (onspot ? 30 : 0)),
       confirming: false,
-      spotting: false,
       many: pickedSet.has(row.id) && picked.length > 1 && !!ondeleteMany,
     };
   }
@@ -164,23 +163,11 @@
     turnToCall(row.call, row.rcvd_locator);
   }
 
-  /** A spot goes out to everyone on the cluster, so the first click asks and the second sends. */
+  /** The spot box, to see the spot and add a comment before it goes to everyone on the cluster. */
   function menuSpot() {
-    if (!menu!.spotting) {
-      menu!.spotting = true;
-      menu!.confirming = false;
-      return;
-    }
     const row = menu!.row;
     closeMenu();
     onspot?.(row);
-  }
-
-  /** What the second click will send, and how long ago the contact was: a spot says the station is on the air now. */
-  function spotAsk(row: QsoRow): string {
-    const hours = (Date.now() - Date.parse(row.time)) / 3_600_000;
-    const when = hours > 2 ? `, worked ${dateText(row.time)}` : "";
-    return `Spot ${row.call} on ${(row.freq_khz ?? 0).toFixed(1)} ${row.mode}${when}? Click to confirm`;
   }
 
   function menuUpload(sending: QsoRow[], to: "qrz" | "clublog" | "lotw") {
@@ -192,7 +179,6 @@
   function menuDelete() {
     if (!menu!.confirming) {
       menu!.confirming = true;
-      menu!.spotting = false;
       return;
     }
     const row = menu!.row;
@@ -916,13 +902,10 @@
       {@const f = menu.row.freq_khz}
       <button
         role="menuitem"
-        class="danger"
-        class:confirming={menu.spotting}
-        disabled={f == null}
         onclick={menuSpot}
-        title={f == null ? "This contact has no frequency, which a spot needs" : "Post this station to the DX cluster, for everyone on it to see"}
+        title="Post this station to the DX cluster, for everyone on it to see: the spot box opens to add a comment first"
       >
-        {menu.spotting ? spotAsk(menu.row) : `Spot ${menu.row.call} on the cluster…`}
+        Spot {menu.row.call} on the cluster…
       </button>
     {/if}
     {#if onupload}
