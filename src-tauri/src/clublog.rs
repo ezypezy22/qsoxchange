@@ -263,56 +263,224 @@ fn states_in(page: &Value) -> (Vec<Record>, Option<String>) {
 
 /// Every contact in the log on Club Log, as ADIF records: first the whole list (so each is
 /// marked as on Club Log), then the ones LoTW has a state for. A page is 500 contacts, so a
-/// log of 30,000 takes some 70 of Club Log's 500 requests a day.
-pub async fn fetch_log(cfg: &ClubLogConfig, progress: &(dyn Fn(String) + Send + Sync)) -> Result<Vec<Record>, String> {
+/// log of 30,000 takes some 70 of Club Log's 500 requests a day. Also how many contacts Club
+/// Log couldn't send, and were stepped past (see `step_past`).
+pub async fn fetch_log(cfg: &ClubLogConfig, progress: &(dyn Fn(String) + Send + Sync)) -> Result<(Vec<Record>, usize), String> {
     cfg.check()?;
     let http = client(Duration::from_secs(60))?;
     let call = cfg.call();
-    let mut records =
-        fetch_pages(cfg, &http, "qsos", &|n| progress(format!("Downloading {call}'s log from Club Log: {n} contacts so far…"))).await?;
-    records.append(
-        &mut fetch_pages(cfg, &http, "lotw-state", &|n| progress(format!("Downloading Club Log's LoTW matches: {n} so far…"))).await?,
-    );
-    Ok(records)
+    let mut budget = SKIP_BUDGET;
+    let (mut records, skipped) = fetch_pages(cfg, &http, "qsos", &mut budget, &|n| {
+        progress(format!("Downloading {call}'s log from Club Log: {n} contacts so far…"))
+    })
+    .await?;
+    let (mut matched, skipped_lotw) = fetch_pages(cfg, &http, "lotw-state", &mut budget, &|n| {
+        progress(format!("Downloading Club Log's LoTW matches: {n} so far…"))
+    })
+    .await?;
+    records.append(&mut matched);
+    Ok((records, skipped + skipped_lotw))
 }
 
-/// Every page of `/logs/{call}/{what}`, as records.
+/// The requests a fetch may spend finding its way past contacts Club Log can't send, of the 500 a day.
+const SKIP_BUDGET: usize = 80;
+/// The contacts a fetch steps past before it gives up: more than this and something else is wrong.
+const MOST_SKIPPED: usize = 3;
+
+/// One page of `/logs/{call}/{what}`: at most `limit` contacts after `cursor`.
+async fn page(cfg: &ClubLogConfig, http: &reqwest::Client, what: &str, cursor: Option<&str>, limit: usize) -> Result<Value, (u16, String)> {
+    let mut url = format!("{API}/logs/{}/{what}?limit={limit}", cfg.call());
+    if let Some(c) = cursor {
+        url.push_str(&format!("&cursor={c}"));
+    }
+    let (_, body) = send_status(cfg, http.get(&url)).await?;
+    serde_json::from_str(&body).map_err(|_| (0, "Club Log's reply wasn't what was expected".to_string()))
+}
+
+/// Every page of `/logs/{call}/{what}`, as records, and how many contacts were stepped past.
 async fn fetch_pages(
     cfg: &ClubLogConfig,
     http: &reqwest::Client,
     what: &str,
+    budget: &mut usize,
     progress: &(dyn Fn(usize) + Send + Sync),
-) -> Result<Vec<Record>, String> {
+) -> Result<(Vec<Record>, usize), String> {
     let mut records = Vec::new();
     let mut cursor: Option<String> = None;
+    let mut skipped = 0;
     for _ in 0..MAX_PAGES {
         progress(records.len());
-        let mut url = format!("{API}/logs/{}/{what}?limit={PAGE}", cfg.call());
-        if let Some(c) = &cursor {
-            url.push_str(&format!("&cursor={c}"));
+        let mut reply = page(cfg, http, what, cursor.as_deref(), PAGE).await;
+        // A fault on Club Log's side (a 5xx) is tried once more.
+        if matches!(reply, Err((status, _)) if status >= 500) {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            reply = page(cfg, http, what, cursor.as_deref(), PAGE).await;
         }
-        // A fault on Club Log's side (a 5xx) is tried once more before the fetch gives up.
-        let (_, body) = match send_status(cfg, http.get(&url)).await {
-            Err((status, _)) if status >= 500 => {
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                send(cfg, http.get(&url)).await?
+        let v = match reply {
+            Ok(v) => v,
+            // Again: Club Log fails on something in this page every time. Take what it can send, and go past the rest.
+            Err((status, message)) if status >= 500 && skipped < MOST_SKIPPED => {
+                match step_past(cfg, http, what, cursor.clone(), &mut records, budget).await {
+                    Step::Past(next) => {
+                        skipped += 1;
+                        cursor = Some(next);
+                        continue;
+                    }
+                    Step::End => break,
+                    Step::Stuck => {
+                        return Err(format!("{message} (after {} contacts; it fails on the same ones each time)", records.len()));
+                    }
+                }
             }
-            other => other.map_err(|(_, e)| e)?,
+            Err((_, message)) => return Err(message),
         };
-        let page: Value = serde_json::from_str(&body).map_err(|_| "Club Log's reply wasn't what was expected".to_string())?;
-        let (mut found, next) = states_in(&page);
+        let (mut found, next) = states_in(&v);
         records.append(&mut found);
         match next {
             Some(n) => cursor = Some(n),
             None => break,
         }
     }
-    Ok(records)
+    Ok((records, skipped))
+}
+
+enum Step {
+    /// Past the contact Club Log can't send: go on from here.
+    Past(String),
+    /// Everything after it came in: the list is done.
+    End,
+    /// Out of requests to spend, or not a fault in one contact.
+    Stuck,
+}
+
+/// Club Log's cursor is the last contact's id (`qsoid`), in base64, and a page holds the
+/// contacts after it. When a page fails every time, smaller pages from the same place take
+/// the contacts before the one it can't send; then the smallest id to start after that
+/// works, found by doubling and halving, steps past that one contact.
+async fn step_past(
+    cfg: &ClubLogConfig,
+    http: &reqwest::Client,
+    what: &str,
+    mut cursor: Option<String>,
+    records: &mut Vec<Record>,
+    budget: &mut usize,
+) -> Step {
+    // Smaller and smaller pages, up to the contact that fails on its own.
+    let ok = |budget: &mut usize| {
+        if *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
+        true
+    };
+    for limit in [100, 20, 5, 1] {
+        loop {
+            if !ok(budget) {
+                return Step::Stuck;
+            }
+            match page(cfg, http, what, cursor.as_deref(), limit).await {
+                Ok(v) => {
+                    let (mut found, next) = states_in(&v);
+                    records.append(&mut found);
+                    match next {
+                        Some(n) => cursor = Some(n),
+                        None => return Step::End,
+                    }
+                }
+                Err((status, _)) if status >= 500 => break,
+                Err(_) => return Step::Stuck,
+            }
+        }
+    }
+    // The contact after `last` fails. Find the smallest id to start after that works: that's its id.
+    let last = cursor.as_deref().and_then(cursor_id).unwrap_or(0);
+    let works = async |after: u64, budget: &mut usize| -> Option<bool> {
+        if !ok(budget) {
+            return None;
+        }
+        match page(cfg, http, what, Some(&cursor_of(after)), 1).await {
+            Ok(_) => Some(true),
+            Err((status, _)) if status >= 500 => Some(false),
+            Err(_) => None,
+        }
+    };
+    let mut lo = last;
+    let mut step = 1u64;
+    let mut hi;
+    loop {
+        hi = last.saturating_add(step);
+        match works(hi, budget).await {
+            Some(true) => break,
+            Some(false) => lo = hi,
+            None => return Step::Stuck,
+        }
+        if step > u64::MAX / 4 {
+            return Step::Stuck;
+        }
+        step *= 2;
+    }
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        match works(mid, budget).await {
+            Some(true) => hi = mid,
+            Some(false) => lo = mid,
+            None => return Step::Stuck,
+        }
+    }
+    Step::Past(cursor_of(hi))
+}
+
+/// The contact id in a cursor (base64 of its digits).
+fn cursor_id(cursor: &str) -> Option<u64> {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bits = 0u32;
+    let mut n = 0;
+    let mut out = Vec::new();
+    for c in cursor.trim_end_matches('=').bytes() {
+        bits = (bits << 6) | ALPHABET.iter().position(|&a| a == c)? as u32;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+            bits &= (1 << n) - 1;
+        }
+    }
+    std::str::from_utf8(&out).ok()?.parse().ok()
+}
+
+/// The cursor for the contacts after id `id`.
+fn cursor_of(id: u64) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes = id.to_string().into_bytes();
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let v = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[((v >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cursor_is_the_last_contacts_id() {
+        // As Club Log sends them: the id's digits in base64.
+        assert_eq!(cursor_id("Nzc3MTgwMjQz"), Some(777180243));
+        assert_eq!(cursor_of(777180243), "Nzc3MTgwMjQz");
+        for id in [0, 7, 42, 999, 1234, 777180512, u64::MAX] {
+            assert_eq!(cursor_id(&cursor_of(id)), Some(id));
+        }
+        assert_eq!(cursor_id("not a cursor!"), None);
+    }
 
     fn cfg(token: &str, call: &str) -> ClubLogConfig {
         ClubLogConfig { realtime: true, token: token.into(), callsign: call.into() }

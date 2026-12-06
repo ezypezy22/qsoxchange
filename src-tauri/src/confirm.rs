@@ -30,6 +30,8 @@ pub struct MergeSummary {
     pub on_qrz: usize,
     /// Only confirmations since this day (YYYY-MM-DD) were asked for; empty when all were.
     pub since: String,
+    /// Contacts the online log couldn't send (a fault on its side), stepped past so the rest came in.
+    pub skipped: usize,
 }
 
 /// Whether a contact is confirmed by LoTW, a QSL card or QRZ Logbook.

@@ -113,6 +113,23 @@ fn last_qsl(report: &str) -> Option<String> {
     (date.len() == 10 && date.as_bytes()[4] == b'-').then_some(date)
 }
 
+/// How long LoTW can go without sending anything (making the report, or between parts of it).
+const READ_TIMEOUT: Duration = Duration::from_secs(180);
+/// The longest a fetch can take in all.
+const WHOLE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+
+/// A failed fetch, as a sentence: a timeout says what to try.
+fn lotw_error(e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        return format!(
+            "LoTW stopped sending for {} minutes, so the fetch gave up. LoTW is often slow: try again later. \
+             After one fetch that works, the next ask only for what's new, which is much quicker",
+            READ_TIMEOUT.as_secs() / 60
+        );
+    }
+    crate::http::describe("LoTW", e)
+}
+
 /// The contacts LoTW has confirmed for `login`: every one, or with `since` (YYYY-MM-DD)
 /// only those confirmed since that day. Also the day to ask from next time.
 pub async fn fetch_confirmations(
@@ -130,27 +147,39 @@ pub async fn fetch_confirmations(
         Some(s) => format!("Signing in to LoTW and asking for confirmations since {s}…"),
         None => "Signing in to LoTW and asking for every confirmation…".into(),
     });
-    let mut response = reqwest::Client::new()
-        .get(REPORT_URL)
-        .header(reqwest::header::USER_AGENT, agent)
-        .query(&[
-            ("login", login),
-            ("password", password),
-            ("qso_query", "1"),
-            ("qso_qsl", "yes"),
-            ("qso_qsldetail", "yes"),
-            ("qso_qslsince", since.unwrap_or("1900-01-01")),
-        ])
-        .timeout(Duration::from_secs(180))
-        .send()
+    // A first fetch for a big log can take LoTW many minutes to make and send. So there's no limit on the
+    // whole of it, only on LoTW going quiet (READ_TIMEOUT), and a far one (WHOLE_TIMEOUT) so it can't hang.
+    let client = reqwest::Client::builder()
+        .user_agent(agent)
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(READ_TIMEOUT)
+        .build()
+        .map_err(|e| crate::http::describe("LoTW", e))?;
+    let fetch = async {
+        let mut response = client
+            .get(REPORT_URL)
+            .query(&[
+                ("login", login),
+                ("password", password),
+                ("qso_query", "1"),
+                ("qso_qsl", "yes"),
+                // Not qso_qsldetail: the station details it adds aren't used, and they make the report far bigger.
+                ("qso_qslsince", since.unwrap_or("1900-01-01")),
+            ])
+            .send()
+            .await
+            .map_err(lotw_error)?;
+        // LoTW takes a while to make the report (the wait above), and to send a big one: say how much has come.
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(lotw_error)? {
+            body.extend_from_slice(&chunk);
+            progress(format!("Downloading the LoTW report: {} KB…", body.len() / 1024));
+        }
+        Ok::<_, String>(body)
+    };
+    let body = tokio::time::timeout(WHOLE_TIMEOUT, fetch)
         .await
-        .map_err(|e| format!("LoTW: {}", e.without_url()))?;
-    // LoTW takes a while to make the report (the wait above), and to send a big one: say how much has come.
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| format!("LoTW: {}", e.without_url()))? {
-        body.extend_from_slice(&chunk);
-        progress(format!("Downloading the LoTW report: {} KB…", body.len() / 1024));
-    }
+        .map_err(|_| format!("LoTW took more than {} minutes: try again later", WHOLE_TIMEOUT.as_secs() / 60))??;
     let reply = String::from_utf8_lossy(&body).into_owned();
     // A refused login comes back as a web page, not a report.
     if !reply.to_ascii_lowercase().contains("<eoh>") {

@@ -1208,6 +1208,7 @@
     if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log`);
     if (s.on_clublog) parts.push(`${s.on_clublog.toLocaleString()} marked as on Club Log`);
     if (s.on_qrz) parts.push(`${s.on_qrz.toLocaleString()} marked as in the QRZ Logbook`);
+    if (s.skipped) parts.push(`${s.skipped} Club Log couldn't send (a fault on its side), left out`);
     const since = s.since ? ` since ${s.since}` : "";
     return `${s.confirmed.toLocaleString()} confirmations${since}: ${parts.join(", ")}`;
   }

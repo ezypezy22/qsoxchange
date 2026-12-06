@@ -2029,9 +2029,11 @@ pub async fn clublog_test(config: ClubLogConfig) -> CmdResult<String> {
 #[tauri::command]
 pub async fn clublog_sync(app: AppHandle, state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<SyncResult> {
     let progress = confirm_progress(&app, "clublog");
-    let records = clublog::fetch_log(&config, &progress).await?;
+    let (records, skipped) = clublog::fetch_log(&config, &progress).await?;
     progress(format!("Matching {} Club Log records with the log…", records.len()));
-    merge_confirmations(&state, &records)
+    let mut result = merge_confirmations(&state, &records)?;
+    result.summary.skipped = skipped;
+    Ok(result)
 }
 
 /// What a fetch of confirmations is doing now, for the log's Fetch confirmations button.

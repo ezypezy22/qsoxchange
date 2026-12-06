@@ -759,6 +759,8 @@ export interface MergeSummary {
   on_qrz: number;
   /** Only confirmations since this day (YYYY-MM-DD) were fetched; empty when all were. */
   since: string;
+  /** Contacts the online log couldn't send (a fault on its side), stepped past so the rest came in. */
+  skipped: number;
 }
 
 export interface SyncResult {

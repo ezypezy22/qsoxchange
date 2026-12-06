@@ -16,6 +16,7 @@ mod dxped;
 mod export;
 mod geo;
 mod heard;
+mod http;
 mod import;
 mod keyer;
 mod lock;
