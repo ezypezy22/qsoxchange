@@ -83,7 +83,7 @@
   import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import RotatorDialog from "$lib/components/RotatorDialog.svelte";
-  import { rotator, togglePath, turnToCall, watchRotator } from "$lib/rotator.svelte";
+  import { rotator, stopRotator, togglePath, turnToCall, watchRotator } from "$lib/rotator.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
   import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
   import SpotDialog from "$lib/components/SpotDialog.svelte";
@@ -1466,17 +1466,34 @@
       menuOpen = null;
       return;
     }
-    // Alt+T turns the antenna to the call on the entry line, and again toggles short and long
-    // path; Shift+Alt+T goes straight to the long path.
-    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyT" && rotator.status.set_up && !document.querySelector("[role=dialog]")) {
+    // The antenna, from the keyboard. As in N1MM+: Alt+J turns it to the call on the entry line by the
+    // short path, Alt+L by the long path, and Ctrl+Alt+J stops it. Alt+T is short path, and again
+    // toggles short and long; Shift+Alt+T goes straight to the long path. By the key's place (code), as
+    // Option with a letter types a symbol on a Mac.
+    const rotorKey =
+      e.altKey && !e.metaKey && rotator.status.set_up && !document.querySelector("[role=dialog]")
+        ? e.ctrlKey
+          ? e.code === "KeyJ" && !e.shiftKey && "stop"
+          : e.code === "KeyJ" && !e.shiftKey
+            ? "short"
+            : e.code === "KeyL" && !e.shiftKey
+              ? "long"
+              : e.code === "KeyT" && (e.shiftKey ? "long" : "toggle")
+        : false;
+    if (rotorKey) {
       e.preventDefault();
+      if (rotorKey === "stop") {
+        stopRotator().then((text) => say(text, rotator.error));
+        return;
+      }
       if (!typedCall.trim()) {
         say("Type a call to turn the antenna to it", true);
         return;
       }
-      (e.shiftKey ? turnToCall(typedCall, check?.known_locator, true) : togglePath(typedCall, check?.known_locator)).then((text) =>
-        say(text, rotator.error),
-      );
+      (rotorKey === "toggle"
+        ? togglePath(typedCall, check?.known_locator)
+        : turnToCall(typedCall, check?.known_locator, rotorKey === "long")
+      ).then((text) => say(text, rotator.error));
       return;
     }
     const hasQtc = (view?.contest.scoring.qtc_points ?? 0) > 0;

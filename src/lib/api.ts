@@ -1143,7 +1143,8 @@ export const api = {
   lotwTqsl: (path: string) => invoke<string | null>("lotw_tqsl", { path }),
   /** Mark the contacts LoTW has confirmed as confirmed. */
   /** LoTW's confirmations since the last fetch for this log, or with `all` every one. */
-  lotwSync: (config: LotwConfig, all = false) => invoke<SyncResult>("lotw_sync", { config, all }),
+  lotwSync: (config: LotwConfig, all = false) =>
+    invoke<SyncResult>("lotw_sync", { config, all }).then((r) => ({ ...r, view: fillView(r.view) })),
   /** Sign the contacts not yet sent to LoTW with TQSL, upload them and mark them sent. */
   /** Sign and send the contacts not yet sent to LoTW, or with `ids` those contacts. */
   lotwUpload: (config: LotwConfig, ids?: number[]) =>

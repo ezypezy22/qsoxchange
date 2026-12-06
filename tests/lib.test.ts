@@ -71,3 +71,15 @@ test("where the sun is overhead: the tropics at the solstices, and the time of d
   // And at midnight UTC, on the other side of the world.
   assert.ok(Math.abs(subsolarPoint(new Date("2026-12-06T00:00:00Z")).lon) > 175);
 });
+
+// Every call that brings back log rows has to put back what the backend leaves out (empty fields):
+// a row without them stops the log drawing (LoTW's fetch did, with a 500 page).
+test("every call returning a log view fills in its rows", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const api = await readFile(new URL("../src/lib/api.ts", import.meta.url), "utf8");
+  const calls = [...api.matchAll(/^\s+(\w+): \([^)]*\) =>\s*\n?\s*(?:invoke|routed)<([^>(]+)>\("(\w+)"[^\n]*(\n\s+\.then[^\n]*)?/gm)];
+  const viewTypes = /SyncResult|ImportResult|LogView|view: LogView/;
+  const missing = calls.filter((m) => viewTypes.test(m[2]) && !/fillView|fillChanged|fillLogged/.test(m[0])).map((m) => m[3]);
+  assert.ok(calls.length > 20, "the API's calls were found");
+  assert.deepEqual(missing, []);
+});

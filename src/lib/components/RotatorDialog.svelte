@@ -216,9 +216,10 @@
       {/if}
     </p>
     <p class="hint">
-      Turn the antenna from the Rotator tile in the side panel (180° turns it round), with Alt+T (the call on the entry
-      line, short path; press it again to switch between short and long path) or Shift+Alt+T (long path), or by
-      right-clicking a spot or a contact in the log.
+      Turn the antenna from the Rotator tile in the side panel (180° turns it round), from the keyboard, or by
+      right-clicking a spot or a contact in the log. The keys turn it to the call on the entry line, as in N1MM+:
+      Alt+J short path, Alt+L long path, and Ctrl+Alt+J stops it. Alt+T also turns it short path, and pressed again
+      switches between short and long path; Shift+Alt+T is long path. (On a Mac, Alt is the Option key.)
     </p>
   </div>
 

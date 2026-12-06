@@ -161,7 +161,7 @@
             class:aimed={aimed === false}
             disabled={!to}
             onclick={() => to && turnTo(to.short, `${C_} short path`, { call: C_, long: false })}
-            title="Turn to {C_}, short path (Alt+T; press it again for the long path)"
+            title="Turn to {C_}, short path (Alt+J, as in N1MM+; or Alt+T, which again switches to the long path)"
           >
             SP {to ? degText(to.short) : ""}
           </button>
@@ -169,7 +169,7 @@
             class:aimed={aimed === true}
             disabled={!to}
             onclick={() => to && turnTo(to.long, `${C_} long path`, { call: C_, long: true })}
-            title="Turn to {C_}, long path (Shift+Alt+T)"
+            title="Turn to {C_}, long path (Alt+L, as in N1MM+; or Shift+Alt+T)"
           >
             LP {to ? degText(to.long) : ""}
           </button>
@@ -178,7 +178,7 @@
       <form class="turn" onsubmit={typedTurn}>
         <div class="line">
           <input bind:value={typed} placeholder="Heading" inputmode="numeric" aria-label="Heading to turn to" />
-          <button class="stop" type="button" onclick={stopRotator} title="Stop turning">Stop</button>
+          <button class="stop" type="button" onclick={stopRotator} title="Stop turning (Ctrl+Alt+J)">Stop</button>
         </div>
         <div class="seg" role="group" aria-label="Turn round">
           <button type="button" class:on={rotatorPrefs.spin === "ccw"} aria-pressed={rotatorPrefs.spin === "ccw"} onclick={() => spin("ccw")} title="180° turns anticlockwise (click again to let it go either way)">↺</button>

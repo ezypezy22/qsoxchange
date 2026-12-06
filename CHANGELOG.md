@@ -11,8 +11,13 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## [26.12.18] - 2026-12-06
 
+### Added
+
+- **N1MM+'s rotator keys.** **Alt+J** turns the antenna to the call on the entry line by the short path, **Alt+L** by the long path, and **Ctrl+Alt+J** stops it, as in N1MM+. Alt+T and Shift+Alt+T still work. On a Mac, Alt is the Option key.
+
 ### Fixed
 
+- **A LoTW fetch that worked no longer ends on an "Internal Error" (500) page.** Its result reached the log without the fields left out when they're empty, and the log couldn't draw. Now it's filled in, as the Club Log and QRZ fetches' are, and a test checks every call that brings back the log.
 - **Fetching confirmations from LoTW no longer fails on a big log** with "error decoding response body". A first fetch for a log of thousands of contacts can take LoTW several minutes to make and send, and QSOXchange gave up after three. Now it waits as long as LoTW keeps sending, and gives up only if LoTW goes quiet for three minutes (or after 20 in all), saying so plainly. It also asks LoTW for a smaller report, without the station details it doesn't use, which is quicker. (#5)
 - **Fetching from Club Log gets past a contact Club Log can't send.** Club Log can fail on one contact in a log every time ("The API hit an unexpected error"), and that stopped the whole fetch. Now QSOXchange takes everything before it in smaller pages, steps past that one contact and carries on, then says how many were left out. It spends at most 80 of Club Log's 500 requests a day doing this. (#6)
 - **A failed download says why:** a timeout or a dropped connection, rather than only "error decoding response body".
