@@ -432,6 +432,18 @@
     scrollTop = 0;
   });
 
+  // Far down the log: a button back to the top, which in log order is the newest contact.
+  let farDown = $derived(scrollTop > viewH * 1.5);
+  function toTop() {
+    if (wrapEl) wrapEl.scrollTop = 0;
+    scrollTop = 0;
+  }
+  /** Back to the log's own order, newest first, at the top. */
+  function toLatest() {
+    sort = null;
+    toTop();
+  }
+
   let scrollFrame = 0;
   function onscroll() {
     closeMenu();
@@ -882,6 +894,16 @@
       </tbody>
     </table>
   </div>
+  {#if farDown || (sort && scrollTop > 0)}
+    <div class="jump">
+      {#if sort}
+        <button onclick={toTop} title="To the top of the list, in this sort">↑ Top</button>
+        <button onclick={toLatest} title="Back to the log's own order, the newest contact first">Latest</button>
+      {:else}
+        <button onclick={toTop} title="To the newest contact, at the top (or Home, in the log)">↑ Latest</button>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 {#if menu}
@@ -924,10 +946,29 @@
 
 <style>
   .log {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 6px;
     height: 100%;
+  }
+  /* Back to the top: over the log's bottom right corner, clear of its scroll bar. */
+  .jump {
+    position: absolute;
+    right: 22px;
+    bottom: 12px;
+    z-index: 3;
+    display: flex;
+    gap: 6px;
+  }
+  .jump button {
+    padding: 4px 12px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--panel);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.4);
   }
   /* An upload from the log, in the search row: under way, then how it went. */
   .upload {

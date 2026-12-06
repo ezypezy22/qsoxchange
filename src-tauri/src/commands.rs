@@ -2029,10 +2029,14 @@ pub async fn clublog_test(config: ClubLogConfig) -> CmdResult<String> {
 #[tauri::command]
 pub async fn clublog_sync(app: AppHandle, state: State<'_, AppState>, config: ClubLogConfig) -> CmdResult<SyncResult> {
     let progress = confirm_progress(&app, "clublog");
-    let (records, skipped) = clublog::fetch_log(&config, &progress).await?;
-    progress(format!("Matching {} Club Log records with the log…", records.len()));
-    let mut result = merge_confirmations(&state, &records)?;
-    result.summary.skipped = skipped;
+    let fetched = clublog::fetch_log(&config, &progress).await?;
+    progress(format!("Matching {} Club Log records with the log…", fetched.records.len()));
+    let mut result = merge_confirmations(&state, &fetched.records)?;
+    result.summary.skipped = fetched.skipped;
+    if let Some(why) = fetched.stopped {
+        result.summary.note =
+            format!("Club Log stopped partway: {why}. What came before it has been used: fetch again later for the rest.");
+    }
     Ok(result)
 }
 

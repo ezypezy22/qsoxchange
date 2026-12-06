@@ -32,6 +32,8 @@ pub struct MergeSummary {
     pub since: String,
     /// Contacts the online log couldn't send (a fault on its side), stepped past so the rest came in.
     pub skipped: usize,
+    /// Anything else to say: the online log stopped partway, say.
+    pub note: String,
 }
 
 /// Whether a contact is confirmed by LoTW, a QSL card or QRZ Logbook.

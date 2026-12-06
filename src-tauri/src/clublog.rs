@@ -261,78 +261,156 @@ fn states_in(page: &Value) -> (Vec<Record>, Option<String>) {
     (out, next)
 }
 
+/// What a fetch brought: the records, how many contacts Club Log couldn't send and were stepped
+/// past, and why it stopped early if it did (what came before is still good).
+pub struct Fetched {
+    pub records: Vec<Record>,
+    pub skipped: usize,
+    pub stopped: Option<String>,
+}
+
 /// Every contact in the log on Club Log, as ADIF records: first the whole list (so each is
 /// marked as on Club Log), then the ones LoTW has a state for. A page is 500 contacts, so a
-/// log of 30,000 takes some 70 of Club Log's 500 requests a day. Also how many contacts Club
-/// Log couldn't send, and were stepped past (see `step_past`).
-pub async fn fetch_log(cfg: &ClubLogConfig, progress: &(dyn Fn(String) + Send + Sync)) -> Result<(Vec<Record>, usize), String> {
+/// log of 30,000 takes some 70 of Club Log's 500 requests a day.
+pub async fn fetch_log(cfg: &ClubLogConfig, progress: &(dyn Fn(String) + Send + Sync)) -> Result<Fetched, String> {
     cfg.check()?;
     let http = client(Duration::from_secs(60))?;
     let call = cfg.call();
     let mut budget = SKIP_BUDGET;
-    let (mut records, skipped) = fetch_pages(cfg, &http, "qsos", &mut budget, &|n| {
-        progress(format!("Downloading {call}'s log from Club Log: {n} contacts so far…"))
+    let mut all = fetch_pages(cfg, &http, "qsos", &mut budget, progress, &|n| {
+        format!("Downloading {call}'s log from Club Log: {n} contacts so far…")
     })
     .await?;
-    let (mut matched, skipped_lotw) = fetch_pages(cfg, &http, "lotw-state", &mut budget, &|n| {
-        progress(format!("Downloading Club Log's LoTW matches: {n} so far…"))
+    // The LoTW matches even if the list stopped early: they're the confirmations.
+    let matches = fetch_pages(cfg, &http, "lotw-state", &mut budget, progress, &|n| {
+        format!("Downloading Club Log's LoTW matches: {n} so far…")
     })
-    .await?;
-    records.append(&mut matched);
-    Ok((records, skipped + skipped_lotw))
+    .await;
+    match matches {
+        Ok(mut m) => {
+            all.records.append(&mut m.records);
+            all.skipped += m.skipped;
+            all.stopped = match (all.stopped.take(), m.stopped) {
+                (Some(a), Some(b)) => Some(format!("{a}; and its LoTW matches: {b}")),
+                (a, b) => a.or(b.map(|b| format!("its LoTW matches: {b}"))),
+            };
+        }
+        Err(e) if all.records.is_empty() => return Err(e),
+        Err(e) => all.stopped = Some(format!("{}its LoTW matches: {e}", all.stopped.map(|s| format!("{s}; ")).unwrap_or_default())),
+    }
+    Ok(all)
 }
 
 /// The requests a fetch may spend finding its way past contacts Club Log can't send, of the 500 a day.
 const SKIP_BUDGET: usize = 80;
 /// The contacts a fetch steps past before it gives up: more than this and something else is wrong.
 const MOST_SKIPPED: usize = 3;
+/// A smaller page, for when Club Log keeps failing on big ones.
+const SMALL_PAGE: usize = 100;
 
-/// One page of `/logs/{call}/{what}`: at most `limit` contacts after `cursor`.
-async fn page(cfg: &ClubLogConfig, http: &reqwest::Client, what: &str, cursor: Option<&str>, limit: usize) -> Result<Value, (u16, String)> {
+/// One page of `/logs/{call}/{what}`: at most `limit` contacts after `cursor`. Club Log allows 60
+/// requests a minute: near the end of a minute's allowance this waits for the next, and when Club
+/// Log asks for a pause (429) it takes it and asks again.
+async fn page(
+    cfg: &ClubLogConfig,
+    http: &reqwest::Client,
+    what: &str,
+    cursor: Option<&str>,
+    limit: usize,
+    say: &(dyn Fn(String) + Send + Sync),
+) -> Result<Value, (u16, String)> {
     let mut url = format!("{API}/logs/{}/{what}?limit={limit}", cfg.call());
     if let Some(c) = cursor {
         url.push_str(&format!("&cursor={c}"));
     }
-    let (_, body) = send_status(cfg, http.get(&url)).await?;
-    serde_json::from_str(&body).map_err(|_| (0, "Club Log's reply wasn't what was expected".to_string()))
+    for _ in 0..4 {
+        let resp = http
+            .get(&url)
+            .bearer_auth(cfg.token.trim())
+            .send()
+            .await
+            .map_err(|e| (0, crate::http::describe("Club Log", e)))?;
+        let status = resp.status().as_u16();
+        let number = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+        let (retry_after, remaining, reset) = (number("retry-after"), number("x-ratelimit-remaining"), number("x-ratelimit-reset"));
+        let body = resp.text().await.map_err(|e| (0, crate::http::describe("Club Log", e)))?;
+        if status == 429 {
+            let wait = retry_after.unwrap_or(20).clamp(1, 65);
+            say(format!("Club Log asks for a pause: going on in {wait} s…"));
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            continue;
+        }
+        if (200..300).contains(&status) {
+            if remaining.is_some_and(|r| r <= 2) {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                let wait = reset.map_or(30, |r| r.saturating_sub(now)).min(65) + 1;
+                say(format!("Keeping to Club Log's 60 requests a minute: going on in {wait} s…"));
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+            }
+            return serde_json::from_str(&body).map_err(|_| (0, "Club Log's reply wasn't what was expected".to_string()));
+        }
+        if status == 401 || status == 403 {
+            REFUSED.store(true, Ordering::Relaxed);
+        }
+        return Err((status, api_error(status, &body, retry_after.map(|r| r.to_string()).as_deref())));
+    }
+    Err((429, "Club Log kept asking for a pause: try again in a few minutes".into()))
 }
 
-/// Every page of `/logs/{call}/{what}`, as records, and how many contacts were stepped past.
+/// Every page of `/logs/{call}/{what}`, as records. A fault on Club Log's side is waited out and
+/// asked again, then in smaller pages, then stepped past (`step_past`); if it still won't go on,
+/// what came before is kept and the reason given. An error before anything came is an error.
 async fn fetch_pages(
     cfg: &ClubLogConfig,
     http: &reqwest::Client,
     what: &str,
     budget: &mut usize,
-    progress: &(dyn Fn(usize) + Send + Sync),
-) -> Result<(Vec<Record>, usize), String> {
+    say: &(dyn Fn(String) + Send + Sync),
+    so_far: &(dyn Fn(usize) -> String + Send + Sync),
+) -> Result<Fetched, String> {
     let mut records = Vec::new();
     let mut cursor: Option<String> = None;
     let mut skipped = 0;
-    for _ in 0..MAX_PAGES {
-        progress(records.len());
-        let mut reply = page(cfg, http, what, cursor.as_deref(), PAGE).await;
-        // A fault on Club Log's side (a 5xx) is tried once more.
-        if matches!(reply, Err((status, _)) if status >= 500) {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            reply = page(cfg, http, what, cursor.as_deref(), PAGE).await;
+    let mut size = PAGE;
+    let stopped = |records: Vec<Record>, skipped, message: String| {
+        if records.is_empty() {
+            Err(message)
+        } else {
+            let n = records.len();
+            Ok(Fetched { records, skipped, stopped: Some(format!("{message} (after {n} contacts)")) })
+        }
+    };
+    for _ in 0..MAX_PAGES * (PAGE / SMALL_PAGE) {
+        say(so_far(records.len()));
+        let mut reply = page(cfg, http, what, cursor.as_deref(), size, say).await;
+        for wait in [3, 10, 30] {
+            if !matches!(reply, Err((status, _)) if status >= 500) {
+                break;
+            }
+            say(format!("Club Log had a fault after {} contacts: asking again in {wait} s…", records.len()));
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            // The last try, and the rest of the list, in smaller pages: Club Log finds them easier.
+            if wait == 30 {
+                size = SMALL_PAGE;
+            }
+            reply = page(cfg, http, what, cursor.as_deref(), size, say).await;
         }
         let v = match reply {
             Ok(v) => v,
-            // Again: Club Log fails on something in this page every time. Take what it can send, and go past the rest.
+            // Club Log fails on something here every time: take what it can send, and go past the rest.
             Err((status, message)) if status >= 500 && skipped < MOST_SKIPPED => {
-                match step_past(cfg, http, what, cursor.clone(), &mut records, budget).await {
+                say(format!("Club Log fails on a contact after {}: looking for a way past it…", records.len()));
+                match step_past(cfg, http, what, cursor.clone(), &mut records, budget, say).await {
                     Step::Past(next) => {
                         skipped += 1;
                         cursor = Some(next);
                         continue;
                     }
                     Step::End => break,
-                    Step::Stuck => {
-                        return Err(format!("{message} (after {} contacts; it fails on the same ones each time)", records.len()));
-                    }
+                    Step::Stuck => return stopped(records, skipped, message),
                 }
             }
-            Err((_, message)) => return Err(message),
+            Err((_, message)) => return stopped(records, skipped, message),
         };
         let (mut found, next) = states_in(&v);
         records.append(&mut found);
@@ -341,7 +419,7 @@ async fn fetch_pages(
             None => break,
         }
     }
-    Ok((records, skipped))
+    Ok(Fetched { records, skipped, stopped: None })
 }
 
 enum Step {
@@ -364,6 +442,7 @@ async fn step_past(
     mut cursor: Option<String>,
     records: &mut Vec<Record>,
     budget: &mut usize,
+    say: &(dyn Fn(String) + Send + Sync),
 ) -> Step {
     // Smaller and smaller pages, up to the contact that fails on its own.
     let ok = |budget: &mut usize| {
@@ -378,7 +457,7 @@ async fn step_past(
             if !ok(budget) {
                 return Step::Stuck;
             }
-            match page(cfg, http, what, cursor.as_deref(), limit).await {
+            match page(cfg, http, what, cursor.as_deref(), limit, say).await {
                 Ok(v) => {
                     let (mut found, next) = states_in(&v);
                     records.append(&mut found);
@@ -398,7 +477,7 @@ async fn step_past(
         if !ok(budget) {
             return None;
         }
-        match page(cfg, http, what, Some(&cursor_of(after)), 1).await {
+        match page(cfg, http, what, Some(&cursor_of(after)), 1, say).await {
             Ok(_) => Some(true),
             Err((status, _)) if status >= 500 => Some(false),
             Err(_) => None,
@@ -470,6 +549,23 @@ fn cursor_of(id: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Against the real Club Log, with a token in CLUBLOG_TOKEN and a log's call in CLUBLOG_CALL:
+    /// `cargo test -- --ignored fetches_a_real_log`. It spends some of the token's 500 requests a day.
+    #[test]
+    #[ignore]
+    fn fetches_a_real_log() {
+        let (Ok(token), Ok(call)) = (std::env::var("CLUBLOG_TOKEN"), std::env::var("CLUBLOG_CALL")) else {
+            return;
+        };
+        let cfg = cfg(&token, &call);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let said = std::sync::Mutex::new(Vec::new());
+        let got = rt.block_on(fetch_log(&cfg, &|s| said.lock().unwrap().push(s))).unwrap();
+        println!("{} records, {} skipped, stopped {:?}, {} progress lines", got.records.len(), got.skipped, got.stopped, said.lock().unwrap().len());
+        assert!(!got.records.is_empty());
+        assert_eq!(got.stopped, None);
+    }
 
     #[test]
     fn a_cursor_is_the_last_contacts_id() {

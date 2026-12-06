@@ -9,6 +9,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.19] - 2026-12-06
+
+### Added
+
+- **Back to the latest contact in one click.** Scrolled well down the log, a **↑ Latest** button appears in its corner and goes straight back to the newest contact. With the log sorted by a column, **↑ Top** goes to the top of that sort and **Latest** puts the log back in its own order, newest first.
+
+### Fixed
+
+- **Fetching from Club Log copes with Club Log's faults.** Club Log can fail now and then partway through a big log ("The API hit an unexpected error"), and that stopped the whole fetch. Now QSOXchange waits and asks again (after 3, 10 and 30 seconds), then in smaller pages, and if Club Log fails on one contact every time, steps past it. It keeps to Club Log's 60 requests a minute, and waits when Club Log asks it to. If Club Log still won't go on, everything that came in before is used, and the message says where it stopped. (#6)
+
 ## [26.12.18] - 2026-12-06
 
 ### Added

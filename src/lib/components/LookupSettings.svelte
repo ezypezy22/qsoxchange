@@ -351,7 +351,8 @@
     const marked =
       (s.on_clublog ? ` ${s.on_clublog.toLocaleString()} contacts marked as on Club Log (C).` : "") +
       (s.on_qrz ? ` ${s.on_qrz.toLocaleString()} contacts marked as in the QRZ Logbook (Q).` : "") +
-      (s.skipped ? ` Club Log couldn't send ${s.skipped === 1 ? "one contact" : `${s.skipped} contacts`} (a fault on its side), so ${s.skipped === 1 ? "it was" : "they were"} left out.` : "");
+      (s.skipped ? ` Club Log couldn't send ${s.skipped === 1 ? "one contact" : `${s.skipped} contacts`} (a fault on its side), so ${s.skipped === 1 ? "it was" : "they were"} left out.` : "") +
+      (s.note ? ` ${s.note}` : "");
     const since = s.since ? ` since ${s.since}` : "";
     if (!s.confirmed) return `No ${s.since ? "new " : ""}confirmed contacts found${since}.${marked}`;
     const parts = [`${s.updated.toLocaleString()} contacts newly confirmed`];

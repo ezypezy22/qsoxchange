@@ -761,6 +761,8 @@ export interface MergeSummary {
   since: string;
   /** Contacts the online log couldn't send (a fault on its side), stepped past so the rest came in. */
   skipped: number;
+  /** Anything else to say: the online log stopped partway, say. */
+  note: string;
 }
 
 export interface SyncResult {
