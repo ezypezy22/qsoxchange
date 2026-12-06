@@ -13,8 +13,6 @@
   };
   /** Where the tiles' order is kept on this computer. */
   export const TILE_ORDER_KEY = "qsoxchange.tiles.order";
-  /** Where the tiles hidden from the column are kept on this computer. */
-  export const TILE_HIDDEN_KEY = "qsoxchange.tiles.hidden";
 </script>
 
 <script lang="ts">
@@ -42,6 +40,7 @@
   import ChatPanel from "./ChatPanel.svelte";
   import RotatorPanel from "./RotatorPanel.svelte";
   import { rotator, watchRotator } from "$lib/rotator.svelte";
+  import { hiddenKey, viewMode, VIEW_PRESET_HIDDEN, type ViewMode } from "$lib/viewmode.svelte";
   import ConditionsPanel from "./ConditionsPanel.svelte";
   import InfoPanel from "./InfoPanel.svelte";
   import MapPanel from "./MapPanel.svelte";
@@ -78,6 +77,8 @@
     alertSpotted = true,
     entryCall = "",
     onrotator,
+    shown = $bindable(0),
+    collapsed = false,
   }: {
     view: LogView;
     check: CheckResult | null;
@@ -130,6 +131,10 @@
     entryCall?: string;
     /** Open the rotator settings, from its tile. */
     onrotator?: () => void;
+    /** How many tiles the column is showing: none in Minimal leaves no column at all. */
+    shown?: number;
+    /** Out of sight altogether (Minimal, with nothing to show), but still there, so Chat stays connected. */
+    collapsed?: boolean;
   } = $props();
 
   watchRotator();
@@ -253,20 +258,31 @@
     previous: "Worked before",
   };
 
-  // ---- Tiles hidden from the column, kept on this computer; brought back from the foot of the column. ----
-  function savedHidden(): TileId[] {
+  // ---- Tiles hidden from the column, kept on this computer for each view; brought back from the foot of the column. ----
+  const known = (list: unknown): TileId[] => (Array.isArray(list) ? list.filter((t): t is TileId => DEFAULT_ORDER.includes(t)) : []);
+  /** The view's own list, or its preset until it has one. */
+  function savedHidden(mode: ViewMode): TileId[] {
     try {
-      const saved = JSON.parse(localStorage.getItem(TILE_HIDDEN_KEY) ?? "[]");
-      return Array.isArray(saved) ? saved.filter((t): t is TileId => DEFAULT_ORDER.includes(t)) : [];
+      const saved = localStorage.getItem(hiddenKey(mode));
+      return known(saved == null ? VIEW_PRESET_HIDDEN[mode] : JSON.parse(saved));
     } catch {
-      return [];
+      return known(VIEW_PRESET_HIDDEN[mode]);
     }
   }
-  let off = $state<TileId[]>(savedHidden());
+  let offMode = viewMode.mode;
+  let off = $state<TileId[]>(savedHidden(offMode));
+  // Another view: its own hidden tiles.
+  $effect(() => {
+    const mode = viewMode.mode;
+    if (mode === offMode) return;
+    offMode = mode;
+    off = savedHidden(mode);
+    expanded = null;
+  });
   function setOff(next: TileId[]) {
     off = next;
     try {
-      localStorage.setItem(TILE_HIDDEN_KEY, JSON.stringify(off));
+      localStorage.setItem(hiddenKey(viewMode.mode), JSON.stringify(off));
     } catch {
       // Not kept: they stay hidden until QSOXchange closes.
     }
@@ -304,6 +320,9 @@
   }
   // A popped-out window shows its own panel whatever was hidden from the column.
   let tiles = $derived(order.filter((t) => available(t) && (only || !off.includes(t))));
+  $effect(() => {
+    shown = tiles.length;
+  });
 
   // ---- Double-click a tile's title: it fills the column; double-click again and it opens in a window of its own. ----
   /** The tile filling the column, the others kept (out of sight) so a map's view or a chat's connection isn't lost. */
@@ -600,7 +619,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <svelte:window {onkeydown} />
 
-<aside class:alone={!!only} class:focus={!!expanded} class:moving={!!dragging} bind:this={column} onpointerdown={grab} ondblclick={headerDblclick}>
+<aside class:collapsed class:alone={!!only} class:focus={!!expanded} class:moving={!!dragging} bind:this={column} onpointerdown={grab} ondblclick={headerDblclick}>
   {#each mounted as id (id)}
     <div class="tile" class:gone={!tiles.includes(id)} class:dragged={dragging === id} class:expanded={expanded === id} data-tile={id}>
       {#if !only && expanded === id}
@@ -637,6 +656,9 @@
 </aside>
 
 <style>
+  aside.collapsed {
+    display: none;
+  }
   aside {
     display: flex;
     flex-direction: column;

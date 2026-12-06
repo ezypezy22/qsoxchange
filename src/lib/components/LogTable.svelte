@@ -822,7 +822,7 @@
               <td class="mono">{r.rcvd_rst}</td>
               <td class="mono">{wpxPrefix(r.call)}</td>
               <td title={countryTitle(r)}>
-                {#if r.new_dxcc}<span class="new" title="First contact with {r.country}">NEW</span>{/if}{r.country ?? ""}
+                {#if r.new_dxcc}<span class="new" title="ATNO, an all-time new one: your first contact with {r.country}">ATNO</span>{/if}{r.country ?? ""}
               </td>
               <td title={r.name}>{r.name}</td>
               <td class="online">

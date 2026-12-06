@@ -9,6 +9,7 @@
   import { LAND_BOTTOM, LAND_TOP } from "$lib/landdata";
   import { dxccAt, isLand, landed } from "$lib/geogrid";
   import { rotator, turnTo } from "$lib/rotator.svelte";
+  import { subsolarPoint } from "$lib/sun";
 
   let {
     spots,
@@ -217,12 +218,10 @@
 
   // ── The land, and the sun ─────────────────────────────────────────────────
 
-  /** Where the sun is overhead now. */
+  /** Where the sun is overhead now: its declination (radians) and longitude (degrees). */
   function sun(now: Date) {
-    const day = (now.getTime() - Date.UTC(now.getUTCFullYear(), 0, 0)) / 864e5;
-    const dec = -23.44 * Math.cos(((2 * Math.PI) / 365) * (day + 10));
-    const h = now.getUTCHours() + now.getUTCMinutes() / 60;
-    return { dec: dec * D2R, lon: -(h - 12) * 15 };
+    const p = subsolarPoint(now);
+    return { dec: p.lat * D2R, lon: p.lon };
   }
   const elevation = (lat: number, lon: number, s: { dec: number; lon: number }) => {
     const la = lat * D2R;
@@ -387,6 +386,33 @@
       }
     }
 
+    // Day and night over the whole map, the sea too, with the gray line (from 6° below the horizon
+    // to 3° above, when the sun rises or sets) as a band of its own.
+    if (layers.night) {
+      const cell = Math.max(3, Math.round(W / 240));
+      const day = new Path2D();
+      const night = new Path2D();
+      const grey = new Path2D();
+      for (let y = 0; y < H; y += cell) {
+        for (let x = 0; x < W; x += cell) {
+          const p = unproject(x + cell / 2, y + cell / 2);
+          if (!p) continue;
+          const e = elevation(p[1], p[0], sn);
+          (e < -0.105 ? night : e < 0.052 ? grey : day).rect(x, y, cell, cell);
+        }
+      }
+      g.fillStyle = colors.fg;
+      g.globalAlpha = 0.045;
+      g.fill(day);
+      g.fillStyle = "#000";
+      g.globalAlpha = 0.3;
+      g.fill(night);
+      g.fillStyle = colors.line;
+      g.globalAlpha = 0.13;
+      g.fill(grey);
+      g.globalAlpha = 1;
+    }
+
     // The land, as a regular grid of dots on the screen.
     const pitch = Math.max(4, W / 190);
     const r = pitch * 0.3;
@@ -491,12 +517,31 @@
     if (layers.night) {
       if (terminatorKey !== Math.floor(ref / 60_000) || !terminator.length) computeTerminator(sn, ref);
       g.strokeStyle = colors.line;
-      g.globalAlpha = 0.3;
-      g.setLineDash([2, 5]);
+      g.globalAlpha = 0.55;
+      g.setLineDash([3, 4]);
       g.beginPath();
       polyline(g, terminator);
       g.stroke();
       g.setLineDash([]);
+      // Where the sun is overhead.
+      const at = project(sn.lon, sn.dec / D2R);
+      if (at) {
+        g.globalAlpha = 0.9;
+        g.strokeStyle = colors.need;
+        g.fillStyle = colors.need;
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.arc(at[0], at[1], 4, 0, 6.2832);
+        g.fill();
+        g.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          g.moveTo(at[0] + Math.cos(a) * 6.5, at[1] + Math.sin(a) * 6.5);
+          g.lineTo(at[0] + Math.cos(a) * 9.5, at[1] + Math.sin(a) * 9.5);
+        }
+        g.stroke();
+        g.lineWidth = 1;
+      }
     }
     g.globalAlpha = 1;
     baseAt = Date.now();
@@ -1512,7 +1557,7 @@
     <button class:on={layers.log} aria-pressed={layers.log} onclick={() => toggle("log")} title="Every contact in this log, as a dot in its band's colour: at its grid square if it has one, else the middle of its country">Log</button>
     {#if general}<button class:on={layers.dxcc} aria-pressed={layers.dxcc} onclick={() => toggle("dxcc")} title="Colour the land by DXCC entity: confirmed (LoTW or card), worked, or not worked yet. Pick a band below to see it for one band">DXCC</button>{/if}
     <button class:on={layers.aurora} aria-pressed={layers.aurora} onclick={() => toggle("aurora")} title="The aurora: NOAA's live OVATION forecast of where it can be seen. Paths through it, over the poles, fade and flutter">Aurora</button>
-    <button class:on={layers.night} aria-pressed={layers.night} onclick={() => toggle("night")} title="Dim the dark half of the world, with the gray line">Night</button>
+    <button class:on={layers.night} aria-pressed={layers.night} onclick={() => toggle("night")} title="Shade the night side of the world, with the gray line (dawn and dusk) and the sun where it's overhead">Night</button>
     <button class:on={layers.ambient} aria-pressed={layers.ambient} onclick={() => toggle("ambient")} title="Between new spots, fly recent ones again so the map keeps moving">Ambient</button>
     <button class:on={layers.toMe && !!home} aria-pressed={layers.toMe} onclick={() => toggle("toMe")} title={layers.toMe ? "Spot arcs run from the DX to your station. Click to draw them from the spotter to the DX instead" : "Spot arcs run from the spotter to the DX. Click to draw them from the DX to your station"}>{layers.toMe ? "To me" : "Spotter"}</button>
     <button class="heardchart" onclick={() => (heardOpen = true)} title="Where you're heard: the stations hearing you by beam heading and distance, from the Reverse Beacon Network and PSK Reporter">◔ Heard chart</button>

@@ -115,7 +115,7 @@
       <p class="actions">
         {#if onsetup}<button onclick={onsetup}>Run the setup guide…</button>{/if}
         {#if onresetlayout}
-          <button onclick={onresetlayout} title="The tiles and the spectrum, entry line and log back in their first order, and the side panel its first width">
+          <button onclick={onresetlayout} title="The tiles and the spectrum, entry line and log back in their first order, the side panel its first width, and the view you're in (Minimal, Standard or Advanced) back to the panels it started with">
             Reset panel layout
           </button>
         {/if}

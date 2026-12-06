@@ -11,10 +11,14 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Added
 
+- **Three views: Minimal, Standard and Advanced.** A switch in the title bar chooses how much is on screen. **Minimal** is the entry line and the log (with the score and time in a contest), with no side column. **Standard** adds DXCC countries, By band, Contest info, the DX cluster, the world map and Worked before. **Advanced** is everything: Conditions, DXpeditions, Chat, the Rotator and the band spectrum too. Each view remembers the panels you hide or show in it; **Reset panel layout** (in About) puts the view you're in back to how it started. If you've used QSOXchange before, it opens in Advanced, with your panels as they were.
+- **Chat pop-ups.** A **Pop-ups** button in the Chat panel shows a message you're not looking at (the chat is out of sight, or it's in another room) for 8 seconds in the bottom right corner of the window. Click one to go to its room. Off until you turn it on.
+- **The world map shows day and night properly.** With **Night** on, the whole night side is shaded, the sea too, the gray line (dawn and dusk) is a band of its own with a clearer line through it, and a sun marks where it's overhead. The sun's position is also exact now: it could be out by up to 4° of longitude.
 - **Fetch confirmations from the log.** A **Fetch confirmations** button beside the log's dates fetches from LoTW, Club Log and the QRZ Logbook one after another, and marks the contacts they confirm. A line for each shows what it's doing as it goes (signing in, how much of the report has come, how many contacts so far, matching them with the log), how long it took, and what it found; one that isn't set up in Settings is skipped, and says so.
 
 ### Changed
 
+- **NEW is now ATNO** (an all-time new one): the badge beside a first contact with a country in the log, and on a country you need in the DX cluster and DXpeditions panels.
 - **The L, C and Q badges in the log turn blue when confirmed.** They're outlined while sent and not confirmed yet, and filled blue once confirmed: L by LoTW, Q by the QRZ Logbook, and C by a QSL card or LoTW (Club Log has no confirmations of its own, and counts those, as DXCC does). Before, only L showed a confirmation, and in green.
 
 ### Fixed

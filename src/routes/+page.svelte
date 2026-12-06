@@ -65,7 +65,8 @@
   import BandSpectrum from "$lib/components/BandSpectrum.svelte";
   import { PLANS } from "$lib/bandplan";
   import LogTable from "$lib/components/LogTable.svelte";
-  import ScorePanel, { PANEL_TITLES, TILE_HIDDEN_KEY, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
+  import ScorePanel, { PANEL_TITLES, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
+  import { hiddenKey, setViewMode, viewMode, VIEW_MODES } from "$lib/viewmode.svelte";
   import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { emit } from "@tauri-apps/api/event";
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
@@ -1370,18 +1371,21 @@
   let leftOrder = $state<LeftBlock[]>(savedLeftOrder());
   /** Changed to draw the side panel afresh, in its first order. */
   let tilesKey = $state(0);
+  /** How many tiles the side column is showing: in Minimal, none means no column at all. */
+  let sideShown = $state(1);
+  let noSide = $derived(viewMode.mode === "minimal" && sideShown === 0);
 
-  /** Both columns back in their first order, and the side panel its first width. */
+  /** Both columns back in their first order, the side panel its first width, and this view's panels its preset. */
   function resetLayout() {
     try {
-      for (const key of [LEFT_KEY, TILE_ORDER_KEY, TILE_HIDDEN_KEY, SIDE_KEY]) localStorage.removeItem(key);
+      for (const key of [LEFT_KEY, TILE_ORDER_KEY, hiddenKey(viewMode.mode), SIDE_KEY]) localStorage.removeItem(key);
     } catch {
       // Nothing kept to forget.
     }
     leftOrder = [...LEFT_DEFAULT];
     sideWidth = SIDE_MIN;
     tilesKey++;
-    say("Panels back where they started");
+    say(`Panels back where they started (the ${VIEW_MODES.find((m) => m.id === viewMode.mode)!.name} view)`);
   }
   /** The radio's frequency as the entry line follows it, for the spectrum. */
   let entryFreq = $state<number | null>(null);
@@ -1469,7 +1473,18 @@
         >Keyer…</button
       >
       <button onclick={() => (aboutDialog = true)}>About</button>
-      <button onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission control</button>
+      <div class="views" role="radiogroup" aria-label="View">
+        {#each VIEW_MODES as m (m.id)}
+          <button
+            role="radio"
+            aria-checked={viewMode.mode === m.id}
+            class:on={viewMode.mode === m.id}
+            onclick={() => setViewMode(m.id)}
+            title={m.title}>{m.short}</button
+          >
+        {/each}
+      </div>
+      <button onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission<span class="wide-only"> control</span></button>
       {#if updates.available}
         <button
           class="update"
@@ -1561,10 +1576,10 @@
 
 
   {#if view}
-    <main style:grid-template-columns="minmax(0, 1fr) 8px {sideWidth}px">
+    <main style:grid-template-columns={noSide ? "minmax(0, 1fr)" : `minmax(0, 1fr) 8px ${sideWidth}px`}>
       <div class="left" class:moving={!!leftDragging} bind:this={leftColumn}>
         {#each leftOrder as b (b)}
-          {#if b !== "spectrum" || (view.contest.general && entryBand in PLANS)}
+          {#if b !== "spectrum" || (viewMode.mode === "advanced" && view.contest.general && entryBand in PLANS)}
             <div class="block {b}" class:dragged={leftDragging === b} data-block={b}>
               <button
                 class="grip"
@@ -1646,6 +1661,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class="splitter"
+        class:gone={noSide}
         role="separator"
         aria-orientation="vertical"
         aria-label="Side panel width"
@@ -1688,6 +1704,8 @@
           onopenings={() => (openingsOpen = true)}
           entryCall={typedCall}
           onrotator={() => (rotatorDialog = true)}
+          bind:shown={sideShown}
+          collapsed={noSide}
         />
       {/key}
     </main>
@@ -2132,6 +2150,10 @@
     .title .contest {
       display: none;
     }
+    /* Room in the title bar for the view switch. */
+    .wide-only {
+      display: none;
+    }
   }
   .title .call {
     font-weight: 700;
@@ -2272,6 +2294,32 @@
     font-size: 0.82rem;
     padding: 3px 9px;
     white-space: nowrap;
+  }
+  /* Minimal, Standard, Advanced: one segmented switch. */
+  .views {
+    flex: none;
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .views button {
+    font-size: 0.78rem;
+    padding: 3px 8px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .views button + button {
+    border-left: 1px solid var(--border);
+  }
+  .views button.on {
+    background: var(--accent);
+    color: var(--primary-fg);
+    font-weight: 600;
+  }
+  .splitter.gone {
+    display: none;
   }
   nav > .menubtn.open {
     border-color: var(--accent);

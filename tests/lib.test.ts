@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bandOfKhz, parseFreqKhz } from "../src/lib/bands.ts";
-import { sunPosition } from "../src/lib/sun.ts";
+import { subsolarPoint, sunPosition } from "../src/lib/sun.ts";
 import { turnRound } from "../src/lib/rotatorturn.ts";
 
 test("a typed frequency: kHz, or MHz under 1800", () => {
@@ -57,4 +57,17 @@ test("180 degrees: either way, clockwise or anticlockwise within the travel", ()
   assert.deepEqual(turnRound(200, "cw", t450), { az: 380, exact: true });
   assert.ok("refused" in turnRound(296, "cw", t450), "past 450");
   assert.deepEqual(turnRound(100, "ccw", { min: -180, max: 180 }), { az: -80, exact: true });
+});
+
+test("where the sun is overhead: the tropics at the solstices, and the time of day", () => {
+  // The June solstice at noon UTC: over the Tropic of Cancer, near Greenwich.
+  const june = subsolarPoint(new Date("2026-06-21T12:00:00Z"));
+  assert.ok(Math.abs(june.lat - 23.44) < 0.1);
+  assert.ok(Math.abs(june.lon) < 1.5);
+  // Early December the sun runs some 9 minutes ahead of the clock, so at noon UTC it's already west of Greenwich.
+  const dec = subsolarPoint(new Date("2026-12-06T12:00:00Z"));
+  assert.ok(dec.lat < -22 && dec.lat > -23);
+  assert.ok(dec.lon < -1.5 && dec.lon > -3);
+  // And at midnight UTC, on the other side of the world.
+  assert.ok(Math.abs(subsolarPoint(new Date("2026-12-06T00:00:00Z")).lon) > 175);
 });

@@ -26,6 +26,7 @@
   type Room = { id: string; name: string };
   const KEEP = 500;
   const ROOM_KEY = "qsoxchange.chat.room";
+  const POPUPS_KEY = "qsoxchange.chat.popups";
 
   let rooms = $state<Room[]>([]);
   let messages = $state<ChatMessage[]>([]);
@@ -90,11 +91,59 @@
   let notifiedAt = 0;
   let allowed: boolean | null = null;
 
+  // Pop-ups: a message that comes in while you're in QSOXchange but not looking at it shows for a few
+  // seconds in the bottom right corner. Turned on from the panel's own Pop-ups button.
+  const POPUP_MS = 8000;
+  const POPUP_MOST = 3;
+  type Popup = { id: number; call: string; where: string; roomId: string; text: string };
+  let popupsOn = $state(savedPopups());
+  let popups = $state<Popup[]>([]);
+  const popupTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+  function savedPopups(): boolean {
+    try {
+      return localStorage.getItem(POPUPS_KEY) === "on";
+    } catch {
+      return false;
+    }
+  }
+  function togglePopups() {
+    popupsOn = !popupsOn;
+    if (!popupsOn) [...popups].forEach((p) => dismiss(p.id));
+    try {
+      localStorage.setItem(POPUPS_KEY, popupsOn ? "on" : "off");
+    } catch {
+      // Not stored: it lasts until the app closes.
+    }
+  }
+  function dismiss(id: number) {
+    clearTimeout(popupTimers.get(id));
+    popupTimers.delete(id);
+    popups = popups.filter((p) => p.id !== id);
+  }
+  function popUp(msg: ChatMessage) {
+    const where = rooms.find((r) => r.id === msg.room)?.name ?? msg.room;
+    const text = msg.text.length > 160 ? `${msg.text.slice(0, 160)}…` : msg.text;
+    popups = [...popups, { id: msg.id, call: msg.call, where, roomId: msg.room, text }];
+    popupTimers.set(msg.id, setTimeout(() => dismiss(msg.id), POPUP_MS));
+    // The oldest goes when a burst would pile them up.
+    while (popups.length > POPUP_MOST) dismiss(popups[0].id);
+  }
+  /** Clicking a pop-up goes to its room, and brings the chat into view. */
+  function openPopup(p: Popup) {
+    dismiss(p.id);
+    pick(p.roomId);
+    panel?.scrollIntoView({ block: "nearest" });
+  }
+  $effect(() => () => popupTimers.forEach((t) => clearTimeout(t)));
+
   async function notifyOf(msg: ChatMessage) {
-    // Hidden is "not now": no notifications or bouncing for it until it's shown again.
-    if (hidden || config.notify === false || msg.call.toUpperCase() === me.toUpperCase()) return;
+    // Hidden is "not now": no notifications, pop-ups or bouncing for it until it's shown again.
+    if (hidden || msg.call.toUpperCase() === me.toUpperCase()) return;
     const front = document.hasFocus();
     if (front && inSight && msg.room === room) return;
+    if (front && popupsOn && !popups.some((p) => p.id === msg.id)) popUp(msg);
+    if (config.notify === false) return;
     if (!front) getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});
     if (Date.now() - notifiedAt < NOTIFY_GAP_MS) return;
     notifiedAt = Date.now();
@@ -306,6 +355,19 @@
     {#if status === "on"}
       <span class="count" title={online.join(", ")}>{online.length} online</span>
     {/if}
+    {#if status === "on"}
+      <button
+        class="popups"
+        class:on={popupsOn}
+        aria-pressed={popupsOn}
+        onclick={togglePopups}
+        title={popupsOn
+          ? "Pop-ups on: a message you're not looking at shows for a few seconds in the bottom right corner. Click to turn them off"
+          : "Show a message you're not looking at for a few seconds in the bottom right corner"}
+      >
+        Pop-ups
+      </button>
+    {/if}
     {#if isAdmin && status === "on"}
       <button
         class="callsigns"
@@ -404,6 +466,20 @@
     </form>
   {/if}
 </section>
+
+{#if popups.length}
+  <div class="toasts" aria-live="polite">
+    {#each popups as p (p.id)}
+      <div class="toast">
+        <button class="tbody" onclick={() => openPopup(p)} title="Go to {p.where} chat">
+          <span class="thead"><b>{p.call}</b> <span class="muted">in {p.where}</span></span>
+          <span class="ttext">{p.text}</span>
+        </button>
+        <button class="tclose" onclick={() => dismiss(p.id)} aria-label="Dismiss">✕</button>
+      </div>
+    {/each}
+  </div>
+{/if}
 
 <style>
   section {
@@ -565,11 +641,86 @@
   form button {
     font-size: 0.8rem;
   }
-  .callsigns {
+  .callsigns,
+  .popups {
     font-size: 0.72rem;
     padding: 1px 8px;
   }
-  .count + .callsigns {
+  .dot + .popups {
+    margin-left: auto;
+  }
+  .count + .popups {
+    margin-left: 6px;
+  }
+  .popups.on {
+    background: var(--accent);
+    color: var(--panel);
+  }
+  /* Pop-ups: the bottom right corner of the window, newest at the bottom. */
+  .toasts {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(22rem, calc(100vw - 32px));
+  }
+  .toast {
+    position: relative;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+    animation: toast-in 0.18s ease-out;
+  }
+  .tbody {
+    all: unset;
+    box-sizing: border-box;
+    display: grid;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 28px 8px 10px;
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+  .tbody:focus-visible {
+    outline: 2px solid var(--accent);
+  }
+  .ttext {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .tclose {
+    all: unset;
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .tclose:hover,
+  .tclose:focus-visible {
+    color: var(--fg);
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .toast {
+      animation: none;
+    }
+  }
+  .count + .callsigns,
+  .popups + .callsigns {
     margin-left: 6px;
   }
   .callsigns.on {

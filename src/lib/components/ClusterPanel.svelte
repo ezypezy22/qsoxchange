@@ -266,7 +266,7 @@
               >{#if s.dxpedition}<span class="dxp" title="DXpedition">DXP</span>{/if}{s.country}</span
             >
             {#if s.need}
-              <span class="tag" class:band={s.need === "band"}>{s.need === "country" ? "NEW" : s.band}</span>
+              <span class="tag" class:band={s.need === "band"}>{s.need === "country" ? "ATNO" : s.band}</span>
             {:else}
               <span class="worked" title="Worked on {s.band}">{s.band ?? ""}</span>
             {/if}

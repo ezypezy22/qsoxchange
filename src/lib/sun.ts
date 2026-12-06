@@ -30,3 +30,17 @@ export function sunPosition(lat: number, lon: number, when: Date): SunPosition {
   const azimuth = Math.atan2(-Math.sin(hour), Math.tan(dec) * Math.cos(phi) - Math.sin(phi) * Math.cos(hour));
   return { azimuth: mod(deg(azimuth), 360), elevation: deg(elevation) };
 }
+
+/** Where the sun is overhead at a time: its declination (the latitude) and the longitude, in degrees. */
+export function subsolarPoint(when: Date): { lat: number; lon: number } {
+  const n = when.getTime() / 86_400_000 + 2440587.5 - 2451545.0;
+  const meanLon = mod(280.46 + 0.9856474 * n, 360);
+  const anomaly = rad(mod(357.528 + 0.9856003 * n, 360));
+  const eclipticLon = rad(meanLon + 1.915 * Math.sin(anomaly) + 0.02 * Math.sin(2 * anomaly));
+  const obliquity = rad(23.439 - 0.0000004 * n);
+  const ra = Math.atan2(Math.cos(obliquity) * Math.sin(eclipticLon), Math.cos(eclipticLon));
+  const dec = Math.asin(Math.sin(obliquity) * Math.sin(eclipticLon));
+  // Greenwich sidereal time: the sun is overhead where its right ascension is on the meridian.
+  const gmst = mod(280.46061837 + 360.98564736629 * n, 360);
+  return { lat: deg(dec), lon: mod(deg(ra) - gmst + 180, 360) - 180 };
+}

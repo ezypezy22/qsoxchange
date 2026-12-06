@@ -105,7 +105,7 @@
         {:else}
           <span class="when">{on ? `to ${day(d.end)}` : day(d.start)}</span>
         {/if}
-        {#if need}<span class="tag" title="A country not yet in the log">NEW</span>{:else}<span></span>{/if}
+        {#if need}<span class="tag" title="ATNO, an all-time new one: a country not yet in the log">ATNO</span>{:else}<span></span>{/if}
       </button>
     </li>
   {/snippet}
