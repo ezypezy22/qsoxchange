@@ -815,8 +815,16 @@
     {/if}
     <label class="check">
       <input type="checkbox" bind:checked={cluster.alert_spotted} />
-      Mark my own callsign in the list, flashing, when it's spotted
+      Alert me when my own callsign is spotted: flashing in the DX cluster list, and in the Minimal view a SPOTTED alert in the corner (and a notification when QSOXchange isn't in front)
     </label>
+    <div class="row">
+      <button
+        onclick={() => window.dispatchEvent(new CustomEvent("qsox-test-spotted-alert"))}
+        title="Show the SPOTTED alert with a made-up spot of your call, and send its notification"
+      >
+        Test the alert
+      </button>
+    </div>
 
     <h4>Where you are heard</h4>
     <p class="hint">

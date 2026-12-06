@@ -22,6 +22,10 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen",
     "core:window:allow-request-user-attention",
-    "notification:default"
+    "notification:default",
+    "core:window:allow-set-size",
+    "core:window:allow-set-min-size",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize"
   ]
 }

@@ -67,6 +67,9 @@
   import LogTable from "$lib/components/LogTable.svelte";
   import ScorePanel, { PANEL_TITLES, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
   import { hiddenKey, setViewMode, viewMode, VIEW_MODES } from "$lib/viewmode.svelte";
+  import { applyMinimal, enterMinimal, leaveMinimal, rememberMinimalSize } from "$lib/minimalwindow";
+  import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
+  import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
   import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { emit } from "@tauri-apps/api/event";
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
@@ -157,9 +160,66 @@
 
   let entry: EntryLine | undefined = $state();
   /** The title bar's drop-downs: which is open, and where it hangs (under its button). */
-  let menuOpen = $state<"log" | "share" | null>(null);
+  let menuOpen = $state<"log" | "share" | "more" | null>(null);
   let menuAt = $state({ x: 0, y: 0 });
-  function toggleMenu(which: "log" | "share", e: MouseEvent) {
+
+  // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
+  /** The menu's buttons that can be tucked away, the first to go first. Log always stays. */
+  const TUCK_ORDER = ["mission", "about", "keyer", "rotator", "radio", "views", "settings", "share"] as const;
+  type Tuck = (typeof TUCK_ORDER)[number];
+  let navEl = $state<HTMLElement>();
+  let tucked = $state<Tuck[]>([]);
+  /** Below this width the accent colour slider leaves the title bar for More ▾ too. */
+  const NARROW = 1400;
+  let narrowTitle = $state(false);
+  /** Show everything, then tuck buttons away in TUCK_ORDER until the menu fits. Done on the elements
+   * directly, in one go, so nothing is drawn in between. */
+  function fitNav() {
+    const nav = navEl;
+    if (!nav) return;
+    const items = new Map<Tuck, HTMLElement>();
+    for (const el of nav.querySelectorAll<HTMLElement>("[data-tuck]")) {
+      el.style.display = "";
+      items.set(el.dataset.tuck as Tuck, el);
+    }
+    const more = nav.querySelector<HTMLElement>(".more");
+    if (more) more.style.display = "";
+    const away: Tuck[] = [];
+    for (const t of TUCK_ORDER) {
+      if (nav.scrollWidth <= nav.clientWidth) break;
+      const el = items.get(t);
+      if (!el) continue;
+      el.style.display = "none";
+      away.push(t);
+    }
+    // More stays for the accent colour in a narrow window, even when every button fits.
+    if (more && !away.length && !narrowTitle) more.style.display = "none";
+    if (away.join() !== tucked.join()) tucked = away;
+  }
+  $effect(() => {
+    const nav = navEl;
+    if (!nav) return;
+    const watch = new ResizeObserver(() => fitNav());
+    watch.observe(nav);
+    const media = matchMedia(`(max-width: ${NARROW}px)`);
+    const narrowed = () => {
+      narrowTitle = media.matches;
+      fitNav();
+    };
+    narrowed();
+    media.addEventListener("change", narrowed);
+    return () => {
+      watch.disconnect();
+      media.removeEventListener("change", narrowed);
+    };
+  });
+  // What's in the menu can change its width without the window changing: fit it again.
+  $effect(() => {
+    void [joined, remote.hostCall, sharedOperators.length, updates.available, updates.installing, !!view];
+    tick().then(fitNav);
+  });
+
+  function toggleMenu(which: "log" | "share" | "more", e: MouseEvent) {
     if (menuOpen === which) {
       menuOpen = null;
       return;
@@ -168,6 +228,7 @@
     menuAt = { x: Math.min(r.left, innerWidth - 240), y: r.bottom + 4 };
     menuOpen = which;
   }
+  const openSetup = () => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null });
   /** A menu item: close the menu, then do it. */
   function menuDo(f: () => unknown) {
     menuOpen = null;
@@ -240,8 +301,76 @@
   }
 
   function noteOwnSpot(s: Spot) {
-    if (isMyCall(s.call, myCall())) ownSpots = [...ownSpots.slice(-49), s];
+    if (!isMyCall(s.call, myCall())) return;
+    ownSpots = [...ownSpots.slice(-49), s];
+    alertOwnSpot(s);
   }
+
+  // ---- Minimal: a small window, and still told when you're spotted (there's no DX cluster panel to show it). ----
+  /** Your call, just spotted, shown in the corner for a while. */
+  let spottedAlert = $state<Spot | null>(null);
+  /** The alert is Settings' test: clicking it just closes it, rather than tuning to a made-up spot. */
+  let spottedTest = $state(false);
+  let spottedTimer: ReturnType<typeof setTimeout> | undefined;
+  const SPOTTED_MS = 30_000;
+  function alertOwnSpot(s: Spot) {
+    if (viewMode.mode !== "minimal" || !(settings?.cluster.alert_spotted ?? true)) return;
+    showSpotted(s, false);
+  }
+  /** The alert, and when QSOXchange isn't in front (or it's a test), a notification. */
+  async function showSpotted(s: Spot, test: boolean) {
+    spottedAlert = s;
+    spottedTest = test;
+    clearTimeout(spottedTimer);
+    spottedTimer = setTimeout(() => (spottedAlert = null), SPOTTED_MS);
+    if (document.hasFocus() && !test) return;
+    // Not in front: the dock or taskbar, and a notification.
+    getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});
+    try {
+      if ((await isPermissionGranted()) || (await requestPermission()) === "granted") {
+        sendNotification({
+          title: `${test ? "Test: " : ""}${s.call} spotted on ${s.freq_khz.toFixed(1)} kHz`,
+          body: `By ${s.spotter} at ${hhmmUtc(s.time)}${s.comment ? ` · ${s.comment}` : ""}`,
+        });
+      }
+    } catch {
+      // No notifications here: the alert in the window still shows.
+    }
+  }
+
+  // The window: small in Minimal, back as it was in the others.
+  let windowMode = viewMode.mode;
+  $effect(() => {
+    const mode = viewMode.mode;
+    if (mode === windowMode) return;
+    const was = windowMode;
+    windowMode = mode;
+    if (mode !== "minimal") spottedAlert = null;
+    (mode === "minimal" ? enterMinimal() : was === "minimal" ? leaveMinimal() : Promise.resolve()).catch((e) =>
+      say(`Couldn't resize the window: ${errorText(e)}`, true),
+    );
+  });
+  onMount(() => {
+    if (viewMode.mode === "minimal") applyMinimal().catch(() => {});
+    // Settings › DX cluster's Test the alert: a made-up spot of your call.
+    const test = () =>
+      showSpotted(
+        { time: new Date().toISOString(), freq_khz: 14025, call: myCall() || "VK2YI", spotter: "W3LPL-#", comment: "CW 24 dB 22 WPM CQ (a test)", band: "20m" } as Spot,
+        true,
+      );
+    window.addEventListener("qsox-test-spotted-alert", test);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unlisten = getCurrentWindow().onResized(() => {
+      if (viewMode.mode !== "minimal") return;
+      clearTimeout(timer);
+      timer = setTimeout(() => viewMode.mode === "minimal" && rememberMinimalSize().catch(() => {}), 500);
+    });
+    return () => {
+      clearTimeout(timer);
+      unlisten.then((f) => f());
+      window.removeEventListener("qsox-test-spotted-alert", test);
+    };
+  });
 
   /** The spots to show: the cluster's, less the bands and modes hidden in Settings. */
   let visibleSpots = $derived.by(() => {
@@ -1449,7 +1578,7 @@
 
 <div class="app">
   <!-- The window has no frame: the header is its title bar, dragged by any part that isn't a control. -->
-  <header data-tauri-drag-region>
+  <header data-tauri-drag-region class:minimal={viewMode.mode === "minimal"}>
     <div class="title" data-tauri-drag-region>
       <Brand />
       {#if version}<span class="version" data-tauri-drag-region>v{version}</span>{/if}
@@ -1458,22 +1587,23 @@
         <span class="mono call" title="The log: {view.name}">{view.setup.station.callsign}</span>
       {/if}
     </div>
-    <nav data-tauri-drag-region aria-label="Menu">
+    <nav data-tauri-drag-region aria-label="Menu" bind:this={navEl}>
       <button class="menubtn" class:open={menuOpen === "log"} onclick={(e) => toggleMenu("log", e)} aria-haspopup="menu" aria-expanded={menuOpen === "log"} title="New, open, import and export logs">Log ▾</button>
-      <button class="menubtn" class:open={menuOpen === "share"} onclick={(e) => toggleMenu("share", e)} aria-haspopup="menu" aria-expanded={menuOpen === "share"} title="Share this log with other computers, or join one">{joined ? `Shared with ${remote.hostCall}` : sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share"} ▾</button>
+      <button data-tuck="share" class="menubtn" class:open={menuOpen === "share"} onclick={(e) => toggleMenu("share", e)} aria-haspopup="menu" aria-expanded={menuOpen === "share"} title="Share this log with other computers, or join one">{joined ? `Shared with ${remote.hostCall}` : sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share"} ▾</button>
       <button
-        onclick={() => (setupDialog = { log: view ? { initial: view.setup, isNew: false } : null })}
+        data-tuck="settings"
+        onclick={openSetup}
         disabled={!settings}
         title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial"
         >Settings</button
       >
-      <button onclick={() => (rigDialog = true)}>Radio…</button>
-      <button onclick={() => (rotatorDialog = true)} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
-      <button onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
+      <button data-tuck="radio" onclick={() => (rigDialog = true)}>Radio…</button>
+      <button data-tuck="rotator" onclick={() => (rotatorDialog = true)} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
+      <button data-tuck="keyer" onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
         >Keyer…</button
       >
-      <button onclick={() => (aboutDialog = true)}>About</button>
-      <div class="views" role="radiogroup" aria-label="View">
+      <button data-tuck="about" onclick={() => (aboutDialog = true)}>About</button>
+      <div class="views" data-tuck="views" role="radiogroup" aria-label="View">
         {#each VIEW_MODES as m (m.id)}
           <button
             role="radio"
@@ -1484,7 +1614,15 @@
           >
         {/each}
       </div>
-      <button onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission<span class="wide-only"> control</span></button>
+      <button data-tuck="mission" onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission control</button>
+      <button
+        class="menubtn more"
+        class:open={menuOpen === "more"}
+        onclick={(e) => toggleMenu("more", e)}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen === "more"}
+        title="What doesn't fit in the title bar in a window this narrow">More ▾</button
+      >
       {#if updates.available}
         <button
           class="update"
@@ -2008,11 +2146,62 @@
     <NewOneBanner what={celebration} onclose={() => (celebration = null)} />
   {/key}
 {/if}
+{#if spottedAlert}
+  {@const s = spottedAlert}
+  <div class="spotted-alert" role="alert">
+    <button
+      class="sbody"
+      onclick={() => {
+        if (!spottedTest) entry?.workSpot(s);
+        spottedAlert = null;
+      }}
+      title={spottedTest ? "A test: click to close" : "Go to that frequency"}
+    >
+      <span class="you">SPOTTED</span>
+      <span><b class="mono">{s.call}</b> on <b class="mono">{s.freq_khz.toFixed(1)}</b> by {s.spotter} at {hhmmUtc(s.time)}</span>
+      {#if s.comment}<span class="muted">{s.comment}</span>{/if}
+    </button>
+    <button class="sclose" onclick={() => (spottedAlert = null)} aria-label="Dismiss">✕</button>
+  </div>
+{/if}
 {#if menuOpen}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div class="menuveil" onclick={() => (menuOpen = null)}></div>
   <div class="dropmenu" role="menu" style:left="{menuAt.x}px" style:top="{menuAt.y}px">
-    {#if menuOpen === "log"}
+    {#if menuOpen === "more"}
+      {#if tucked.includes("share")}<button role="menuitem" onclick={() => (menuOpen = "share")}>{joined ? `Shared with ${remote.hostCall}` : sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share"} ▸</button>{/if}
+      {#if tucked.includes("settings")}<button role="menuitem" onclick={() => menuDo(openSetup)} disabled={!settings}>Settings…</button>{/if}
+      {#if tucked.includes("radio")}<button role="menuitem" onclick={() => menuDo(() => (rigDialog = true))}>Radio…</button>{/if}
+      {#if tucked.includes("rotator")}<button role="menuitem" onclick={() => menuDo(() => (rotatorDialog = true))} disabled={!settings}>Rotator…</button>{/if}
+      {#if tucked.includes("keyer")}<button role="menuitem" onclick={() => menuDo(() => (keyerDialog = true))} disabled={!settings}>Keyer…</button>{/if}
+      {#if tucked.includes("about")}<button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))}>About</button>{/if}
+      {#if tucked.includes("mission")}<button role="menuitem" onclick={() => menuDo(openMission)} disabled={!view}>Mission control</button>{/if}
+      {#if tucked.includes("views")}
+        <hr />
+        {#each VIEW_MODES as m (m.id)}
+          <button role="menuitemradio" aria-checked={viewMode.mode === m.id} onclick={() => menuDo(() => setViewMode(m.id))} title={m.title}>
+            {viewMode.mode === m.id ? "● " : "○ "}{m.name} view
+          </button>
+        {/each}
+      {/if}
+      {#if narrowTitle}
+        <hr />
+        <label class="menuhue" title="Accent colour: drag to choose, double-click to go back to amber">
+          Accent colour
+          <span class="hue">
+            <input
+              type="range"
+              min="0"
+              max="360"
+              step="1"
+              value={theme.hue ?? 35}
+              oninput={(e) => setHue(Number(e.currentTarget.value))}
+              ondblclick={() => setHue(null)}
+            />
+          </span>
+        </label>
+      {/if}
+    {:else if menuOpen === "log"}
       <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
       <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>
       <hr />
@@ -2146,12 +2335,17 @@
     /* Only with room to spare: as the window narrows it shortens, and goes before the callsign or the menu do. */
     max-width: min(16rem, calc(100vw - 1400px));
   }
+  /* Minimal: as little as can be. The UTC clock goes (the computer has one); the radio readout takes only the room it needs. */
+  header.minimal .clock {
+    display: none;
+  }
+  header.minimal .rig {
+    min-width: 0;
+  }
   @media (max-width: 1400px) {
-    .title .contest {
-      display: none;
-    }
-    /* Room in the title bar for the view switch. */
-    .wide-only {
+    .title .contest,
+    .title .version,
+    header > .hue {
       display: none;
     }
   }
@@ -2160,6 +2354,20 @@
     color: var(--accent);
   }
   /* Recessed LCD windows, like a transceiver's display. */
+  /* The readouts and controls keep their size: it's the menu that gives way. */
+  .readout,
+  header > .hue,
+  .theme-toggle {
+    flex: none;
+  }
+  .menuhue {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 12px;
+    font-size: 0.88rem;
+  }
   .readout {
     display: flex;
     gap: 8px;
@@ -2286,6 +2494,8 @@
     gap: 4px;
     align-items: center;
     min-width: 0;
+    /* What doesn't fit goes into More ▾ (fitNav), so nothing is drawn under the readouts. */
+    overflow: hidden;
     padding-left: 12px;
     border-left: 1px solid var(--border);
   }
@@ -2294,6 +2504,47 @@
     font-size: 0.82rem;
     padding: 3px 9px;
     white-space: nowrap;
+  }
+  /* Your call spotted, in Minimal: the bottom right corner, in the cluster panel's red. */
+  .spotted-alert {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 900;
+    width: min(24rem, calc(100vw - 32px));
+    border: 1px solid #fff;
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, #d63a1f, #a81c0a);
+    color: #fff;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+  }
+  .spotted-alert .sbody {
+    all: unset;
+    box-sizing: border-box;
+    display: grid;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 28px 8px 10px;
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+  .spotted-alert .sbody:focus-visible {
+    outline: 2px solid #fff;
+  }
+  .spotted-alert .you {
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    font-size: 0.75rem;
+  }
+  .spotted-alert .muted {
+    color: rgb(255 255 255 / 0.8);
+  }
+  .spotted-alert .sclose {
+    all: unset;
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    cursor: pointer;
   }
   /* Minimal, Standard, Advanced: one segmented switch. */
   .views {
