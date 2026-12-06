@@ -164,8 +164,9 @@
   let menuAt = $state({ x: 0, y: 0 });
 
   // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
-  /** The menu's buttons that can be tucked away, the first to go first. Log always stays. */
-  const TUCK_ORDER = ["mission", "about", "keyer", "rotator", "radio", "views", "settings", "share"] as const;
+  /** The menu's buttons that can be tucked away, the first to go first. Log always stays. The DXpedition ticker
+   * is only hidden (it isn't in More): it's what's left of the spots, which the DX cluster panel has. */
+  const TUCK_ORDER = ["mission", "about", "keyer", "rotator", "radio", "ticker", "views", "settings", "share"] as const;
   type Tuck = (typeof TUCK_ORDER)[number];
   let navEl = $state<HTMLElement>();
   let tucked = $state<Tuck[]>([]);
@@ -193,7 +194,7 @@
       away.push(t);
     }
     // More stays for the accent colour in a narrow window, even when every button fits.
-    if (more && !away.length && !narrowTitle) more.style.display = "none";
+    if (more && !away.some((t) => t !== "ticker") && !narrowTitle) more.style.display = "none";
     if (away.join() !== tucked.join()) tucked = away;
   }
   $effect(() => {
@@ -215,7 +216,7 @@
   });
   // What's in the menu can change its width without the window changing: fit it again.
   $effect(() => {
-    void [joined, remote.hostCall, sharedOperators.length, updates.available, updates.installing, !!view];
+    void [joined, remote.hostCall, sharedOperators.length, updates.available, updates.installing, !!view, notice, showNotice, dxTick?.spot.call];
     tick().then(fitNav);
   });
 
@@ -1639,6 +1640,7 @@
       {:else if dxTick}
         {#key dxTick.spot.call}
           <button
+            data-tuck="ticker"
             class="notice ticker"
             class:need={!!dxTick.need}
             onclick={() => dxTick && entry?.workSpot(dxTick.spot)}
@@ -2624,7 +2626,8 @@
   }
   .notice {
     margin-left: auto;
-    min-width: 0;
+    /* Room enough to be read: the menu's buttons go into More ▾ before a message is squeezed to a sliver. */
+    min-width: 8rem;
     flex: 0 1 auto;
     font-size: 0.85rem;
     color: var(--muted);
@@ -2638,7 +2641,7 @@
   .notice.ticker {
     all: unset;
     margin-left: auto;
-    min-width: 0;
+    min-width: 8rem;
     flex: 0 1 auto;
     font-size: 0.85rem;
     color: var(--fg);

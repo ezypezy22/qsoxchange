@@ -82,21 +82,37 @@
   const KEY = "qsoxchange.map";
   type Layers = { spots: boolean; qsos: boolean; heard: boolean; log: boolean; night: boolean; ambient: boolean; toMe: boolean; dxcc: boolean; aurora: boolean };
   const DEFAULT_LAYERS: Layers = { spots: true, qsos: true, heard: true, log: false, night: true, ambient: true, toMe: true, dxcc: false, aurora: false };
-  function loadSaved(): { layers: Layers; proj: Proj } {
+  /** What the land and sea look like: dots, NASA's Blue Marble (with the Black Marble's city lights by night), or the lights alone. */
+  type Look = "dots" | "satellite" | "lights";
+  const LOOKS: { id: Look; name: string; title: string }[] = [
+    { id: "dots", name: "Dots", title: "The land as dots: the clearest under spots and arcs" },
+    { id: "satellite", name: "Satellite", title: "NASA's Blue Marble: the Earth from space. With Night on, the night side shows the city lights" },
+    { id: "lights", name: "City lights", title: "NASA's Black Marble: the Earth at night, its city lights" },
+  ];
+  function loadSaved(): { layers: Layers; proj: Proj; look: Look } {
     try {
       const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-      const { proj, ...rest } = v ?? {};
-      return { layers: { ...DEFAULT_LAYERS, ...rest }, proj: PROJS.some((p) => p.id === proj) ? proj : "flat" };
+      const { proj, look, ...rest } = v ?? {};
+      return {
+        layers: { ...DEFAULT_LAYERS, ...rest },
+        proj: PROJS.some((p) => p.id === proj) ? proj : "flat",
+        look: LOOKS.some((l) => l.id === look) ? look : "dots",
+      };
     } catch {
-      return { layers: { ...DEFAULT_LAYERS }, proj: "flat" };
+      return { layers: { ...DEFAULT_LAYERS }, proj: "flat", look: "dots" };
     }
   }
   const saved = loadSaved();
   let layers = $state<Layers>(saved.layers);
   let proj = $state<Proj>(saved.proj);
+  let look = $state<Look>(saved.look);
+  function cycleLook() {
+    look = LOOKS[(LOOKS.findIndex((l) => l.id === look) + 1) % LOOKS.length].id;
+    remember();
+  }
   function remember() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ ...layers, proj }));
+      localStorage.setItem(KEY, JSON.stringify({ ...layers, proj, look }));
     } catch {
       // Not remembered: lasts until the app closes.
     }
@@ -244,6 +260,104 @@
     terminatorKey = Math.floor(ref / 60_000);
   }
 
+  // ── NASA's pictures of the Earth: flat maps of the world, -180° to 180°, 90°N at the top ──────────
+
+  type Picture = { w: number; h: number; px: Uint8ClampedArray };
+  const PICTURES = { day: "maps/blue-marble.jpg", night: "maps/black-marble.jpg" } as const;
+  const pictures: Partial<Record<keyof typeof PICTURES, Picture>> = {};
+  const loading = new Set<keyof typeof PICTURES>();
+  /** Bumped as each picture arrives, so the map is drawn again with it. */
+  let picturesVersion = $state(0);
+  let lookProblem = $state("");
+  function loadPicture(which: keyof typeof PICTURES) {
+    if (pictures[which] || loading.has(which)) return;
+    loading.add(which);
+    const img = new Image();
+    img.src = PICTURES[which];
+    img
+      .decode()
+      .then(() => {
+        const c = document.createElement("canvas");
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const g = c.getContext("2d", { willReadFrequently: true })!;
+        g.drawImage(img, 0, 0);
+        pictures[which] = { w: c.width, h: c.height, px: g.getImageData(0, 0, c.width, c.height).data };
+        picturesVersion++;
+      })
+      .catch(() => (lookProblem = "Couldn't load the map picture"))
+      .finally(() => loading.delete(which));
+  }
+  // Each picture is read only when it's wanted: some 30 MB each once unpacked.
+  $effect(() => {
+    if (look === "satellite") loadPicture("day");
+    if (look === "lights" || (look === "satellite" && layers.night)) loadPicture("night");
+  });
+
+  /** The picture under every few pixels of the map, whatever its projection, for `paintBase`. By day the Blue
+   * Marble; with Night on, the Black Marble's lights on the night side, the two blended across the gray line. */
+  let pictureCanvas: HTMLCanvasElement | null = null;
+  function paintPicture(g: CanvasRenderingContext2D, sn: { dec: number; lon: number }) {
+    const day = look === "satellite" ? pictures.day : undefined;
+    const night = look === "lights" || layers.night ? pictures.night : undefined;
+    if (!day && !night) return;
+    // Every other pixel: the pictures are no sharper than that until the map is well zoomed in, and it keeps dragging smooth.
+    const step = W * H > 200_000 ? 2 : 1;
+    const cw = Math.ceil(W / step);
+    const ch = Math.ceil(H / step);
+    const out = new ImageData(cw, ch);
+    const o = out.data;
+    const sd = Math.sin(sn.dec);
+    const cd = Math.cos(sn.dec);
+    const sample = (p: Picture, lon: number, lat: number) => {
+      const u = Math.min(p.w - 1, Math.max(0, Math.floor(((lon + 180) / 360) * p.w)));
+      const v = Math.min(p.h - 1, Math.max(0, Math.floor(((90 - lat) / 180) * p.h)));
+      return (v * p.w + u) * 4;
+    };
+    for (let j = 0; j < ch; j++) {
+      for (let i = 0; i < cw; i++) {
+        const p = unproject((i + 0.5) * step, (j + 0.5) * step);
+        if (!p) continue;
+        const k = (j * cw + i) * 4;
+        let r: number, gr: number, b: number;
+        if (day) {
+          const a = sample(day, p[0], p[1]);
+          [r, gr, b] = [day.px[a], day.px[a + 1], day.px[a + 2]];
+          if (layers.night) {
+            // How far into day: 0 below 6° under the horizon, 1 from 3° above it.
+            const la = p[1] * D2R;
+            const e = Math.sin(la) * sd + Math.cos(la) * cd * Math.cos((p[0] - sn.lon) * D2R);
+            const t = Math.min(1, Math.max(0, (e + 0.105) / 0.157));
+            if (night) {
+              const n = sample(night, p[0], p[1]);
+              r = r * t + night.px[n] * (1 - t);
+              gr = gr * t + night.px[n + 1] * (1 - t);
+              b = b * t + night.px[n + 2] * (1 - t);
+            } else {
+              const f = 0.25 + 0.75 * t;
+              r *= f;
+              gr *= f;
+              b *= f;
+            }
+          }
+        } else {
+          const n = sample(night!, p[0], p[1]);
+          [r, gr, b] = [night!.px[n], night!.px[n + 1], night!.px[n + 2]];
+        }
+        o[k] = r;
+        o[k + 1] = gr;
+        o[k + 2] = b;
+        o[k + 3] = 255;
+      }
+    }
+    pictureCanvas ??= document.createElement("canvas");
+    pictureCanvas.width = cw;
+    pictureCanvas.height = ch;
+    pictureCanvas.getContext("2d")!.putImageData(out, 0, 0);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(pictureCanvas, 0, 0, cw * step, ch * step);
+  }
+
   // ── Drawing ───────────────────────────────────────────────────────────────
 
   let canvas: HTMLCanvasElement | undefined = $state();
@@ -334,13 +448,15 @@
     const ref = scrubAt ?? Date.now();
     const sn = sun(new Date(ref));
     const s = scale();
+    const pictured = look !== "dots";
+    if (pictured) paintPicture(g, sn);
 
     // The edge of a round map.
     if (proj !== "flat") {
       const R = proj === "globe" ? s : s * Math.PI;
       g.beginPath();
       g.arc(W / 2, H / 2, R, 0, 6.2832);
-      if (proj === "globe") {
+      if (proj === "globe" && !pictured) {
         g.fillStyle = colors.line;
         g.globalAlpha = 0.05;
         g.fill();
@@ -388,7 +504,7 @@
 
     // Day and night over the whole map, the sea too, with the gray line (from 6° below the horizon
     // to 3° above, when the sun rises or sets) as a band of its own.
-    if (layers.night) {
+    if (layers.night && !pictured) {
       const cell = Math.max(3, Math.round(W / 240));
       const day = new Path2D();
       const night = new Path2D();
@@ -422,7 +538,8 @@
     const paths = Array.from({ length: LEVELS }, () => new Path2D());
     // With the DXCC layer, the land is coloured by its entity: not worked, worked, confirmed.
     const byStatus = layers.dxcc && general ? [new Path2D(), new Path2D(), new Path2D()] : null;
-    for (let y = oy; y < H; y += pitch) {
+    // On a picture the land is already there: dots only for the DXCC layer.
+    for (let y = oy; y < H && (!pictured || byStatus); y += pitch) {
       for (let x = ox; x < W; x += pitch) {
         const p = unproject(x, y);
         if (!p || !isLand(p[0], p[1])) continue;
@@ -1116,7 +1233,7 @@
       readColors();
       if (colors.line !== was) baseSig = "";
     }
-    const sig = `${proj}|${zoom.toFixed(3)}|${cLon.toFixed(2)}|${cLat.toFixed(2)}|${W}x${H}|${layers.night}|${layers.log}|${layers.dxcc}|${layers.aurora}:${auroraVersion}|${logVersion}|${bandOnly}|${Math.floor((scrubAt ?? 0) / 60_000)}`;
+    const sig = `${proj}|${look}:${picturesVersion}|${zoom.toFixed(3)}|${cLon.toFixed(2)}|${cLat.toFixed(2)}|${W}x${H}|${layers.night}|${layers.log}|${layers.dxcc}|${layers.aurora}:${auroraVersion}|${logVersion}|${bandOnly}|${Math.floor((scrubAt ?? 0) / 60_000)}`;
     if (scrubAt !== null && playing) {
       const prev = scrubAt;
       scrubAt = prev + (now - last0) * speed;
@@ -1546,11 +1663,17 @@
 <section class:fill>
   <div class="head">
     <h3>World map</h3>
-    <span class="count" title="Arcs on the map now, and spots among them that are a new country">{pictureNote || problem || (live ? `${live} · ${needed} needed` : "")}</span>
+    <span class="count" title="Arcs on the map now, and spots among them that are a new country">{pictureNote || lookProblem || problem || (live ? `${live} · ${needed} needed` : "")}</span>
     {#if onpopout}<PopOutButton onclick={onpopout} />{/if}
   </div>
   <div class="layers" role="group" aria-label="Map layers">
     <button class="map" onclick={cycleMap} title="Change the map: {PROJS.map((p) => p.name).join(', ')}. Now: {PROJS.find((p) => p.id === proj)?.title}">▦ {PROJS.find((p) => p.id === proj)?.name}</button>
+    <button
+      class="map"
+      onclick={cycleLook}
+      title="Change how the Earth looks: {LOOKS.map((l) => l.name).join(', ')}. Now: {LOOKS.find((l) => l.id === look)?.title}. Pictures: NASA Earth Observatory"
+      >◐ {LOOKS.find((l) => l.id === look)?.name}</button
+    >
     <button class:on={layers.spots} aria-pressed={layers.spots} onclick={() => toggle("spots")} title="Cluster spots: a dot for each station spotted in the last half hour, and an arc for each new one">Spots</button>
     <button class:on={layers.qsos} aria-pressed={layers.qsos} onclick={() => toggle("qsos")} title="An arc from your station for each contact you log">QSOs</button>
     <button class:on={layers.heard} aria-pressed={layers.heard} onclick={() => toggle("heard")} title={heardTitle}>Heard</button>
