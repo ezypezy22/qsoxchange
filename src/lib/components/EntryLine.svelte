@@ -134,30 +134,48 @@
   const exchHint: Record<string, string> = { cq_zone: "zone", arrl_dx: "state / power", sweepstakes: "A 72 CT", jidx: "pref / zone", age: "age", cq160: "state / zone", iaru: "zone / HQ", arrl10: "state", field_day: "3A CT", cwt: "NAME 1234", iota: "IOTA ref", yudx: "county" };
   let general = $derived(contest.general);
   let defaultRst = $derived(rstFor(mode));
+  /** As long as the mode's report and no longer: 59 on phone, 599 on CW and RTTY, and room for -12 or +05 for FT8 and the like. */
+  let rstLength = $derived(defaultRst ? defaultRst.length : 4);
 
   /**
-   * Arriving in a report field puts the mode's usual report there (59 on phone, 599
-   * on CW and RTTY), selected so typing replaces it; Tab or Space carries on. Modes
-   * that send dB reports have no usual one, so the field stays empty for them.
+   * The report fields hold the mode's usual report (59 on phone, 599 on CW and RTTY) from the start, as in N1MM+.
+   * Arriving in one puts the cursor at its end, so Backspace and a digit make 59 a 55; Tab or Space carries on.
+   * Modes that send dB reports have no usual one, so the field stays empty for them.
    */
   function fillReport(el: HTMLInputElement, which: "sent" | "rcvd") {
     if (defaultRst) {
       if (which === "sent" && !sentRst) sentRst = defaultRst;
       if (which === "rcvd" && !rcvdRst) rcvdRst = defaultRst;
     }
-    tick().then(() => el.select());
+    // After Tab or Space, which select the whole field.
+    tick().then(() => el.setSelectionRange(el.value.length, el.value.length));
   }
 
-  // A filled-in usual report follows the mode when it changes (59 to 599 on CW).
+  // The usual report, filled in, follows the mode when it changes (59 to 599 on CW, none on FT8). An empty field takes
+  // it too, so a new contact starts with it.
   let lastDefault = untrack(() => defaultRst);
   $effect(() => {
     const d = defaultRst;
     untrack(() => {
-      if (sentRst && sentRst === lastDefault) sentRst = d;
-      if (rcvdRst && rcvdRst === lastDefault) rcvdRst = d;
+      if (sentRst === lastDefault) sentRst = d;
+      if (rcvdRst === lastDefault) rcvdRst = d;
       lastDefault = d;
     });
   });
+  // Filled in from the start, as when the line is cleared.
+  untrack(() => {
+    if (!sentRst) sentRst = defaultRst;
+    if (!rcvdRst) rcvdRst = defaultRst;
+  });
+
+  /** Capitals as it's typed, without moving the cursor: rewriting the text would put it at the end. */
+  function upper(el: HTMLInputElement, set: (v: string) => void) {
+    const up = el.value.toUpperCase();
+    if (up === el.value) return;
+    const [a, b] = [el.selectionStart, el.selectionEnd];
+    set(up);
+    tick().then(() => a != null && b != null && el.setSelectionRange(a, b));
+  }
   let sentProblem = $derived(hasRst ? reportProblem(mode, sentRst) : null);
   let rcvdProblem = $derived(hasRst ? reportProblem(mode, rcvdRst) : null);
   /** What's wrong with the reports, shown in the status line until fixed. */
@@ -442,8 +460,8 @@
   export function clear() {
     call = "";
     scp = null;
-    rcvdRst = "";
-    sentRst = "";
+    rcvdRst = defaultRst;
+    sentRst = defaultRst;
     rcvdNr = "";
     rcvdExch = "";
     sentExch = "";
@@ -624,7 +642,7 @@
         class="mono"
         bind:this={callInput}
         bind:value={call}
-        oninput={() => (call = call.toUpperCase())}
+        oninput={(e) => upper(e.currentTarget, (v) => (call = v))}
         autocomplete="off"
         spellcheck="false"
       />
@@ -639,7 +657,7 @@
           bind:value={sentRst}
           onfocus={(e) => fillReport(e.currentTarget, "sent")}
           placeholder={defaultRst}
-          maxlength="4"
+          maxlength={rstLength}
           autocomplete="off"
           title={sentProblem ? `RST sent ${sentProblem}` : ""}
         />
@@ -653,7 +671,7 @@
           bind:value={rcvdRst}
           onfocus={(e) => fillReport(e.currentTarget, "rcvd")}
           placeholder={defaultRst}
-          maxlength="4"
+          maxlength={rstLength}
           autocomplete="off"
           title={rcvdProblem ? `RST rcvd ${rcvdProblem}` : ""}
         />
@@ -704,7 +722,7 @@
           class="mono"
           bind:this={exchInput}
           bind:value={rcvdExch}
-          oninput={() => (coded || structured) && (rcvdExch = rcvdExch.toUpperCase())}
+          oninput={(e) => (coded || structured) && upper(e.currentTarget, (v) => (rcvdExch = v))}
           data-text={["sweepstakes", "field_day", "cwt"].includes(contest.number_rules) ? "1" : undefined}
           onkeydown={(e) => exchSuggest?.key(e)}
           onfocus={() => (exchFocused = true)}

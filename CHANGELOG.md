@@ -9,6 +9,13 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.21] - 2026-12-08
+
+### Fixed
+
+- **Correcting a call no longer sends the cursor to the end of it.** Fixing a prefix in the middle of a call, the box put the cursor after the last letter as it turned the call into capitals. The exchange box did the same. Now the cursor stays where you're typing.
+- **The report boxes hold 59 from the start, as in N1MM+** (599 on CW and RTTY; none for FT8 and other modes that report in dB). Moving into one puts the cursor at its end, so Backspace and a 5 make it a 55. A box takes no more digits than the report has: two on phone, three on CW and RTTY. Before, they were empty until you moved in, and then the whole report was selected.
+
 ## [26.12.20] - 2026-12-07
 
 ### Added
