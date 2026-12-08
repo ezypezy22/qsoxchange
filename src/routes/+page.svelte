@@ -68,6 +68,7 @@
   import LogTable from "$lib/components/LogTable.svelte";
   import ScorePanel, { PANEL_TITLES, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
   import { hiddenKey, setViewMode, viewMode, VIEW_MODES } from "$lib/viewmode.svelte";
+  import { AUTO_FETCH_EVERY_MS, AUTO_FETCH_GAP_MS, autoFetch, lastFetched, noteFetched } from "$lib/autofetch.svelte";
   import { applyMinimal, enterMinimal, leaveMinimal, rememberMinimalSize } from "$lib/minimalwindow";
   import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
   import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -1221,10 +1222,11 @@
     return `${s.confirmed.toLocaleString()} confirmations${since}: ${parts.join(", ")}`;
   }
 
-  async function fetchConfirmations() {
-    if (!settings || fetchSteps?.some((s) => s.state === "wait" || s.state === "busy")) return;
-    clearTimeout(fetchTimer);
+  /** `auto`: the fetch made by itself, when a log opens and every six hours; it says nothing if nothing is set up. */
+  async function fetchConfirmations(auto = false) {
+    if (!settings || !view || fetchSteps?.some((s) => s.state === "wait" || s.state === "busy")) return;
     const cfg = settings;
+    const log = view.path;
     const clublog = { ...cfg.clublog, callsign: cfg.clublog.callsign.trim() || myCall() };
     const plan: { source: FetchStep["source"]; name: string; missing: string; run: () => Promise<{ summary: MergeSummary; view: LogView }> }[] = [
       {
@@ -1246,6 +1248,8 @@
         run: () => api.qrzSync(cfg.qrz.logbook_key),
       },
     ];
+    if (auto && plan.every((p) => p.missing)) return;
+    clearTimeout(fetchTimer);
     fetchSteps = plan.map((p) => ({
       source: p.source,
       name: p.name,
@@ -1277,9 +1281,32 @@
     } finally {
       unlisten();
     }
-    // A clean run tidies itself away after a while; a failure stays until it's dismissed.
+    noteFetched(log);
+    // A clean run tidies itself away after a while; a failure stays until it's dismissed (one made by itself, for a
+    // couple of minutes: it'll try again).
     if (!failed) fetchTimer = setTimeout(() => (fetchSteps = null), 30_000);
+    else if (auto) fetchTimer = setTimeout(() => (fetchSteps = null), 120_000);
   }
+
+  // Fetching by itself (Settings › Confirmations): soon after a general log opens, unless that log was fetched into in
+  // the last half hour, then every six hours while it's open. Not into another computer's log.
+  let autoLog = $derived(view && view.contest.general && !joined && autoFetch.on ? view.path : null);
+  $effect(() => {
+    const log = autoLog;
+    if (!log) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(run, Math.max(0, ms));
+    };
+    const run = () => {
+      if (autoLog !== log) return;
+      fetchConfirmations(true).finally(() => arm(AUTO_FETCH_EVERY_MS));
+    };
+    const since = Date.now() - lastFetched(log);
+    arm(since >= AUTO_FETCH_GAP_MS ? 20_000 : AUTO_FETCH_EVERY_MS - since);
+    return () => clearTimeout(timer);
+  });
 
   async function showCabrillo() {
     try {
@@ -1817,7 +1844,7 @@
                     onupload={joined ? undefined : uploadRows}
                     uploadStatus={upload}
                     onuploadclose={() => (upload = null)}
-                    onfetch={joined || !view.contest.general ? undefined : fetchConfirmations}
+                    onfetch={joined || !view.contest.general ? undefined : () => fetchConfirmations()}
                     {fetchSteps}
                     onfetchclose={() => {
                       clearTimeout(fetchTimer);

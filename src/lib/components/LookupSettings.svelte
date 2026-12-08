@@ -25,6 +25,7 @@
 </script>
 
 <script lang="ts">
+  import { autoFetch, setAutoFetch } from "$lib/autofetch.svelte";
   import { onMount } from "svelte";
   import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -740,6 +741,16 @@
     </p>
     {/if}
     {#if section === "confirm"}
+    <h3>Fetching by itself</h3>
+    <label class="check">
+      <input type="checkbox" checked={autoFetch.on} onchange={(e) => setAutoFetch(e.currentTarget.checked)} />
+      Fetch confirmations from LoTW, Club Log and QRZ when a log opens, and every six hours while it's open
+    </label>
+    <p class="hint">
+      As the log's Fetch confirmations button does, from each one set up under Integrations. Opening a log fetches only if
+      it hasn't been fetched into in the last half hour. A Club Log fetch of a big log uses a few dozen of the 500 requests
+      Club Log allows a day; it stops when only 50 are left. Kept on this computer.
+    </p>
     <h3>Confirmations from a file</h3>
     <div class="row">
       <button

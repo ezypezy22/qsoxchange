@@ -9,6 +9,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.22] - 2026-12-08
+
+### Added
+
+- **Confirmations are fetched by themselves**: from LoTW, Club Log and QRZ (each one set up), soon after a general log opens and every six hours while it's open, as the log's Fetch confirmations button does. Opening a log fetches only if it hasn't been fetched into in the last half hour. Turn it off in Settings › Confirmations.
+
+### Fixed
+
+- **A Club Log fetch keeps some of the day's requests back.** It stops when only 50 of Club Log's 500 a day are left, so contacts can still be sent, and says to fetch again tomorrow.
+
 ## [26.12.21] - 2026-12-08
 
 ### Fixed

@@ -307,6 +307,21 @@ const SKIP_BUDGET: usize = 80;
 const MOST_SKIPPED: usize = 3;
 /// A smaller page, for when Club Log keeps failing on big ones.
 const SMALL_PAGE: usize = 100;
+/// A fetch stops when Club Log says this few of the day's 500 requests are left: some are kept for sending contacts.
+const KEEP_FOR_TODAY: u64 = 50;
+/// What Club Log last said was left of the day's requests, and the UTC day it said it: day × 1,000,000 + left.
+/// Nothing (0) until it has said; a day before today counts as a full allowance again.
+static DAY_LEFT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn utc_day() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400)
+}
+
+/// The day's requests left, if Club Log said so today.
+fn day_left() -> Option<u64> {
+    let v = DAY_LEFT.load(Ordering::Relaxed);
+    (v != 0 && v / 1_000_000 == utc_day()).then_some(v % 1_000_000)
+}
 
 /// One page of `/logs/{call}/{what}`: at most `limit` contacts after `cursor`. Club Log allows 60
 /// requests a minute: near the end of a minute's allowance this waits for the next, and when Club
@@ -333,6 +348,9 @@ async fn page(
         let status = resp.status().as_u16();
         let number = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
         let (retry_after, remaining, reset) = (number("retry-after"), number("x-ratelimit-remaining"), number("x-ratelimit-reset"));
+        if let Some(left) = number("x-ratelimit-remaining-day") {
+            DAY_LEFT.store(utc_day() * 1_000_000 + left.min(999_999), Ordering::Relaxed);
+        }
         let body = resp.text().await.map_err(|e| (0, crate::http::describe("Club Log", e)))?;
         if status == 429 {
             let wait = retry_after.unwrap_or(20).clamp(1, 65);
@@ -381,6 +399,13 @@ async fn fetch_pages(
         }
     };
     for _ in 0..MAX_PAGES * (PAGE / SMALL_PAGE) {
+        if let Some(left) = day_left().filter(|&l| l < KEEP_FOR_TODAY) {
+            return stopped(
+                records,
+                skipped,
+                format!("only {left} of Club Log's 500 requests are left today, kept for sending contacts: fetch again tomorrow"),
+            );
+        }
         say(so_far(records.len()));
         let mut reply = page(cfg, http, what, cursor.as_deref(), size, say).await;
         for wait in [3, 10, 30] {
