@@ -1,0 +1,328 @@
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
+  import Modal from "./Modal.svelte";
+  import { bandOfKhz } from "$lib/bands";
+  import {
+    ANTENNA_STATUS_EVENT,
+    api,
+    errorText,
+    type AntennaConfig,
+    type AntennaDirection,
+    type AntennaStatus,
+    type SerialPort,
+  } from "$lib/api";
+
+  let {
+    initial,
+    radioHz,
+    onconnect,
+    onclose,
+  }: {
+    initial: AntennaConfig;
+    /** The radio's frequency, when it's connected: for Tune to the radio. */
+    radioHz: number | null;
+    onconnect: (config: AntennaConfig) => void;
+    onclose: () => void;
+  } = $props();
+
+  let config = $state<AntennaConfig>(untrack(() => $state.snapshot(initial)) as AntennaConfig);
+  let status = $state<AntennaStatus>({
+    set_up: false,
+    connected: false,
+    firmware: null,
+    freq_khz: null,
+    direction: null,
+    moving: false,
+    progress: null,
+    min_mhz: null,
+    max_mhz: null,
+    off: false,
+    busy_setup: false,
+    error: null,
+  });
+  let said = $state("");
+  let saidBad = $state(false);
+  let ports = $state<SerialPort[]>([]);
+  let otherPort = $state(false);
+  let retractArmed = $state(false);
+
+  onMount(() => {
+    api.antennaStatus().then((s) => (status = s)).catch(() => {});
+    api.serialPorts().then((p) => (ports = p)).catch(() => {});
+    const unlisten = listen<AntennaStatus>(ANTENNA_STATUS_EVENT, (e) => (status = e.payload));
+    return () => void unlisten.then((f) => f());
+  });
+
+  let portMissing = $derived(!!config.serial_port && !ports.some((p) => p.path === config.serial_port));
+  let radioKhz = $derived(radioHz ? Math.round(radioHz / 1000) : null);
+  /** Changed here but not yet connected with. */
+  let changed = $derived(JSON.stringify($state.snapshot(config)) !== JSON.stringify($state.snapshot(initial)));
+  let ready = $derived(status.connected && !status.off && !status.busy_setup);
+
+  const DIRECTIONS: [AntennaDirection, string, string][] = [
+    [0, "Normal", "Beam forward, as the antenna is mounted"],
+    [1, "180°", "Beam backwards, without turning the rotator: the elements swap round"],
+    [2, "Both ways", "Bidirectional: forward and back at once"],
+  ];
+
+  function portChanged(e: Event) {
+    const value = (e.currentTarget as HTMLSelectElement).value;
+    otherPort = value === "";
+    if (!otherPort) config.serial_port = value;
+  }
+
+  async function act(what: () => Promise<void>, done: string) {
+    try {
+      await what();
+      said = done;
+      saidBad = false;
+    } catch (e) {
+      said = errorText(e);
+      saidBad = true;
+    }
+  }
+
+  function retract() {
+    if (!retractArmed) {
+      retractArmed = true;
+      setTimeout(() => (retractArmed = false), 4000);
+      return;
+    }
+    retractArmed = false;
+    act(api.antennaRetract, "Retracting the elements");
+  }
+
+  const mhz = (khz: number) => (khz / 1000).toFixed(3);
+</script>
+
+<Modal title="Antenna control" {onclose}>
+  <div class="form">
+    <label>
+      Controller
+      <select bind:value={config.kind}>
+        <option value="none">No antenna controller</option>
+        <option value="ultrabeam">UltraBeam (RCU-06) on a USB port</option>
+      </select>
+    </label>
+
+    {#if config.kind === "ultrabeam"}
+      <div class="row">
+        <label title="The port the RCU-06's USB lead shows up as">
+          Port
+          <select value={otherPort ? "" : config.serial_port} onchange={portChanged}>
+            {#if !config.serial_port && !otherPort}
+              <option value="" disabled selected>Choose…</option>
+            {/if}
+            {#each ports as p (p.path)}
+              <option value={p.path}>{p.label}</option>
+            {/each}
+            {#if portMissing && !otherPort}
+              <option value={config.serial_port}>{config.serial_port} (not found)</option>
+            {/if}
+            <option value="">Other…</option>
+          </select>
+        </label>
+        <button class="refresh" onclick={async () => (ports = await api.serialPorts())} title="Look for ports again">Refresh</button>
+      </div>
+      {#if otherPort}
+        <label>
+          Port name
+          <input class="mono" bind:value={config.serial_port} placeholder="COM5 or /dev/cu.usbserial-1410" spellcheck="false" />
+        </label>
+      {/if}
+      <div class="row">
+        <label class="check" title="When the radio stays on a new frequency for a moment, send it to the antenna">
+          <input type="checkbox" bind:checked={config.follow} />
+          Follow the radio's frequency
+        </label>
+        <label title="How far the radio must move from where the antenna is tuned before it retunes: fewer motor moves">
+          Retune after (kHz)
+          <input type="number" bind:value={config.step_khz} min="1" max="500" step="5" disabled={!config.follow} />
+        </label>
+      </div>
+    {/if}
+
+    {#if status.set_up && !changed}
+      <h4>Antenna</h4>
+      <div class="readout">
+        {#if status.connected}
+          <div>
+            <span class="big mono">{status.freq_khz ? mhz(status.freq_khz) : "—"}</span>
+            <span class="muted">
+              {status.freq_khz ? `MHz${bandOfKhz(status.freq_khz) ? ` · ${bandOfKhz(status.freq_khz)}` : ""}` : "retracted"}
+            </span>
+          </div>
+          {#if status.moving}
+            <div class="progress" title="The elements are moving">
+              <div style:width="{status.progress ?? 0}%"></div>
+            </div>
+            <span class="warn">Moving{status.progress != null ? ` ${status.progress}%` : ""}…</span>
+          {:else if status.off}
+            <span class="muted">The controller is switched off</span>
+          {:else if status.busy_setup}
+            <span class="muted">The controller is in one of its setup screens</span>
+          {:else}
+            <span class="ok">Ready</span>
+          {/if}
+        {:else if status.error}
+          <span class="bad">{status.error}</span>
+        {:else}
+          <span class="muted">Connecting…</span>
+        {/if}
+      </div>
+
+      <div class="dirs" role="group" aria-label="Direction">
+        {#each DIRECTIONS as [d, label, tip] (d)}
+          <button class:on={status.direction === d} disabled={!ready} title={tip} onclick={() => act(() => api.antennaDirection(d), `${label}: moving the elements`)}>
+            {label}
+          </button>
+        {/each}
+      </div>
+      <div class="actions">
+        <button
+          disabled={!ready || !radioKhz}
+          title={radioKhz ? `Tune the antenna to the radio, ${mhz(radioKhz)} MHz, now` : "No radio connected"}
+          onclick={() => radioKhz && act(() => api.antennaTune(radioKhz), `Tuning to ${mhz(radioKhz)} MHz`)}
+        >
+          Tune to the radio{radioKhz ? ` (${mhz(radioKhz)})` : ""}
+        </button>
+        <button
+          class:arm={retractArmed}
+          disabled={!status.connected || status.off}
+          title="Pull the elements in, as before a storm or lowering the antenna; tune to a frequency to bring them out again"
+          onclick={retract}
+        >
+          {retractArmed ? "Sure? Click again" : "Retract elements"}
+        </button>
+      </div>
+      {#if said}<p class="status" class:bad={saidBad} class:ok={!saidBad}>{said}</p>{/if}
+      {#if status.connected}
+        <p class="muted small">
+          RCU-06 firmware {status.firmware}{status.min_mhz != null ? ` · tunes ${status.min_mhz} to ${status.max_mhz} MHz` : ""}
+        </p>
+      {/if}
+    {/if}
+
+    {#if config.kind === "ultrabeam"}
+      <p class="hint">
+        Connect the RCU-06's USB port to this computer. With <b>Follow the radio's frequency</b>, the antenna is retuned
+        when the radio has stayed on a frequency for a moment and moved further than the step above from where the
+        antenna is, from any radio QSOXchange controls (Hamlib, FLRig, FlexRadio or TCI). If the RCU-06 also follows the
+        radio over its own CAT lead, turn one of the two off, so they don't both drive it. Retuning while transmitting
+        isn't wise: QSOXchange doesn't know when you're on the air, so pause before you talk on a new frequency.
+      </p>
+    {/if}
+  </div>
+
+  {#snippet footer()}
+    <button onclick={onclose}>Close</button>
+    <button class="primary" onclick={() => onconnect($state.snapshot(config) as AntennaConfig)} disabled={config.kind === "ultrabeam" && !config.serial_port.trim()}>
+      {config.kind === "none" ? "Disconnect" : "Connect"}
+    </button>
+  {/snippet}
+</Modal>
+
+<style>
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: min(480px, 80vw);
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 0.85rem;
+  }
+  label.check {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 8px;
+    align-items: end;
+  }
+  .refresh {
+    justify-self: start;
+  }
+  h4 {
+    margin: 6px 0 0;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--label);
+  }
+  .readout {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 0.85rem;
+  }
+  .big {
+    font-size: 1.6rem;
+    color: var(--readout-fg);
+  }
+  .progress {
+    flex: 0 0 120px;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .progress div {
+    height: 100%;
+    background: var(--warn);
+    transition: width 0.3s;
+  }
+  .dirs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .dirs button.on {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .arm {
+    border-color: var(--bad);
+    color: var(--bad);
+  }
+  .hint {
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin: 0;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .small {
+    font-size: 0.78rem;
+    margin: 0;
+  }
+  .status {
+    margin: 0;
+    font-size: 0.85rem;
+  }
+  .ok {
+    color: var(--ok);
+  }
+  .warn {
+    color: var(--warn);
+  }
+  .bad {
+    color: var(--bad);
+  }
+</style>

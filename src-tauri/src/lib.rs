@@ -33,6 +33,7 @@ mod open_file;
 mod qrz;
 mod rig;
 mod rotator;
+mod antenna;
 mod scp;
 mod shared;
 mod settings;
@@ -112,6 +113,8 @@ pub fn run() {
             app.state::<AppState>().rig.start(app.handle().clone(), rig);
             let rotator = app.state::<AppState>().settings.guard().rotator.clone();
             app.state::<AppState>().rotator.start(app.handle().clone(), rotator);
+            let antenna = app.state::<AppState>().settings.guard().antenna.clone();
+            app.state::<AppState>().antenna.start(app.handle().clone(), antenna);
             let wsjtx = app.state::<AppState>().settings.guard().wsjtx.clone();
             app.state::<AppState>().wsjtx.start(app.handle().clone(), wsjtx);
             // Log in to QRZ.com now, so the first call typed only waits for its lookup.
@@ -217,6 +220,11 @@ pub fn run() {
             commands::rotator_turn,
             commands::rotator_turn_exact,
             commands::rotator_stop,
+            commands::antenna_connect,
+            commands::antenna_status,
+            commands::antenna_tune,
+            commands::antenna_direction,
+            commands::antenna_retract,
             commands::flex_discover,
             commands::serial_ports,
             commands::app_version,

@@ -592,6 +592,40 @@ export interface RotatorStatus {
   error: string | null;
 }
 
+export type AntennaKind = "none" | "ultrabeam";
+
+/** An antenna controller: an UltraBeam RCU-06 on a USB or serial port. */
+export interface AntennaConfig {
+  kind: AntennaKind;
+  serial_port: string;
+  /** Tune the antenna to the radio's frequency when the radio settles on a new one. */
+  follow: boolean;
+  /** How far (kHz) the radio must move from where the antenna is tuned before it follows. */
+  step_khz: number;
+}
+
+/** 0 normal, 1 turned round (180°), 2 both ways. */
+export type AntennaDirection = 0 | 1 | 2;
+
+export interface AntennaStatus {
+  /** A controller is set up, connected or not. */
+  set_up: boolean;
+  connected: boolean;
+  firmware: string | null;
+  /** Where the antenna is tuned, in kHz; 0 when retracted. */
+  freq_khz: number | null;
+  direction: AntennaDirection | null;
+  moving: boolean;
+  /** How far through a move, 0 to 100. */
+  progress: number | null;
+  min_mhz: number | null;
+  max_mhz: number | null;
+  /** The controller is switched off (its own Off), or in one of its setup screens. */
+  off: boolean;
+  busy_setup: boolean;
+  error: string | null;
+}
+
 export interface RigModel {
   id: number;
   mfg: string;
@@ -856,6 +890,7 @@ export interface Settings {
   station: Station;
   rig: RigConfig;
   rotator: RotatorConfig;
+  antenna: AntennaConfig;
   keyer: KeyerConfig;
   qrz: QrzConfig;
   cluster: ClusterConfig;
@@ -1212,6 +1247,12 @@ export const api = {
   /** To exactly this number as the controller counts it (below 0 or past 360 too): no wrapping, no second try. */
   rotatorTurnExact: (azimuth: number) => invoke<void>("rotator_turn_exact", { azimuth }),
   rotatorStop: () => invoke<void>("rotator_stop"),
+  antennaConnect: (config: AntennaConfig) => invoke<void>("antenna_connect", { config }),
+  antennaStatus: () => invoke<AntennaStatus>("antenna_status"),
+  /** Tune the antenna to `khz`, in `direction` or the one it's in. */
+  antennaTune: (khz: number, direction?: AntennaDirection) => invoke<void>("antenna_tune", { khz, direction: direction ?? null }),
+  antennaDirection: (direction: AntennaDirection) => invoke<void>("antenna_direction", { direction }),
+  antennaRetract: () => invoke<void>("antenna_retract"),
   appVersion: () => invoke<string>("app_version"),
   scpStatus: () => invoke<ScpStatus>("scp_status"),
   scpDownload: () => invoke<ScpStatus>("scp_download"),
@@ -1267,6 +1308,7 @@ export const api = {
 
 export const RIG_STATUS_EVENT = "rig-status";
 export const ROTATOR_STATUS_EVENT = "rotator-status";
+export const ANTENNA_STATUS_EVENT = "antenna-status";
 /** Closing was held: a contact is typed but not logged. The payload is its call. */
 export const CONFIRM_CLOSE_EVENT = "confirm-close";
 

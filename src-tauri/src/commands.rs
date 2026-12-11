@@ -137,6 +137,8 @@ pub struct AppState {
     pub settings_path: PathBuf,
     pub rig: Arc<Rig>,
     pub rotator: crate::rotator::Rotator,
+    /// An UltraBeam antenna's controller.
+    pub antenna: crate::antenna::Antenna,
     pub keyer: Keyer,
     /// Where voice keyer recordings are kept.
     pub voice_dir: PathBuf,
@@ -182,6 +184,7 @@ impl AppState {
             settings_path,
             rig: Arc::new(Rig::default()),
             rotator: Default::default(),
+            antenna: Default::default(),
             keyer: Keyer::default(),
             voice_dir: config_dir.join("voice"),
             scp: Mutex::new(Scp::load(&scp_path)),
@@ -1910,6 +1913,7 @@ fn diagnostics_text(app: &AppHandle, state: &AppState) -> String {
     let settings = state.settings.guard().clone();
     line(&mut out, "Radio", &format!("{:?}: {}", settings.rig.kind, json(&state.rig.status())));
     line(&mut out, "Rotator", &format!("{:?}: {}", settings.rotator.kind, json(&state.rotator.status())));
+    line(&mut out, "Antenna", &format!("{:?}: {}", settings.antenna.kind, json(&state.antenna.status())));
     line(&mut out, "WSJT-X", &json(&state.wsjtx.status()));
     line(&mut out, "DX cluster", &json(&state.cluster.status()));
     line(&mut out, "RBN / PSK", &json(&state.heard.status()));
@@ -2401,6 +2405,41 @@ pub fn rotator_turn_exact(state: State<AppState>, azimuth: f64) -> CmdResult<()>
 #[tauri::command]
 pub fn rotator_stop(state: State<AppState>) -> CmdResult<()> {
     Ok(state.rotator.halt()?)
+}
+
+/// Save the antenna controller's settings and connect with them.
+#[tauri::command]
+pub fn antenna_connect(app: AppHandle, state: State<AppState>, config: crate::antenna::AntennaConfig) -> CmdResult<()> {
+    {
+        let mut s = state.settings.guard();
+        s.antenna = config.clone();
+        s.save(&state.settings_path)?;
+    }
+    state.antenna.start(app, config);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn antenna_status(state: State<AppState>) -> crate::antenna::AntennaStatus {
+    state.antenna.status()
+}
+
+/// Tune the antenna to `khz`, in `direction` (0 normal, 1 180°, 2 both ways) or the one it's in.
+#[tauri::command]
+pub fn antenna_tune(state: State<AppState>, khz: u32, direction: Option<u8>) -> CmdResult<()> {
+    Ok(state.antenna.tune(khz, direction)?)
+}
+
+/// Point the antenna normal (0), turned round (1) or both ways (2), on the frequency it's on.
+#[tauri::command]
+pub fn antenna_direction(state: State<AppState>, direction: u8) -> CmdResult<()> {
+    Ok(state.antenna.direction(direction)?)
+}
+
+/// Retract the antenna's elements.
+#[tauri::command]
+pub fn antenna_retract(state: State<AppState>) -> CmdResult<()> {
+    Ok(state.antenna.retract()?)
 }
 
 /// FlexRadios announcing themselves on the local network.

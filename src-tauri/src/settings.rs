@@ -63,6 +63,8 @@ pub struct Settings {
     pub rig: RigConfig,
     /// The antenna rotator.
     pub rotator: crate::rotator::RotatorConfig,
+    /// An UltraBeam antenna's controller.
+    pub antenna: crate::antenna::AntennaConfig,
     pub keyer: KeyerConfig,
     pub qrz: QrzConfig,
     pub cluster: ClusterConfig,

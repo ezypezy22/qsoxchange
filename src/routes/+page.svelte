@@ -88,6 +88,7 @@
   import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import RotatorDialog from "$lib/components/RotatorDialog.svelte";
+  import AntennaDialog from "$lib/components/AntennaDialog.svelte";
   import { rotator, stopRotator, togglePath, turnToCall, watchRotator } from "$lib/rotator.svelte";
   import KeyerDialog from "$lib/components/KeyerDialog.svelte";
   import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
@@ -158,6 +159,7 @@
   let moveDialog = $state(false);
   let rigDialog = $state(false);
   let rotatorDialog = $state(false);
+  let antennaDialog = $state(false);
   let keyerDialog = $state(false);
   let aboutDialog = $state(false);
   /** The first-launch setup guide (or run again from About). */
@@ -178,7 +180,7 @@
   // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
   /** The menu's buttons that can be tucked away, the first to go first. Log always stays. The DXpedition ticker
    * is only hidden (it isn't in More): it's what's left of the spots, which the DX cluster panel has. */
-  const TUCK_ORDER = ["mission", "awards", "about", "keyer", "rotator", "radio", "ticker", "views", "settings", "share"] as const;
+  const TUCK_ORDER = ["mission", "awards", "about", "keyer", "antenna", "rotator", "radio", "ticker", "views", "settings", "share"] as const;
   type Tuck = (typeof TUCK_ORDER)[number];
   let navEl = $state<HTMLElement>();
   let tucked = $state<Tuck[]>([]);
@@ -1495,6 +1497,16 @@
     }
   }
 
+  /** Connect the antenna controller; the window stays open to show it connecting. */
+  async function connectAntenna(config: Settings["antenna"]) {
+    try {
+      await api.antennaConnect(config);
+      if (settings) settings.antenna = config;
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
   // The rotator's heading, everywhere; and where headings are worked out from, before a log is open.
   watchRotator();
   $effect(() => {
@@ -1680,6 +1692,7 @@
       >
       <button data-tuck="radio" onclick={() => (rigDialog = true)}>Radio…</button>
       <button data-tuck="rotator" onclick={() => (rotatorDialog = true)} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
+      <button data-tuck="antenna" onclick={() => (antennaDialog = true)} disabled={!settings} title="An UltraBeam antenna: follow the radio, direction (normal, 180°, both ways) and retract">Antenna…</button>
       <button data-tuck="keyer" onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
         >Keyer…</button
       >
@@ -2180,6 +2193,18 @@
   />
 {/if}
 
+{#if antennaDialog && settings}
+  <AntennaDialog
+    initial={settings.antenna}
+    radioHz={rig.connected ? rig.freq_hz : null}
+    onconnect={connectAntenna}
+    onclose={() => {
+      antennaDialog = false;
+      refocus();
+    }}
+  />
+{/if}
+
 {#if spotBox}
   <SpotDialog
     call={spotBox.call}
@@ -2252,6 +2277,7 @@
       {#if tucked.includes("settings")}<button role="menuitem" onclick={() => menuDo(openSetup)} disabled={!settings}>Settings…</button>{/if}
       {#if tucked.includes("radio")}<button role="menuitem" onclick={() => menuDo(() => (rigDialog = true))}>Radio…</button>{/if}
       {#if tucked.includes("rotator")}<button role="menuitem" onclick={() => menuDo(() => (rotatorDialog = true))} disabled={!settings}>Rotator…</button>{/if}
+      {#if tucked.includes("antenna")}<button role="menuitem" onclick={() => menuDo(() => (antennaDialog = true))} disabled={!settings}>Antenna…</button>{/if}
       {#if tucked.includes("keyer")}<button role="menuitem" onclick={() => menuDo(() => (keyerDialog = true))} disabled={!settings}>Keyer…</button>{/if}
       {#if tucked.includes("about")}<button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))}>About</button>{/if}
       {#if tucked.includes("awards")}<button role="menuitem" onclick={() => menuDo(() => (awardsOpen = true))} disabled={!view || !general}>Awards</button>{/if}
