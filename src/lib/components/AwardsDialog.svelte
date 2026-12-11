@@ -1,0 +1,659 @@
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import Modal from "./Modal.svelte";
+  import { api, errorText, modeClass, type DxccEntity, type QsoRow } from "$lib/api";
+  import { wpxPrefix } from "$lib/callsign";
+  import {
+    awardDefs,
+    cellOf,
+    claims,
+    claimsCsv,
+    MODE_KEYS,
+    progress,
+    SOURCES,
+    tally,
+    unitsOf,
+    type AwardContact,
+    type AwardDef,
+    type ModeKey,
+    type Source,
+  } from "$lib/awards";
+
+  let {
+    qsos,
+    onclose,
+    ondxcc,
+  }: {
+    qsos: QsoRow[];
+    onclose: () => void;
+    /** Open the DXCC window, for the Challenge, 5-Band DXCC and the countries over time. */
+    ondxcc?: () => void;
+  } = $props();
+
+  const AWARD_KEY = "qsoxchange.awards.award";
+  const SOURCES_KEY = "qsoxchange.awards.sources.";
+  function load(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  function store(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Not kept: it lasts until the window closes.
+    }
+  }
+
+  let entities = $state<DxccEntity[]>([]);
+  let loadError = $state("");
+  onMount(() => {
+    api
+      .dxccEntities()
+      .then((e) => (entities = e))
+      .catch((e) => (loadError = errorText(e)));
+  });
+
+  let defs = $derived(awardDefs(entities));
+  let awardId = $state(load(AWARD_KEY) ?? "dxcc");
+  let def = $derived(defs.find((d) => d.id === awardId) ?? defs[0]);
+
+  /** The confirmations each award counts: its sponsor's to start with, or what you've ticked. */
+  let chosenSources = $state<Record<string, Source[]>>({});
+  function sourcesFor(d: AwardDef): Source[] {
+    if (chosenSources[d.id]) return chosenSources[d.id];
+    const saved = load(SOURCES_KEY + d.id);
+    const list = saved?.split(",").filter((s): s is Source => SOURCES.some((x) => x.id === s));
+    return list?.length ? list : d.sources;
+  }
+  function toggleSource(s: Source) {
+    const now = sourcesFor(def);
+    const next = now.includes(s) ? now.filter((x) => x !== s) : [...now, s];
+    chosenSources[def.id] = next;
+    store(SOURCES_KEY + def.id, next.join(","));
+  }
+  let sources = $derived(sourcesFor(def));
+
+  let mode = $state<ModeKey>("all");
+  let specific = $state("");
+  let band = $state("");
+  let show = $state<"all" | "needed" | "unconfirmed" | "unworked">("all");
+  let search = $state("");
+  let tab = $state<"progress" | "claims">("progress");
+
+  function pick(id: string) {
+    awardId = id;
+    store(AWARD_KEY, id);
+    specific = "";
+    search = "";
+    const d = defs.find((x) => x.id === id);
+    if (!d?.byMode) mode = "all";
+    // A per-band award always shows one band: the busiest to start with.
+    band = d?.perBand ? busiestBand(d) : "";
+    if (!d?.units && show === "unworked") show = "all";
+  }
+
+  const confirmations = (r: QsoRow): Source[] => {
+    const out: Source[] = [];
+    if (r.lotw_rcvd.toUpperCase() === "Y") out.push("lotw");
+    if (r.qsl_rcvd.toUpperCase() === "Y") out.push("card");
+    if (r.eqsl_rcvd.toUpperCase() === "Y") out.push("eqsl");
+    if (r.qrz_confirmed) out.push("qrz");
+    return out;
+  };
+
+  /** The log's contacts as the awards see them. */
+  let contacts = $derived<AwardContact[]>(
+    qsos
+      .filter((r) => !r.qtc)
+      .map((r) => ({
+        call: r.call,
+        time: r.time,
+        band: r.band,
+        mode: r.mode.toUpperCase(),
+        cls: modeClass(r.mode.toUpperCase()),
+        dxcc: r.dxcc ?? null,
+        cont: r.cont ?? "",
+        cqz: r.cqz ?? 0,
+        prefix: wpxPrefix(r.call),
+        grid: r.rcvd_locator,
+        confirmed: confirmations(r),
+      })),
+  );
+
+  function busiestBand(d: AwardDef): string {
+    const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d) });
+    let best = d.bands[0];
+    let most = -1;
+    for (const b of d.bands) {
+      const n = progress(d, t, "all", b).worked;
+      if (n > most) [best, most] = [b, n];
+    }
+    return best;
+  }
+  // The award remembered from last time may be per band: give it its band once the contacts are in.
+  $effect(() => {
+    if (def?.perBand && !band && contacts.length) untrack(() => (band = busiestBand(def)));
+  });
+
+  /** Each award's summary for the list down the side: mixed, on its best band for a per-band one. */
+  let summaries = $derived(
+    defs.map((d) => {
+      const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d) });
+      if (!d.perBand) return { d, p: progress(d, t, "all"), band: "" };
+      const best = d.bands
+        .map((b) => ({ b, p: progress(d, t, "all", b) }))
+        .sort((x, y) => y.p.confirmed - x.p.confirmed || y.p.worked - x.p.worked)[0];
+      return { d, p: best.p, band: best.b };
+    }),
+  );
+
+  let tallies = $derived(def ? tally(def, contacts, { mode, specific, sources }) : new Map());
+  let modeTallies = $derived(
+    def?.byMode ? new Map(MODE_KEYS.map((m) => [m.key, progress(def, tally(def, contacts, { mode: m.key, sources }), m.key)])) : new Map(),
+  );
+  let bandProgress = $derived(def ? new Map(def.bands.map((b) => [b, progress(def, tallies, mode, b)])) : new Map());
+  let shown = $derived(def ? progress(def, tallies, mode, def.perBand ? band : "") : null);
+  let total = $derived(def?.units?.length ?? null);
+
+  /** The modes in the log within the class chosen, commonest first. */
+  let modeChoices = $derived.by(() => {
+    const n = new Map<string, number>();
+    for (const c of contacts) if (mode === "all" || c.cls === mode) n.set(c.mode, (n.get(c.mode) ?? 0) + 1);
+    return [...n].sort((a, b) => b[1] - a[1]).map(([m]) => m);
+  });
+
+  let rows = $derived.by(() => {
+    if (!def) return [];
+    const q = search.trim().toUpperCase();
+    return unitsOf(def, tallies).filter((u) => {
+      if (q && !u.id.toUpperCase().startsWith(q) && !(u.tag ?? "").toUpperCase().startsWith(q) && !u.name.toUpperCase().includes(q)) return false;
+      const c = cellOf(tallies.get(u.id), band);
+      return show === "all" || (show === "needed" ? c < 2 : show === "unconfirmed" ? c === 1 : c === 0);
+    });
+  });
+
+  let claimList = $derived(def ? claims(def, tallies, sources, band) : []);
+  let copied = $state("");
+  async function copyClaims() {
+    try {
+      await navigator.clipboard.writeText(claimsCsv(def, claimList));
+      copied = `Copied ${claimList.length} lines`;
+    } catch (e) {
+      copied = `Couldn't copy: ${errorText(e)}`;
+    }
+  }
+
+  const CELL_TEXT = ["", "W", "✓"];
+  const CELL_TITLE = ["not worked", "worked, not confirmed", "confirmed"];
+  const short = (b: string) => b.replace(/m$/, "");
+  const pct = (n: number, of: number | null) => (of ? Math.min(100, (n / of) * 100) : 0);
+  const date = (t: string) => `${t.slice(0, 10)} ${t.slice(11, 16)}`;
+  const sourceName = (s: Source) => SOURCES.find((x) => x.id === s)!.name;
+  const sourceList = (list: readonly Source[]) => list.map(sourceName).join(", ");
+</script>
+
+<Modal title="Awards" {onclose} wide>
+  {#if loadError}
+    <p class="bad">Couldn't read the country list: {loadError}</p>
+  {:else if !entities.length}
+    <p class="muted">Reading the country list…</p>
+  {:else}
+    <div class="layout">
+      <ul class="list" role="tablist" aria-label="Awards">
+        {#each summaries as { d, p, band: b } (d.id)}
+          {@const of = p.next ?? p.reached ?? d.units?.length ?? null}
+          <li>
+            <button role="tab" aria-selected={def.id === d.id} class:on={def.id === d.id} onclick={() => pick(d.id)}>
+              <span class="aname">{d.name}</span>
+              <span class="sponsor">{d.sponsor}{d.perBand ? ` · best on ${b}` : ""}</span>
+              {#if of}
+                <span class="bar" aria-hidden="true">
+                  <span class="w" style:width="{pct(p.worked, of)}%"></span>
+                  <span class="c" style:width="{pct(p.confirmed, of)}%"></span>
+                </span>
+              {/if}
+              <span class="nums"><b>{p.confirmed}</b> confirmed · {p.worked} worked{of ? ` · of ${of}` : ""}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+
+      <section class="detail">
+        <header>
+          <div>
+            <h3>{def.name}</h3>
+            <span class="muted small">
+              {def.sponsor === "Report" ? "A report: no award levels" : `Sponsored by ${def.sponsor}`}
+              {#if def.rulesUrl}
+                · <a href={def.rulesUrl} onclick={(e) => (e.preventDefault(), openUrl(def.rulesUrl))}>Rules</a>
+              {/if}
+            </span>
+          </div>
+          {#if def.id === "dxcc" && ondxcc}
+            <button onclick={ondxcc} title="The DXCC Challenge, 5-Band DXCC, Honor Roll and countries over time">More DXCC…</button>
+          {/if}
+        </header>
+
+        {#if def.byMode}
+          <div class="modes" role="tablist" aria-label="Mode">
+            {#each MODE_KEYS as m (m.key)}
+              {@const c = modeTallies.get(m.key)}
+              <button role="tab" aria-selected={mode === m.key} class:on={mode === m.key} onclick={() => {
+                  mode = m.key;
+                  specific = "";
+                }}>
+                <span class="mname">{m.name}</span>
+                <span class="mnum"><b>{c?.confirmed ?? 0}</b> / {c?.worked ?? 0}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if def.perBand}
+          <div class="bands" role="tablist" aria-label="Band">
+            {#each def.bands as b (b)}
+              {@const c = bandProgress.get(b)}
+              <button role="tab" aria-selected={band === b} class:on={band === b} onclick={() => (band = b)}>
+                <span class="mname">{b}</span>
+                <span class="mnum"><b>{c?.confirmed ?? 0}</b> / {c?.worked ?? 0}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        {#if shown}
+          <div class="next">
+            {#if shown.next}
+              <div class="bigbar"><div style:width="{pct(shown.confirmed, shown.next)}%"></div></div>
+              <span>
+                <b>{shown.next - shown.confirmed}</b> more confirmed for {shown.reached ? `the ${shown.next} endorsement` : `the award (${shown.next})`}{def.perBand
+                  ? ` on ${band}`
+                  : ""}{shown.reached ? ` · ${shown.reached} reached` : ""}
+              </span>
+            {:else if shown.reached}
+              <span class="ok">Every level reached: {shown.reached} {def.unitsName} confirmed.</span>
+            {:else}
+              <span class="muted">{shown.confirmed} {def.unitsName} confirmed, {shown.worked} worked{total ? ` of ${total}` : ""}.</span>
+            {/if}
+          </div>
+        {/if}
+
+        <div class="filters">
+          <input type="search" placeholder="Search {def.unitsName}" bind:value={search} spellcheck="false" />
+          <select bind:value={show} aria-label="Which to show">
+            <option value="all">All {def.unitsName}</option>
+            <option value="needed">Not confirmed</option>
+            <option value="unconfirmed">Worked, not confirmed</option>
+            {#if def.units}<option value="unworked">Not worked</option>{/if}
+          </select>
+          {#if def.byMode}
+            <select bind:value={specific} aria-label="Which mode">
+              <option value="">Any mode</option>
+              {#each modeChoices as m (m)}<option value={m}>{m}</option>{/each}
+            </select>
+          {/if}
+          {#if !def.perBand}
+            <select bind:value={band} aria-label="On which band">
+              <option value="">Any band</option>
+              {#each def.bands as b (b)}<option value={b}>On {b}</option>{/each}
+            </select>
+          {/if}
+          <span class="sources" title="The confirmations counted. {def.sponsor === 'Report' ? '' : `${def.sponsor} accepts ${sourceList(def.sources)}.`}">
+            {#each SOURCES as s (s.id)}
+              <label class="check">
+                <input type="checkbox" checked={sources.includes(s.id)} onchange={() => toggleSource(s.id)} />
+                {s.name}
+              </label>
+            {/each}
+          </span>
+        </div>
+
+        <div class="views" role="tablist">
+          <button role="tab" aria-selected={tab === "progress"} class:on={tab === "progress"} onclick={() => (tab = "progress")}>Progress</button>
+          <button role="tab" aria-selected={tab === "claims"} class:on={tab === "claims"} onclick={() => (tab = "claims")}>Claim list ({claimList.length})</button>
+          {#if tab === "claims"}
+            <button class="copy" onclick={copyClaims} disabled={!claimList.length} title="Copy the list as CSV, for a spreadsheet or an award application">Copy as CSV</button>
+            {#if copied}<span class="muted small">{copied}</span>{/if}
+          {:else}
+            <span class="muted small">{rows.length} shown</span>
+          {/if}
+        </div>
+
+        <div class="grid">
+          {#if tab === "progress"}
+            <table>
+              <thead>
+                <tr>
+                  <th class="unit">{def.unitName[0].toUpperCase() + def.unitName.slice(1)}</th>
+                  {#if !def.perBand}<th class="band any">Any</th>{/if}
+                  {#each def.bands as b (b)}
+                    {@const c = bandProgress.get(b)}
+                    <th class="band" class:sel={band === b} title="{b}: {c?.confirmed ?? 0} confirmed, {c?.worked ?? 0} worked">
+                      <button onclick={() => (band = def.perBand || band !== b ? b : "")}>{short(b)}</button>
+                      <small>{c?.confirmed ?? 0}</small>
+                    </th>
+                  {/each}
+                </tr>
+              </thead>
+              <tbody>
+                {#each rows as u (u.id)}
+                  {@const t = tallies.get(u.id)}
+                  <tr>
+                    <td class="unit" title={t ? `First worked: ${t.first.call}, ${date(t.first.time)}` : ""}>
+                      {#if u.tag}<span class="mono tag">{u.tag}</span>{/if}{u.name}
+                    </td>
+                    {#if !def.perBand}
+                      {@const a = cellOf(t)}
+                      <td class="cell any c{a}" title="{u.name} on any band: {CELL_TITLE[a]}">{CELL_TEXT[a]}</td>
+                    {/if}
+                    {#each def.bands as b (b)}
+                      {@const c = cellOf(t, b)}
+                      <td class="cell c{c}" class:sel={band === b} title="{u.name} on {b}: {CELL_TITLE[c]}">{CELL_TEXT[c]}</td>
+                    {/each}
+                  </tr>
+                {:else}
+                  <tr><td colspan={def.bands.length + 2} class="muted">Nothing to show.</td></tr>
+                {/each}
+              </tbody>
+            </table>
+          {:else}
+            <table>
+              <thead>
+                <tr>
+                  <th>{def.unitName[0].toUpperCase() + def.unitName.slice(1)}</th>
+                  <th>Call</th>
+                  <th>UTC</th>
+                  <th>Band</th>
+                  <th>Mode</th>
+                  <th>Confirmed by</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each claimList as c (c.unit.id)}
+                  <tr>
+                    <td class="unit">{#if c.unit.tag}<span class="mono tag">{c.unit.tag}</span>{/if}{c.unit.name}</td>
+                    <td class="mono">{c.contact.call}</td>
+                    <td class="mono">{date(c.contact.time)}</td>
+                    <td>{c.contact.band}</td>
+                    <td>{c.contact.mode}</td>
+                    <td>{sourceList(c.by)}</td>
+                  </tr>
+                {:else}
+                  <tr><td colspan="6" class="muted">Nothing confirmed yet{band ? ` on ${band}` : ""}.</td></tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+        </div>
+
+        <p class="muted small note">
+          From the contacts in this log. Counted as confirmed: {sources.length ? sourceList(sources) : "nothing (tick a source)"}.
+          W is worked, not yet confirmed. The claim list gives the first confirmed contact for each {def.unitName}{band
+            ? ` on ${band}`
+            : ""}. Check the sponsor's rules before applying.
+          {#if def.id === "waz"}CQ zones come from each contact's zone if it has one, otherwise from its call's prefix.{/if}
+          {#if def.id === "vucc"}VUCC counts contacts made from within one 200 km circle.{/if}
+        </p>
+      </section>
+    </div>
+  {/if}
+</Modal>
+
+<style>
+  .layout {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 14px;
+    min-height: 60vh;
+  }
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow: auto;
+    max-height: 72vh;
+  }
+  .list button {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 7px 10px;
+    text-align: left;
+  }
+  .list button.on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  }
+  .aname {
+    font-weight: 700;
+  }
+  .sponsor,
+  .nums {
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .nums b {
+    color: var(--ok);
+  }
+  /* Worked (faint) under confirmed (solid). */
+  .bar {
+    position: relative;
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .bar span {
+    position: absolute;
+    inset: 0 auto 0 0;
+  }
+  .bar .w {
+    background: color-mix(in srgb, var(--warn) 45%, transparent);
+  }
+  .bar .c {
+    background: var(--ok);
+  }
+  .detail {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  h3 {
+    margin: 0;
+  }
+  .modes,
+  .bands {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .bands {
+    grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  }
+  .modes button,
+  .bands button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 5px 9px;
+  }
+  .modes button.on,
+  .bands button.on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  }
+  .mname {
+    font-size: 0.72rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .mnum {
+    font-size: 1rem;
+  }
+  .mnum b {
+    color: var(--ok);
+    font-size: 1.2rem;
+  }
+  .next {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 6px 0 8px;
+    font-size: 0.85rem;
+  }
+  .bigbar {
+    flex: 0 0 180px;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .bigbar div {
+    height: 100%;
+    background: var(--ok);
+  }
+  .filters,
+  .views {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .filters input[type="search"] {
+    width: 10rem;
+  }
+  .sources {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.78rem;
+  }
+  .views button {
+    font-size: 0.8rem;
+    padding: 3px 12px;
+  }
+  .views button.on {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .views .copy {
+    margin-left: auto;
+  }
+  .grid {
+    flex: 1;
+    max-height: 44vh;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+  thead th {
+    position: sticky;
+    top: 0;
+    background: var(--panel-2);
+    z-index: 1;
+    text-align: left;
+    padding: 4px 6px;
+    font-weight: 600;
+    color: var(--label);
+  }
+  th.band {
+    text-align: center;
+    padding: 2px;
+  }
+  th.band button {
+    display: block;
+    width: 100%;
+    padding: 1px 4px;
+    font-size: 0.75rem;
+    border: none;
+    background: none;
+  }
+  th.band small {
+    display: block;
+    color: var(--ok);
+    font-weight: 400;
+  }
+  th.any,
+  td.any {
+    border-right: 1px solid var(--border);
+  }
+  th.sel,
+  td.sel {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  th.band.sel button {
+    color: var(--accent);
+    font-weight: 700;
+  }
+  td {
+    padding: 2px 6px;
+    border-top: 1px solid var(--border);
+  }
+  .unit {
+    max-width: 18rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag {
+    display: inline-block;
+    min-width: 3.2rem;
+    color: var(--muted);
+  }
+  .cell {
+    width: 2.4rem;
+    text-align: center;
+    font-weight: 700;
+  }
+  .cell.c1 {
+    color: var(--warn);
+  }
+  .cell.c2 {
+    color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 14%, transparent);
+  }
+  .small {
+    font-size: 0.78rem;
+  }
+  .note {
+    margin: 8px 0 0;
+  }
+  .bad {
+    color: var(--bad);
+  }
+  .ok {
+    color: var(--ok);
+  }
+</style>

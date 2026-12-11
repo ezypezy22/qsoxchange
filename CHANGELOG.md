@@ -9,7 +9,13 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **Awards.** **Awards** in the title bar (general logs) shows how far along you are with **DXCC**, **Worked All Zones**, **Worked All Continents**, **WPX** and **VUCC**, and a **Grid squares** report, in one window: a card for each with a bar to the next level, then for the one chosen, the confirmed and worked counts by mode (or, for VUCC, by band), every zone, continent, country, prefix or grid square by band (W worked, ✓ confirmed), and filters for what's not confirmed or not worked. Each award counts the confirmations its sponsor accepts (LoTW and QSL cards to start with); tick eQSL or QRZ.com to count those too. The **Claim list** gives the first confirmed contact for each, and how it's confirmed, with **Copy as CSV** for an application. **More DXCC…** opens the DXCC window as before.
+
 ### Changed
+
+- **A contact's CQ and ITU zones come from its call**, not its country as a whole: a VK6 station is in CQ zone 29, where every VK contact used to be zone 30. A zone the contact carries itself (from an imported ADIF file) comes first.
 
 - **The view is chosen from a View ▾ menu** in the title bar, instead of the Min, Std and Adv buttons, to save room: Minimal, Standard or Advanced, and **Reset panel layout** for the view you're in. In a narrow window it goes into More ▾ as View ▸.
 

@@ -81,6 +81,7 @@
   import TimelapseDialog from "$lib/components/TimelapseDialog.svelte";
   import YearReviewDialog from "$lib/components/YearReviewDialog.svelte";
   import DxccAwardDialog from "$lib/components/DxccAwardDialog.svelte";
+  import AwardsDialog from "$lib/components/AwardsDialog.svelte";
   import BandOpeningsDialog from "$lib/components/BandOpeningsDialog.svelte";
   import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
@@ -175,7 +176,7 @@
   // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
   /** The menu's buttons that can be tucked away, the first to go first. Log always stays. The DXpedition ticker
    * is only hidden (it isn't in More): it's what's left of the spots, which the DX cluster panel has. */
-  const TUCK_ORDER = ["mission", "about", "keyer", "rotator", "radio", "ticker", "views", "settings", "share"] as const;
+  const TUCK_ORDER = ["mission", "awards", "about", "keyer", "rotator", "radio", "ticker", "views", "settings", "share"] as const;
   type Tuck = (typeof TUCK_ORDER)[number];
   let navEl = $state<HTMLElement>();
   let tucked = $state<Tuck[]>([]);
@@ -255,6 +256,8 @@
 
   /** The DXCC award's progress, opened from the DXCC tile. */
   let awardOpen = $state(false);
+  /** Every award (DXCC, WAZ, WAC, WPX, VUCC) against the log, from the title bar. */
+  let awardsOpen = $state(false);
   /** The log replayed on a world map, from the DXCC tile. */
   let timelapseOpen = $state(false);
   /** The year in review, from the DXCC tile. */
@@ -1665,6 +1668,7 @@
       >
       <button data-tuck="about" onclick={() => (aboutDialog = true)}>About</button>
       <button data-tuck="views" class="menubtn" class:open={menuOpen === "view"} onclick={(e) => toggleMenu("view", e)} aria-haspopup="menu" aria-expanded={menuOpen === "view"} title="How much is on screen: Minimal, Standard or Advanced (now {currentView.name})">View ▾</button>
+      <button data-tuck="awards" onclick={() => (awardsOpen = true)} disabled={!view || !general} title={view && !general ? "Awards are worked out from a general log" : "DXCC, WAZ, WAC, WPX and VUCC: how far along you are, and what to claim"}>Awards</button>
       <button data-tuck="mission" onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission control</button>
       <button
         class="menubtn more"
@@ -2233,6 +2237,7 @@
       {#if tucked.includes("rotator")}<button role="menuitem" onclick={() => menuDo(() => (rotatorDialog = true))} disabled={!settings}>Rotator…</button>{/if}
       {#if tucked.includes("keyer")}<button role="menuitem" onclick={() => menuDo(() => (keyerDialog = true))} disabled={!settings}>Keyer…</button>{/if}
       {#if tucked.includes("about")}<button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))}>About</button>{/if}
+      {#if tucked.includes("awards")}<button role="menuitem" onclick={() => menuDo(() => (awardsOpen = true))} disabled={!view || !general}>Awards</button>{/if}
       {#if tucked.includes("mission")}<button role="menuitem" onclick={() => menuDo(openMission)} disabled={!view}>Mission control</button>{/if}
       {#if tucked.includes("views")}<button role="menuitem" onclick={() => (menuOpen = "view")}>View ▸</button>{/if}
       {#if narrowTitle}
@@ -2329,6 +2334,16 @@
 {/if}
 {#if openingsOpen && view}
   <BandOpeningsDialog qsos={view.qsos} onclose={() => (openingsOpen = false)} />
+{/if}
+{#if awardsOpen && view}
+  <AwardsDialog
+    qsos={view.qsos}
+    onclose={() => (awardsOpen = false)}
+    ondxcc={() => {
+      awardsOpen = false;
+      awardOpen = true;
+    }}
+  />
 {/if}
 {#if awardOpen && view}
   <DxccAwardDialog qsos={view.qsos} onclose={() => (awardOpen = false)} />

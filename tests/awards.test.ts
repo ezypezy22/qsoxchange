@@ -1,0 +1,103 @@
+// The awards engine: `npm test`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { awardDefs, claims, claimsCsv, gridSquare, progress, tally, unitsOf, type AwardContact, type Source } from "../src/lib/awards.ts";
+
+const ENTITIES = [
+  { dxcc: 150, name: "Australia", prefix: "VK" },
+  { dxcc: 339, name: "Japan", prefix: "JA" },
+  { dxcc: 291, name: "United States", prefix: "K" },
+];
+const defs = awardDefs(ENTITIES);
+const award = (id: string) => defs.find((d) => d.id === id)!;
+
+let minute = 0;
+function qso(call: string, over: Partial<AwardContact> = {}): AwardContact {
+  minute++;
+  return {
+    call,
+    time: `2026-01-01T${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}:00Z`,
+    band: "20m",
+    mode: "SSB",
+    cls: "PH",
+    dxcc: null,
+    cont: "",
+    cqz: 0,
+    prefix: "",
+    grid: "",
+    confirmed: [],
+    ...over,
+  };
+}
+const LOTW_CARD: Source[] = ["lotw", "card"];
+
+test("a unit is worked, then confirmed by a source the award accepts", () => {
+  const waz = award("waz");
+  const t = tally(waz, [qso("JA1AA", { cqz: 25 }), qso("JA1BB", { cqz: 25, confirmed: ["eqsl"] }), qso("VK6AA", { cqz: 29, confirmed: ["lotw"] })], {
+    mode: "all",
+    sources: LOTW_CARD,
+  });
+  assert.equal(t.get("25")!.any, 1, "eQSL doesn't count for WAZ");
+  assert.equal(t.get("29")!.any, 2);
+  assert.deepEqual(progress(waz, t, "all"), { worked: 2, confirmed: 1, next: 40, reached: null });
+});
+
+test("mode classes and one mode within a class narrow the tally", () => {
+  const wac = award("wac");
+  const contacts = [qso("JA1AA", { cont: "AS", cls: "CW", mode: "CW" }), qso("K1AA", { cont: "NA", cls: "DG", mode: "FT8" }), qso("W1AA", { cont: "NA", cls: "DG", mode: "RTTY" })];
+  assert.deepEqual([...tally(wac, contacts, { mode: "DG", sources: LOTW_CARD }).keys()], ["NA"]);
+  assert.equal(tally(wac, contacts, { mode: "DG", specific: "RTTY", sources: LOTW_CARD }).get("NA")!.first.call, "W1AA");
+  assert.equal(tally(wac, [qso("KC4AA", { cont: "AN" })], { mode: "all", sources: LOTW_CARD }).size, 0, "Antarctica isn't one of WAC's six");
+});
+
+test("the contact to claim is the first confirmed one, on any band or on each", () => {
+  const dxcc = award("dxcc");
+  const contacts = [
+    qso("JA1AA", { dxcc: 339, band: "40m" }),
+    qso("JA1BB", { dxcc: 339, band: "20m", confirmed: ["card"] }),
+    qso("JA1CC", { dxcc: 339, band: "40m", confirmed: ["lotw", "qrz"] }),
+    qso("XX1XX", { dxcc: 999 }),
+  ];
+  const t = tally(dxcc, contacts, { mode: "all", sources: LOTW_CARD });
+  assert.equal(t.has("999"), false, "only current entities count");
+  assert.equal(t.get("339")!.first.call, "JA1AA");
+  assert.deepEqual(claims(dxcc, t, LOTW_CARD).map((c) => [c.unit.name, c.contact.call, c.by]), [["Japan", "JA1BB", ["card"]]]);
+  assert.deepEqual(claims(dxcc, t, LOTW_CARD, "40m").map((c) => [c.contact.call, c.by]), [["JA1CC", ["lotw"]]]);
+});
+
+test("levels: DXCC's endorsements and Honor Roll, WPX by mode, VUCC by band", () => {
+  const levels = award("dxcc").levels("all", "");
+  assert.deepEqual(levels.slice(0, 5), [100, 150, 200, 250, 275]);
+  assert.equal(award("wpx").levels("all", "")[0], 400);
+  assert.equal(award("wpx").levels("CW", "")[0], 300);
+  assert.deepEqual(award("vucc").levels("all", "6m").slice(0, 3), [100, 125, 150]);
+  assert.deepEqual(award("vucc").levels("all", "20m"), []);
+  assert.equal(progress(award("grids"), new Map(), "all").next, null, "a report has no levels");
+});
+
+test("VUCC counts each 4-character grid square once on each band", () => {
+  const vucc = award("vucc");
+  const t = tally(vucc, [qso("VK2AA", { band: "6m", grid: "QF56od" }), qso("VK2BB", { band: "6m", grid: "qf56" }), qso("VK3AA", { band: "2m", grid: "QF22", confirmed: ["lotw"] }), qso("VK4AA", { band: "6m", grid: "Q5" })], {
+    mode: "all",
+    sources: LOTW_CARD,
+  });
+  assert.deepEqual([...t.keys()], ["QF56", "QF22"]);
+  assert.deepEqual(progress(vucc, t, "all", "6m"), { worked: 1, confirmed: 0, next: 100, reached: null });
+  assert.equal(progress(vucc, t, "all", "2m").confirmed, 1);
+  assert.equal(gridSquare("RR99xx"), "RR99");
+  assert.equal(gridSquare("SS00"), "");
+});
+
+test("open-ended awards list what's been worked, in order", () => {
+  const wpx = award("wpx");
+  const t = tally(wpx, [qso("VK3AA", { prefix: "VK3" }), qso("JA1AA", { prefix: "JA1" })], { mode: "all", sources: LOTW_CARD });
+  assert.deepEqual(unitsOf(wpx, t).map((u) => u.id), ["JA1", "VK3"]);
+});
+
+test("a claim list as CSV", () => {
+  const dxcc = award("dxcc");
+  const t = tally(dxcc, [qso("VK2AA", { dxcc: 150, confirmed: ["lotw", "card"] })], { mode: "all", sources: LOTW_CARD });
+  const csv = claimsCsv(dxcc, claims(dxcc, t, LOTW_CARD));
+  assert.equal(csv.split("\n")[0], "Country,Name,Call,Date,Time,Band,Mode,Confirmed by");
+  assert.match(csv.split("\n")[1], /^VK,Australia,VK2AA,2026-01-01,\d\d:\d\d,20m,SSB,LoTW \+ QSL card$/);
+});

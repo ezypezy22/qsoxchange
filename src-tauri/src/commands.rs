@@ -473,16 +473,28 @@ fn general_row(cty: &Cty, q: &Qso, new_dxcc: bool) -> QsoRow {
 /// The country of a contact: the DXCC number it was logged or imported with, else
 /// the country file's answer for the call.
 fn country_of(cty: &Cty, q: &Qso) -> Option<Country> {
-    match q.details.dxcc {
-        Some(n) => cty.by_number(n).or_else(|| {
-            Some(Country {
+    let mut country = match q.details.dxcc {
+        // The call's own entry where it's the same country: it has the zones of the call's prefix (VK6 is
+        // CQ zone 29, the rest of VK 30), which the country as a whole doesn't.
+        Some(n) => match cty.lookup(&q.call) {
+            Some(c) if c.dxcc == n => c,
+            _ => cty.by_number(n).unwrap_or_else(|| Country {
                 dxcc: n,
                 country: format!("DXCC {n}"),
                 ..Default::default()
-            })
-        }),
-        None => cty.lookup(&q.call),
+            }),
+        },
+        None => cty.lookup(&q.call)?,
+    };
+    // A zone the contact carries itself (from an import) is the station's own, so it wins.
+    let zone = |key: &str, max: u8| q.details.adif.get(key).and_then(|z| z.trim().parse::<u8>().ok()).filter(|z| (1..=max).contains(z));
+    if let Some(z) = zone("CQZ", 40) {
+        country.cqz = z;
     }
+    if let Some(z) = zone("ITUZ", 90) {
+        country.ituz = z;
+    }
+    Some(country)
 }
 
 use crate::confirm::confirmed;
@@ -3283,5 +3295,28 @@ mod tests {
         log.changed();
         assert_eq!(log.evaluation(&Cty::default()).score.qsos, 2);
     }
-}
 
+    #[test]
+    fn a_contacts_zones_come_from_its_call_then_its_own_fields() {
+        let cty = Cty::parse("VK,Australia,150,OC,30,59,-23.70,-132.33,-10.0,VK VK6(29)[58];\n");
+        let template = general_log(&["VK2ZZ"]).qsos.remove(0);
+        let qso = |call: &str, adif: &[(&str, &str)]| Qso {
+            call: call.into(),
+            details: crate::model::QsoDetails {
+                dxcc: Some(150),
+                adif: adif.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+                ..Default::default()
+            },
+            ..template.clone()
+        };
+        let zones = |q: &Qso| country_of(&cty, q).map(|c| (c.cqz, c.ituz));
+        // A stored DXCC number no longer loses the prefix's zones.
+        assert_eq!(zones(&qso("VK6ABC", &[])), Some((29, 58)));
+        assert_eq!(zones(&qso("VK2ABC", &[])), Some((30, 59)));
+        // The contact's own zones win, and nonsense ones are ignored.
+        assert_eq!(zones(&qso("VK2ABC", &[("CQZ", "29"), ("ITUZ", "58")])), Some((29, 58)));
+        assert_eq!(zones(&qso("VK2ABC", &[("CQZ", "41"), ("ITUZ", "x")])), Some((30, 59)));
+        // A call the file places elsewhere keeps the stored country.
+        assert_eq!(country_of(&cty, &qso("JA1AA", &[])).map(|c| (c.dxcc, c.cqz)), Some((150, 30)));
+    }
+}
