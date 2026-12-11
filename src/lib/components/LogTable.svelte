@@ -49,7 +49,7 @@
     /** Post this contact's station to the DX cluster as a spot: opens the spot box for a comment first. */
     onspot?: (row: QsoRow) => void;
     /** Send these contacts to an online log; none when it can't be done from here (a joined log). */
-    onupload?: (rows: QsoRow[], to: "qrz" | "clublog" | "lotw") => void;
+    onupload?: (rows: QsoRow[], to: "qrz" | "clublog" | "lotw" | "eqsl") => void;
     /** An upload under way (with how far, when it's known) or how it went. */
     uploadStatus?: { text: string; state: "busy" | "ok" | "bad"; done?: number; total?: number } | null;
     onuploadclose?: () => void;
@@ -140,7 +140,7 @@
     menu = {
       row,
       x: Math.min(e.clientX, innerWidth - 200),
-      y: Math.min(e.clientY, innerHeight - (onupload ? 200 : 90) - (onspot ? 30 : 0)),
+      y: Math.min(e.clientY, innerHeight - (onupload ? 230 : 90) - (onspot ? 30 : 0)),
       confirming: false,
       many: pickedSet.has(row.id) && picked.length > 1 && !!ondeleteMany,
     };
@@ -170,7 +170,7 @@
     onspot?.(row);
   }
 
-  function menuUpload(sending: QsoRow[], to: "qrz" | "clublog" | "lotw") {
+  function menuUpload(sending: QsoRow[], to: "qrz" | "clublog" | "lotw" | "eqsl") {
     closeMenu();
     onupload?.(sending, to);
   }
@@ -269,9 +269,19 @@
     const s = qrzState(r);
     return s === "cfm" ? "QRZ Logbook: confirmed" : s === "sent" ? "QRZ Logbook: in it, not confirmed yet" : "QRZ Logbook: not sent";
   }
+  const eqslState = (r: QsoRow) =>
+    r.eqsl_rcvd.toUpperCase() === "Y" ? "cfm" : r.eqsl_sent.toUpperCase() === "Y" ? "sent" : "";
+  function eqslTitle(r: QsoRow): string {
+    const s = eqslState(r);
+    return s === "cfm"
+      ? `eQSL: confirmed${r.eqsl_ag ? " (AG: the sender is Authenticity Guaranteed)" : ""}`
+      : s === "sent"
+        ? "eQSL: sent, not confirmed yet"
+        : "eQSL: not sent";
+  }
   const RANK = { cfm: 2, sent: 1, "": 0 };
-  /** For sorting the column: by LoTW, then Club Log, then QRZ; confirmed before sent before nothing. */
-  const onlineRank = (r: QsoRow) => RANK[lotwState(r)] * 9 + RANK[clublogState(r)] * 3 + RANK[qrzState(r)];
+  /** For sorting the column: by LoTW, then Club Log, then QRZ, then eQSL; confirmed before sent before nothing. */
+  const onlineRank = (r: QsoRow) => RANK[lotwState(r)] * 27 + RANK[clublogState(r)] * 9 + RANK[qrzState(r)] * 3 + RANK[eqslState(r)];
 
   let timeLabel = $derived(zoneLabel() === "UTC" ? "UTC" : "Local");
   /** Where the contact was, as a frequency in kHz, or its band when the frequency isn't known. */
@@ -292,7 +302,7 @@
     // (or Name does, in a window too narrow for comments).
     { key: "country", label: "Country", width: "11rem", value: (r) => text(r.country ?? "") },
     { key: "name", label: "Name", width: showComment ? "13rem" : undefined, value: (r) => text(r.name) },
-    { key: "online", label: "LoTW·CL·QRZ", width: "7.4rem", value: (r) => onlineRank(r) },
+    { key: "online", label: "LoTW·CL·QRZ·eQSL", width: "9.2rem", value: (r) => onlineRank(r) },
     { key: "comment", label: "Comment", optional: true, value: (r) => text(r.comment) },
     ...(showOperator ? [{ key: "operator", label: "Op", width: "5.5rem", value: (r: QsoRow) => operatorOf(r) }] : []),
   ]);
@@ -827,6 +837,7 @@
                 <span class="badge {lotwState(r)}" title={lotwTitle(r)}>L</span>
                 <span class="badge {clublogState(r)}" title={clublogTitle(r)}>C</span>
                 <span class="badge {qrzState(r)}" title={qrzTitle(r)}>Q</span>
+                <span class="badge {eqslState(r)}" class:ag={r.eqsl_ag} title={eqslTitle(r)}>E</span>
               </td>
               {#if showComment}<td class="muted" title={r.comment}>{r.comment}</td>{/if}
               {#if showOperator}<td class="mono">{operatorOf(r)}</td>{/if}
@@ -915,6 +926,7 @@
       <button role="menuitem" onclick={() => menuUpload(sending, "qrz")} title="Send to your QRZ Logbook, with the API key in Settings › QRZ.com">Upload {what} to QRZ Logbook</button>
       <button role="menuitem" onclick={() => menuUpload(sending, "clublog")} title="Send to Club Log, with the token in Settings › Club Log">Upload {what} to Club Log</button>
       <button role="menuitem" onclick={() => menuUpload(sending, "lotw")} title="Sign with TQSL and send to LoTW, with the Station Location in Settings › LoTW">Upload {what} to LoTW</button>
+      <button role="menuitem" onclick={() => menuUpload(sending, "eqsl")} title="Send to eQSL, with the login in Settings › eQSL">Upload {what} to eQSL</button>
       <hr />
     {/if}
     <button role="menuitem" class="danger" class:confirming={menu.confirming} onclick={menuDelete}>
@@ -1354,5 +1366,10 @@
     color: var(--panel);
     background: var(--cfm);
     border-color: var(--cfm);
+  }
+  /* An eQSL from an Authenticity Guaranteed station. */
+  .badge.ag {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 </style>

@@ -13,6 +13,7 @@ mod db;
 mod diag;
 mod dxcc;
 mod dxped;
+mod eqsl;
 mod export;
 mod geo;
 mod heard;
@@ -204,6 +205,9 @@ pub fn run() {
             commands::chat_key_set,
             commands::lotw_tqsl,
             commands::lotw_sync,
+            commands::eqsl_test,
+            commands::eqsl_upload,
+            commands::eqsl_sync,
             commands::lotw_upload,
             commands::keyer_record,
             commands::rig_models,

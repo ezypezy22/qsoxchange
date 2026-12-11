@@ -72,6 +72,8 @@ pub struct Settings {
     pub backup: BackupConfig,
     /// ARRL Logbook of The World.
     pub lotw: crate::lotw::LotwConfig,
+    /// eQSL.cc.
+    pub eqsl: crate::eqsl::EqslConfig,
     /// Look for a new version when QSOXchange starts.
     pub check_updates: CheckUpdates,
     /// The first-launch setup guide has been gone through (or skipped). False only for a

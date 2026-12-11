@@ -28,6 +28,7 @@
     CLUBLOG_SENT_EVENT,
     QRZ_SENT_EVENT,
     LOTW_SENT_EVENT,
+    EQSL_SENT_EVENT,
     UPLOAD_PROGRESS_EVENT,
     CONFIRM_PROGRESS_EVENT,
     type FetchStep,
@@ -621,6 +622,7 @@
     };
     const unlistenQrzSent = listen<number[]>(QRZ_SENT_EVENT, (e) => markSent(e.payload, (r) => ({ ...r, qrz_sent: true })));
     const unlistenLotwSent = listen<number[]>(LOTW_SENT_EVENT, (e) => markSent(e.payload, (r) => ({ ...r, lotw_sent: "Y" })));
+    const unlistenEqslSent = listen<number[]>(EQSL_SENT_EVENT, (e) => markSent(e.payload, (r) => ({ ...r, eqsl_sent: "Y" })));
     const unlistenUseSpot = listen<Spot>(USE_SPOT_EVENT, (e) => entry?.workSpot(e.payload));
     const unlistenBand = listen<string>(GO_TO_BAND_EVENT, (e) => goToBand(e.payload));
     const unlistenLookup = listen<Spot>(LOOKUP_SPOT_EVENT, (e) => (lookupSpot = e.payload));
@@ -721,6 +723,7 @@
       unlistenQrzSent.then((f) => f());
       unlistenWsjtxStatus.then((f) => f());
       unlistenLotwSent.then((f) => f());
+      unlistenEqslSent.then((f) => f());
       unlistenHeard.then((f) => f());
       unlistenHeardStatus.then((f) => f());
       unlistenUseSpot.then((f) => f());
@@ -1169,7 +1172,7 @@
   let uploadTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Send contacts chosen in the log to an online log, with this computer's settings for it. */
-  async function uploadRows(rows: QsoRow[], to: "qrz" | "clublog" | "lotw") {
+  async function uploadRows(rows: QsoRow[], to: "qrz" | "clublog" | "lotw" | "eqsl") {
     if (!settings || !rows.length) return;
     if (upload?.state === "busy") {
       say("An upload is already under way: wait for it to finish", true);
@@ -1177,7 +1180,7 @@
     }
     const ids = rows.map((r) => r.id);
     const what = rows.length === 1 ? rows[0].call : `${rows.length} contacts`;
-    const name = { qrz: "the QRZ Logbook", clublog: "Club Log", lotw: "LoTW" }[to];
+    const name = { qrz: "the QRZ Logbook", clublog: "Club Log", lotw: "LoTW", eqsl: "eQSL" }[to];
     clearTimeout(uploadTimer);
     upload = {
       text: to === "lotw" ? `Signing ${what} with TQSL and sending them to LoTW…` : `Sending ${what} to ${name}…`,
@@ -1196,6 +1199,9 @@
         const config = { ...settings.clublog, callsign: settings.clublog.callsign.trim() || myCall() };
         if (!config.token.trim()) throw new Error("Add your Club Log API token in Settings › Club Log first");
         r = await api.clublogUpload(config, false, ids);
+      } else if (to === "eqsl") {
+        if (!settings.eqsl.username.trim() || !settings.eqsl.password) throw new Error("Add your eQSL username and password in Settings › eQSL first");
+        r = await api.eqslUpload(settings.eqsl, ids);
       } else {
         if (!settings.lotw.station_location.trim()) throw new Error("Choose your TQSL Station Location in Settings › LoTW first");
         r = await api.lotwUpload(settings.lotw, ids);
@@ -1210,12 +1216,13 @@
     }
   }
 
-  /** The log's Fetch confirmations: LoTW, Club Log and the QRZ Logbook in turn, each set up in Settings. */
+  /** The log's Fetch confirmations: LoTW, Club Log, the QRZ Logbook and eQSL in turn, each set up in Settings. */
   let fetchSteps = $state<FetchStep[] | null>(null);
   let fetchTimer: ReturnType<typeof setTimeout> | undefined;
 
   function fetchedText(s: MergeSummary): string {
-    const parts = [s.updated ? `${s.updated.toLocaleString()} newly confirmed` : `none newly confirmed`];
+    const parts = s.updated || !s.eqsl ? [s.updated ? `${s.updated.toLocaleString()} newly confirmed` : `none newly confirmed`] : [];
+    if (s.eqsl) parts.push(`${s.eqsl.toLocaleString()} newly confirmed by eQSL${s.eqsl_ag ? ` (${s.eqsl_ag.toLocaleString()} AG)` : ""}`);
     if (s.already) parts.push(`${s.already.toLocaleString()} already confirmed`);
     if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log`);
     if (s.on_clublog) parts.push(`${s.on_clublog.toLocaleString()} marked as on Club Log`);
@@ -1250,6 +1257,12 @@
         name: "QRZ",
         missing: cfg.qrz.logbook_key.trim() ? "" : "Not set up: add your QRZ Logbook API key in Settings › QRZ.com",
         run: () => api.qrzSync(cfg.qrz.logbook_key),
+      },
+      {
+        source: "eqsl",
+        name: "eQSL",
+        missing: cfg.eqsl.username.trim() && cfg.eqsl.password ? "" : "Not set up: add your eQSL username and password in Settings › eQSL",
+        run: () => api.eqslSync(cfg.eqsl),
       },
     ];
     if (auto && plan.every((p) => p.missing)) return;
@@ -1403,6 +1416,7 @@
         settings.wsjtx = lookups.wsjtx;
         settings.backup = lookups.backup;
         settings.lotw = lookups.lotw;
+        settings.eqsl = lookups.eqsl;
         await api.saveSettings($state.snapshot(settings) as Settings);
         clusterStatus = await api.clusterConnect(lookups.cluster);
         heardStatus = await api.heardStatus();

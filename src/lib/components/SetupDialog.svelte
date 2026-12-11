@@ -11,7 +11,7 @@
     type SettingsTab,
   } from "./LookupSettings.svelte";
   import { DEFAULT_CHAT_SERVER } from "$lib/api";
-  import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, ContestDef, LogSetup, LogView, LotwConfig, QrzConfig, Settings, WsjtxConfig } from "$lib/api";
+  import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, ContestDef, EqslConfig, LogSetup, LogView, LotwConfig, QrzConfig, Settings, WsjtxConfig } from "$lib/api";
 
   /** App-wide settings on the Lookups tab. */
   export type Lookups = {
@@ -22,6 +22,7 @@
     wsjtx: WsjtxConfig;
     backup: BackupConfig;
     lotw: LotwConfig;
+    eqsl: EqslConfig;
   };
 
   let {
@@ -83,6 +84,7 @@
   let wsjtx = $state(untrack(() => $state.snapshot(settings.wsjtx)) as WsjtxConfig);
   let backup = $state(untrack(() => $state.snapshot(settings.backup)) as BackupConfig);
   let lotw = $state(untrack(() => $state.snapshot(settings.lotw)) as LotwConfig);
+  let eqsl = $state(untrack(() => $state.snapshot(settings.eqsl)) as EqslConfig);
 
   function save() {
     let setup: LogSetup | null = null;
@@ -108,6 +110,7 @@
             station_location: lotw.station_location.trim(),
             tqsl_path: lotw.tqsl_path.trim(),
           },
+          eqsl: { ...($state.snapshot(eqsl) as EqslConfig), username: eqsl.username.trim().toUpperCase(), qth_nickname: eqsl.qth_nickname.trim() },
         }
       : null;
     onsave(setup, lookups, logName.trim() || (setup ? suggestedName(setup) : ""));
@@ -161,6 +164,7 @@
           bind:wsjtx
           bind:backup
           bind:lotw
+          bind:eqsl
           stationCall={settings.station.callsign}
           logOpen={hasLog}
           {onlogchange}

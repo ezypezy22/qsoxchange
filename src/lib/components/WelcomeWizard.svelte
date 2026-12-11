@@ -4,7 +4,7 @@
   import Modal from "./Modal.svelte";
   import LookupSettings, { INTEGRATIONS, type Integration } from "./LookupSettings.svelte";
   import { DEFAULT_CHAT_SERVER } from "$lib/api";
-  import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, LotwConfig, QrzConfig, Settings, Station, WsjtxConfig } from "$lib/api";
+  import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, EqslConfig, LotwConfig, QrzConfig, Settings, Station, WsjtxConfig } from "$lib/api";
 
   let {
     settings,
@@ -34,6 +34,7 @@
   let qrz = $state<QrzConfig>(untrack(() => copy(settings.qrz)));
   let clublog = $state<ClubLogConfig>(untrack(() => copy(settings.clublog)));
   let lotw = $state<LotwConfig>(untrack(() => copy(settings.lotw)));
+  let eqsl = $state<EqslConfig>(untrack(() => copy(settings.eqsl)));
   let cluster = $state<ClusterConfig>(untrack(() => copy(settings.cluster)));
   let chat = $state<ChatConfig>(untrack(() => copy(settings.chat)));
   let wsjtx = $state<WsjtxConfig>(untrack(() => copy(settings.wsjtx)));
@@ -93,6 +94,7 @@
       station_location: lotw.station_location.trim(),
       tqsl_path: lotw.tqsl_path.trim(),
     };
+    s.eqsl = { ...copy(eqsl), username: eqsl.username.trim().toUpperCase(), qth_nickname: eqsl.qth_nickname.trim() };
     s.cluster = copy(cluster);
     s.chat = { ...copy(chat), server: chat.server.trim() || DEFAULT_CHAT_SERVER };
     s.wsjtx = copy(wsjtx);
@@ -173,6 +175,7 @@
           bind:wsjtx
           bind:backup
           bind:lotw
+          bind:eqsl
           stationCall={station.callsign.trim().toUpperCase()}
           logOpen={false}
           onlogchange={noop}
@@ -196,6 +199,7 @@
         bind:wsjtx
         bind:backup
         bind:lotw
+        bind:eqsl
         stationCall={station.callsign.trim().toUpperCase()}
         logOpen={false}
         onlogchange={noop}
@@ -210,6 +214,7 @@
         bind:wsjtx
         bind:backup
         bind:lotw
+        bind:eqsl
         stationCall={station.callsign.trim().toUpperCase()}
         logOpen={false}
         onlogchange={noop}

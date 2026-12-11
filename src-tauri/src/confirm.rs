@@ -28,6 +28,9 @@ pub struct MergeSummary {
     pub on_clublog: usize,
     /// Contacts newly marked as in the QRZ Logbook, from the logbook's own list.
     pub on_qrz: usize,
+    /// Contacts newly confirmed by eQSL, and of those, how many by an Authenticity Guaranteed station.
+    pub eqsl: usize,
+    pub eqsl_ag: usize,
     /// Only confirmations since this day (YYYY-MM-DD) were asked for; empty when all were.
     pub since: String,
     /// Contacts the online log couldn't send (a fault on its side), stepped past so the rest came in.
@@ -70,6 +73,9 @@ fn apply(q: &mut Qso, rec: &Record) {
         if yes(field) && status != "Y" {
             *status = "Y".into();
         }
+    }
+    if yes(crate::eqsl::AG_FIELD) && d.adif.get(crate::eqsl::AG_FIELD).is_none_or(|v| v != "Y") {
+        d.adif.insert(crate::eqsl::AG_FIELD.into(), "Y".into());
     }
     if rec.get(QRZ_STATUS).is_some_and(|s| s.eq_ignore_ascii_case("C"))
         && d.adif.get(QRZ_STATUS).is_none_or(|s| s != "C")
@@ -139,6 +145,9 @@ pub fn merge(qsos: &[Qso], records: &[Record]) -> (Vec<Qso>, MergeSummary) {
     summary.on_clublog =
         changed.iter().filter(|(i, q)| !crate::clublog::was_sent(&qsos[**i]) && crate::clublog::was_sent(q)).count();
     summary.on_qrz = changed.iter().filter(|(i, q)| !crate::qrz::was_sent(&qsos[**i]) && crate::qrz::was_sent(q)).count();
+    let eqsl = |q: &Qso| q.details.eqsl_rcvd == "Y";
+    summary.eqsl = changed.iter().filter(|(i, q)| !eqsl(&qsos[**i]) && eqsl(q)).count();
+    summary.eqsl_ag = changed.iter().filter(|(i, q)| !eqsl(&qsos[**i]) && eqsl(q) && crate::eqsl::is_ag(q)).count();
     let mut out: Vec<Qso> = changed.into_iter().filter(|(i, q)| q.details != qsos[*i].details).map(|(_, q)| q).collect();
     out.sort_by_key(|q| q.id);
     (out, summary)
@@ -254,5 +263,21 @@ mod tests {
         let (again, s) = merge(&changed, &records);
         assert!(again.is_empty());
         assert_eq!(s.on_clublog, 0);
+    }
+
+    #[test]
+    fn an_eqsl_is_counted_on_its_own_with_its_ag_mark() {
+        let log = [qso(1, "JA1ABC", "20m", (10, 0)), qso(2, "JA2ABC", "20m", (10, 0))];
+        let eqsl = |call: &str, ag: bool| {
+            let mut r = rec(&[("CALL", call), ("QSO_DATE", "20250301"), ("TIME_ON", "1005"), ("BAND", "20m"), ("EQSL_QSL_RCVD", "Y")]);
+            if ag {
+                r.insert(crate::eqsl::AG_FIELD.into(), "Y".into());
+            }
+            r
+        };
+        let (changed, s) = merge(&log, &[eqsl("JA1ABC", true), eqsl("JA2ABC", false)]);
+        assert_eq!((s.eqsl, s.eqsl_ag, s.updated), (2, 1, 0), "eQSL isn't counted as confirmed for DXCC");
+        assert!(changed.iter().find(|q| q.id == 1).is_some_and(crate::eqsl::is_ag));
+        assert!(changed.iter().find(|q| q.id == 2).is_some_and(|q| !crate::eqsl::is_ag(q)));
     }
 }

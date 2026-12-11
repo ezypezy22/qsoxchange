@@ -33,6 +33,8 @@ pub const CLUBLOG_SENT_EVENT: &str = "clublog-sent";
 /// Contacts sent to the QRZ Logbook, or signed and uploaded to LoTW, as they were logged.
 pub const QRZ_SENT_EVENT: &str = "qrz-sent";
 pub const LOTW_SENT_EVENT: &str = "lotw-sent";
+/// Contacts just marked as sent to eQSL, by their ids.
+pub const EQSL_SENT_EVENT: &str = "eqsl-sent";
 /// How far a QRZ Logbook upload has got, as (sent so far, all to send): it sends one contact at a time.
 pub const UPLOAD_PROGRESS_EVENT: &str = "upload-progress";
 
@@ -303,6 +305,9 @@ pub struct QsoRow<Q = Qso, R = QsoResult> {
     qrz_confirmed: bool,
     #[serde(flatten)]
     places: Places,
+    /// eQSL says the station that sent its eQSL is Authenticity Guaranteed.
+    #[serde(skip_serializing_if = "engine::is_false")]
+    eqsl_ag: bool,
 }
 
 /// Where the station was, for awards, as far as the contact says: from an import (DXKeeper and others write these).
@@ -531,6 +536,7 @@ fn general_row(cty: &Cty, q: &Qso, new_dxcc: bool) -> QsoRow {
         qrz_confirmed: crate::confirm::qrz_confirmed(q),
         qtc: qtc_view(q),
         places: places(q),
+        eqsl_ag: crate::eqsl::is_ag(q),
         qso: q.clone(),
         result: QsoResult::default(),
         new_dxcc,
@@ -582,6 +588,7 @@ fn rows<'a>(log: &'a OpenLog, cty: &Cty, results: &'a [QsoResult]) -> Vec<QsoRow
                 qrz_confirmed: crate::confirm::qrz_confirmed(qso),
                 qtc: qtc_view(qso),
                 places: places(qso),
+                eqsl_ag: crate::eqsl::is_ag(qso),
                 qso,
                 result,
                 country,
@@ -1490,6 +1497,7 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
                 qrz_confirmed: crate::confirm::qrz_confirmed(qso),
                 qtc: qtc_view(qso),
                 places: places(qso),
+                eqsl_ag: crate::eqsl::is_ag(qso),
                 qso: qso.clone(),
                 result,
                 new_dxcc: false,
@@ -1570,17 +1578,24 @@ pub fn log_qso_inner(
                 }
             });
         }
-        let (qrz, lotw) = {
+        let (qrz, lotw, eqsl) = {
             let s = state.settings.guard();
-            (s.qrz.clone(), s.lotw.clone())
+            (s.qrz.clone(), s.lotw.clone(), s.eqsl.clone())
         };
         let is_qtc = q.details.adif.contains_key("APP_QSOX_QTC_SERIES");
-        if let Some(app) = app.filter(|_| !is_qtc && (qrz.realtime || lotw.realtime)) {
+        let eqsl_now = eqsl.realtime && eqsl.ready();
+        if let Some(app) = app.filter(|_| !is_qtc && (qrz.realtime || lotw.realtime || eqsl_now)) {
             let text = adif::render(&log.def, &log.setup, std::slice::from_ref(&q), &state.cty.guard(), VERSION);
             let (log_id, id, call) = (log.log_id, q.id, q.call.clone());
             if qrz.realtime && !qrz.logbook_key.trim().is_empty() {
                 let record = text.split_once("<EOH>").map_or(text.as_str(), |(_, r)| r).trim().to_string();
                 send_qrz_now(app.clone(), qrz.logbook_key.clone(), record, log_id, id, call.clone());
+            }
+            if eqsl_now {
+                let mut for_eqsl = q.clone();
+                set_qth_nickname(&mut for_eqsl, &eqsl);
+                let one = adif::render(&log.def, &log.setup, std::slice::from_ref(&for_eqsl), &state.cty.guard(), VERSION);
+                send_eqsl_now(app.clone(), eqsl, one, log_id, id, call.clone());
             }
             if lotw.realtime {
                 send_lotw_now(app.clone(), lotw, text, log_id, id, call);
@@ -1620,6 +1635,7 @@ pub fn log_qso_inner(
                     qrz_confirmed: crate::confirm::qrz_confirmed(&q),
                     qtc: qtc_view(&q),
                     places: places(&q),
+                    eqsl_ag: crate::eqsl::is_ag(&q),
                     qso: q,
                     result: QsoResult::default(),
                     country,
@@ -1769,6 +1785,7 @@ fn scored_changes(
             qrz_confirmed: crate::confirm::qrz_confirmed(q),
             qtc: qtc_view(q),
             places: places(q),
+            eqsl_ag: crate::eqsl::is_ag(q),
             qso: q.clone(),
             result: r.clone(),
             country: None,
@@ -2033,6 +2050,32 @@ fn send_qrz_now(app: AppHandle, key: String, record: String, log_id: i64, id: i6
         if let Some(why) = failed {
             let _ = app.emit(CLUBLOG_ERROR_EVENT, format!("{call} not sent to the QRZ Logbook: {why}"));
         }
+    });
+}
+
+/// Tell eQSL which of the account's QTHs a contact is from, if Settings names one.
+fn set_qth_nickname(q: &mut Qso, cfg: &crate::eqsl::EqslConfig) {
+    let nick = cfg.qth_nickname.trim();
+    if !nick.is_empty() {
+        q.details.adif.insert(crate::eqsl::QTH_FIELD.into(), nick.into());
+    }
+}
+
+/// A contact just logged, sent to eQSL in the background; marked E when eQSL has it.
+fn send_eqsl_now(app: AppHandle, cfg: crate::eqsl::EqslConfig, adif: String, log_id: i64, id: i64, call: String) {
+    tauri::async_runtime::spawn(async move {
+        let why = match crate::eqsl::upload(&cfg, adif).await {
+            Ok(up) if up.rejected.is_empty() => {
+                let state = app.state::<AppState>();
+                if mark_online(&state, log_id, &[id], crate::eqsl::was_sent, crate::eqsl::mark_sent).is_ok() {
+                    let _ = app.emit(EQSL_SENT_EVENT, vec![id]);
+                }
+                return;
+            }
+            Ok(up) => up.rejected.into_iter().next().map_or_else(String::new, |(_, _, why)| why),
+            Err(e) => e,
+        };
+        let _ = app.emit(CLUBLOG_ERROR_EVENT, format!("{call} not sent to eQSL: {why}"));
     });
 }
 
@@ -2808,6 +2851,115 @@ pub async fn lotw_sync(
     Ok(result)
 }
 
+/// Where the last eQSL fetch for a log got to (YYYYMMDD), kept with the log.
+const EQSL_SINCE: &str = "eqsl_since";
+
+/// Check an eQSL username and password (and QTH nickname), which may not be saved yet.
+#[tauri::command]
+pub async fn eqsl_test(config: crate::eqsl::EqslConfig) -> CmdResult<String> {
+    crate::eqsl::test(&config).await
+}
+
+#[derive(Serialize)]
+pub struct EqslUpload {
+    pub message: String,
+    pub view: LogView,
+}
+
+/// Send the open log's contacts not yet on eQSL (or those chosen in the log) to eQSL, a batch at a time,
+/// and mark the ones it took, or already had, as sent.
+#[tauri::command]
+pub async fn eqsl_upload(state: State<'_, AppState>, config: crate::eqsl::EqslConfig, ids: Option<Vec<i64>>) -> CmdResult<EqslUpload> {
+    // Contacts chosen in the log go whether or not they're marked: eQSL counts ones it has as duplicates.
+    let chosen: Option<std::collections::HashSet<i64>> = ids.map(|v| v.into_iter().collect());
+    let (log_id, batches) = with_log(&state, |log| {
+        let qsos: Vec<Qso> = log
+            .qsos
+            .iter()
+            .filter(|q| q.details.adif.get("APP_QSOX_QTC_SERIES").is_none())
+            .filter(|q| match &chosen {
+                Some(c) => c.contains(&q.id),
+                None => !crate::eqsl::was_sent(q),
+            })
+            .cloned()
+            .map(|mut q| {
+                set_qth_nickname(&mut q, &config);
+                q
+            })
+            .collect();
+        let cty = state.cty.guard();
+        let batches: Vec<(Vec<Qso>, String)> = qsos
+            .chunks(crate::eqsl::BATCH)
+            .map(|b| (b.to_vec(), adif::render(&log.def, &log.setup, b, &cty, VERSION)))
+            .collect();
+        Ok((log.log_id, batches))
+    })?;
+    if batches.is_empty() {
+        return Err("Every contact in this log is already on eQSL (marked E): there's nothing new to send".into());
+    }
+    let (mut added, mut duplicates, mut sent) = (0, 0, 0);
+    let mut rejected: Vec<String> = Vec::new();
+    let mut stopped = None;
+    for (qsos, text) in &batches {
+        match crate::eqsl::upload(&config, text.clone()).await {
+            Ok(up) => {
+                added += up.added;
+                duplicates += up.duplicates;
+                // Every contact in the batch is on eQSL now, but for the ones it turned down.
+                let turned_down = |q: &Qso| up.rejected.iter().any(|(c, d, _)| *c == q.call && *d == q.time.format("%Y%m%d").to_string());
+                let ok: Vec<i64> = qsos.iter().filter(|q| !turned_down(q)).map(|q| q.id).collect();
+                sent += ok.len();
+                let _ = mark_online(&state, log_id, &ok, crate::eqsl::was_sent, crate::eqsl::mark_sent);
+                rejected.extend(up.rejected.into_iter().map(|(c, d, why)| format!("{c} on {d}: {why}")));
+            }
+            Err(e) => {
+                stopped = Some(e);
+                break;
+            }
+        }
+    }
+    let total: usize = batches.iter().map(|(q, _)| q.len()).sum();
+    let mut message = format!("eQSL took {added} new of {total}");
+    if duplicates > 0 {
+        message.push_str(&format!(", and already had {duplicates}"));
+    }
+    if !rejected.is_empty() {
+        message.push_str(&format!(". It turned down {}: {}", rejected.len(), rejected.iter().take(3).cloned().collect::<Vec<_>>().join("; ")));
+    }
+    if let Some(e) = stopped {
+        if sent == 0 {
+            return Err(e);
+        }
+        message.push_str(&format!(". It stopped after {sent}: {e}"));
+    }
+    let view = with_log(&state, |log| Ok(view(log, &state.cty.guard())))?;
+    Ok(EqslUpload { message, view })
+}
+
+/// Mark the contacts eQSL has confirmed (from your eQSL inbox): those received since the last fetch for this
+/// log, or with `all` every one.
+#[tauri::command]
+pub async fn eqsl_sync(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: crate::eqsl::EqslConfig,
+    all: Option<bool>,
+) -> CmdResult<SyncResult> {
+    let progress = confirm_progress(&app, "eqsl");
+    let (log_id, since) = with_log(&state, |log| {
+        let since = if all.unwrap_or(false) { None } else { log.store.note(EQSL_SINCE)?.filter(|s| !s.is_empty()) };
+        Ok((log.log_id, since))
+    })?;
+    // From yesterday next time: eQSL dates by the day, so an overlap misses nothing (a repeat changes nothing).
+    let next = (Utc::now() - chrono::Duration::days(1)).format("%Y%m%d").to_string();
+    let records = crate::eqsl::fetch_inbox(&config, since.as_deref(), &progress).await?;
+    progress(format!("Matching {} eQSLs with the log…", records.len()));
+    let mut result = merge_confirmations(&state, &records)?;
+    result.summary.since = since.map(|s| format!("{}-{}-{}", &s[..4.min(s.len())], s.get(4..6).unwrap_or(""), s.get(6..8).unwrap_or(""))).unwrap_or_default();
+    with_log(&state, |log| if log.log_id == log_id { log.store.set_note(EQSL_SINCE, &next) } else { Ok(()) })?;
+    Ok(result)
+}
+
 #[derive(Serialize)]
 pub struct LotwUpload {
     /// Contacts sent to TQSL.
@@ -3419,7 +3571,8 @@ mod tests {
 
     #[test]
     fn a_contacts_state_and_iota_from_a_lookup_or_an_edit() {
-        let log = general_log(&["W1AW"]);
+        // A call of its own: each test's log is a file named after its calls.
+        let log = general_log(&["K1ZZ"]);
         let draft = |state: &str, iota: &str| {
             draft_qso(&log, &QsoInput { call: "W1AW".into(), band: "20m".into(), mode: "SSB".into(), state: state.into(), iota: iota.into(), ..Default::default() })
         };

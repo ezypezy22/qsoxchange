@@ -1,11 +1,12 @@
 <script lang="ts" module>
-  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat" | "wsjtx" | "backup" | "lotw" | "connections";
+  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat" | "wsjtx" | "backup" | "lotw" | "eqsl" | "connections";
   /** The online services, together under one tab. */
-  export type Integration = "qrz" | "clublog" | "lotw";
+  export type Integration = "qrz" | "clublog" | "lotw" | "eqsl";
   export const INTEGRATIONS: [Integration, string][] = [
     ["qrz", "QRZ.com"],
     ["clublog", "Club Log"],
     ["lotw", "LoTW"],
+    ["eqsl", "eQSL"],
   ];
   export const isIntegration = (s: string): s is Integration => INTEGRATIONS.some(([id]) => id === s);
   /** The Settings window's tabs, after Log setup: the integrations share one. */
@@ -30,7 +31,7 @@
   import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, dateTimeText, errorText, zoneLabel, type BackupConfig, type BackupStatus, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type ConnectionEntry, type LogView, type LotwConfig, type MergeSummary, type CtyStatus, type QrzConfig, type ScpStatus, type WsjtxConfig, type WsjtxStatus, WSJTX_STATUS_EVENT } from "$lib/api";
+  import { api, dateTimeText, errorText, zoneLabel, type BackupConfig, type BackupStatus, type ChatConfig, type ClubLogConfig, type ClusterConfig, type CodeListStatus, type ConnectionEntry, type LogView, type LotwConfig, type MergeSummary, type CtyStatus, type EqslConfig, type QrzConfig, type ScpStatus, type WsjtxConfig, type WsjtxStatus, WSJTX_STATUS_EVENT } from "$lib/api";
   import { listen } from "@tauri-apps/api/event";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
@@ -43,6 +44,7 @@
     wsjtx = $bindable(),
     backup = $bindable(),
     lotw = $bindable(),
+    eqsl = $bindable(),
     stationCall,
     logOpen,
     onlogchange,
@@ -58,6 +60,7 @@
     wsjtx: WsjtxConfig;
     backup: BackupConfig;
     lotw: LotwConfig;
+    eqsl: EqslConfig;
     /** Logs in to the cluster when no cluster callsign is set. */
     stationCall: string;
     /** Confirmations can only be fetched into an open log. */
@@ -356,7 +359,8 @@
       (s.note ? ` ${s.note}` : "");
     const since = s.since ? ` since ${s.since}` : "";
     if (!s.confirmed) return `No ${s.since ? "new " : ""}confirmed contacts found${since}.${marked}`;
-    const parts = [`${s.updated.toLocaleString()} contacts newly confirmed`];
+    const parts = s.updated || !s.eqsl ? [`${s.updated.toLocaleString()} contacts newly confirmed`] : [];
+    if (s.eqsl) parts.push(`${s.eqsl.toLocaleString()} newly confirmed by eQSL${s.eqsl_ag ? ` (${s.eqsl_ag.toLocaleString()} AG)` : ""}`);
     if (s.already) parts.push(`${s.already.toLocaleString()} already confirmed`);
     if (s.unmatched) parts.push(`${s.unmatched.toLocaleString()} not in this log (no contact with the same call and band within 30 minutes)`);
     return `${s.confirmed.toLocaleString()} confirmations${since}: ${parts.join(", ")}.${marked}`;
@@ -738,6 +742,85 @@
       to the LoTW website with the callsign and password above and marks the contacts LoTW has matched as confirmed;
       nothing is added to the log. After the first time it asks only for confirmations since the last fetch for this log,
       which is much quicker; Fetch all asks for every one again (importing contacts into the log does that next time too). The password is kept in QSOXchange's settings on this computer, not in your logs.
+    </p>
+    {/if}
+    {#if section === "eqsl"}
+    <h3>eQSL</h3>
+    <div class="row">
+      <label>
+        eQSL username
+        <input
+          class="mono"
+          bind:value={eqsl.username}
+          oninput={() => (eqsl.username = eqsl.username.toUpperCase())}
+          placeholder={stationCall}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </label>
+      <label>
+        eQSL password
+        <input type="password" bind:value={eqsl.password} autocomplete="off" />
+      </label>
+      <label title="Only if your eQSL account has more than one QTH (location): the nickname you gave this one on eQSL">
+        QTH nickname
+        <input bind:value={eqsl.qth_nickname} placeholder="If you have several" autocomplete="off" spellcheck="false" />
+      </label>
+      <button
+        onclick={() => sync("eqsl-test", () => api.eqslTest($state.snapshot(eqsl) as EqslConfig))}
+        disabled={!!syncBusy || !eqsl.username.trim() || !eqsl.password}
+        title="Sign in to eQSL with these, to check them"
+      >
+        {syncBusy === "eqsl-test" ? "Checking…" : "Test login"}
+      </button>
+    </div>
+    {#if syncMessage["eqsl-test"]?.text}<p class="status" class:bad={syncMessage["eqsl-test"].bad} class:ok={!syncMessage["eqsl-test"].bad}>{syncMessage["eqsl-test"].text}</p>{/if}
+    <h4>Upload (push)</h4>
+    <label class="check">
+      <input type="checkbox" bind:checked={eqsl.realtime} disabled={!eqsl.username.trim() || !eqsl.password} />
+      Send each contact to eQSL as it's logged
+    </label>
+    <div class="row">
+      <button
+        onclick={() =>
+          sync("eqsl-up", async () => {
+            const r = await api.eqslUpload($state.snapshot(eqsl) as EqslConfig);
+            onlogchange(r.view);
+            return r.message;
+          })}
+        disabled={!!syncBusy || !logOpen || !eqsl.username.trim() || !eqsl.password}
+        title={logOpen ? "Send the contacts not yet on eQSL (without an E) and mark them" : "Open a log first"}
+      >
+        {syncBusy === "eqsl-up" ? "Sending…" : "Upload new contacts"}
+      </button>
+    </div>
+    {#if syncMessage["eqsl-up"]?.text}<p class="status" class:bad={syncMessage["eqsl-up"].bad} class:ok={!syncMessage["eqsl-up"].bad}>{syncMessage["eqsl-up"].text}</p>{/if}
+    <h4>Confirmations (pull)</h4>
+    <div class="row">
+      <button
+        onclick={() => fetchConfirmations("eqsl", () => api.eqslSync($state.snapshot(eqsl) as EqslConfig))}
+        disabled={!!syncBusy || !logOpen || !eqsl.username.trim() || !eqsl.password}
+        title={logOpen ? "Mark the contacts in your eQSL inbox since the last fetch as confirmed by eQSL" : "Open a log first"}
+      >
+        {syncBusy === "eqsl" ? "Fetching…" : "Fetch confirmations"}
+      </button>
+      <button
+        onclick={() => fetchConfirmations("eqsl", () => api.eqslSync($state.snapshot(eqsl) as EqslConfig, true))}
+        disabled={!!syncBusy || !logOpen || !eqsl.username.trim() || !eqsl.password}
+        title={logOpen ? "Fetch your whole eQSL inbox, not just what's new" : "Open a log first"}
+      >
+        Fetch all
+      </button>
+    </div>
+    {#if syncMessage.eqsl?.text}<p class="status" class:bad={syncMessage.eqsl.bad} class:ok={!syncMessage.eqsl.bad}>{syncMessage.eqsl.text}</p>{/if}
+    <p class="hint">
+      Your login at <a href="https://www.eqsl.cc" onclick={(e) => link(e, "https://www.eqsl.cc")}>eqsl.cc</a>. Upload new
+      contacts sends the open log's contacts without an E, 250 at a time, and marks the ones eQSL took or already had;
+      it says which it turned down, and why. Fetch confirmations reads your eQSL inbox (the eQSLs others have sent you)
+      since the last fetch for this log, and marks the matching contacts as confirmed by eQSL, with AG where the sender is
+      Authenticity Guaranteed; nothing is added to the log. eQSL confirmations don't count for ARRL awards (DXCC, WAS,
+      VUCC); tick eQSL in Awards for the ones that take them. The password is kept in QSOXchange's settings on this
+      computer, not in your logs.
     </p>
     {/if}
     {#if section === "confirm"}

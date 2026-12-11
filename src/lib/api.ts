@@ -248,6 +248,8 @@ export type QsoRow = Qso &
     /** For awards: the station's US state or Canadian province, and IOTA reference, where the contact has them. */
     state?: string;
     iota?: string;
+    /** eQSL says the station that sent its eQSL is Authenticity Guaranteed. */
+    eqsl_ag?: boolean;
   };
 
 /**
@@ -769,6 +771,9 @@ export interface MergeSummary {
   on_clublog: number;
   /** Contacts newly marked as in the QRZ Logbook, from the logbook's own list. */
   on_qrz: number;
+  /** Contacts newly confirmed by eQSL, and of those, by an Authenticity Guaranteed station. */
+  eqsl: number;
+  eqsl_ag: number;
   /** Only confirmations since this day (YYYY-MM-DD) were fetched; empty when all were. */
   since: string;
   /** Contacts the online log couldn't send (a fault on its side), stepped past so the rest came in. */
@@ -789,6 +794,7 @@ export const CLUBLOG_SENT_EVENT = "clublog-sent";
 /** Contacts (ids) sent to the QRZ Logbook, or uploaded to LoTW, as they were logged. */
 export const QRZ_SENT_EVENT = "qrz-sent";
 export const LOTW_SENT_EVENT = "lotw-sent";
+export const EQSL_SENT_EVENT = "eqsl-sent";
 /** How far a QRZ Logbook upload has got: [sent so far, all to send]. */
 export const UPLOAD_PROGRESS_EVENT = "upload-progress";
 /** What a fetch of confirmations is doing now: [source, text], source being lotw, clublog or qrz. */
@@ -796,7 +802,7 @@ export const CONFIRM_PROGRESS_EVENT = "confirm-progress";
 
 /** One service's part in fetching confirmations from the log's button. */
 export interface FetchStep {
-  source: "lotw" | "clublog" | "qrz";
+  source: "lotw" | "clublog" | "qrz" | "eqsl";
   name: string;
   /** Waiting its turn, under way, done, failed, or not set up (skipped). */
   state: "wait" | "busy" | "ok" | "bad" | "skip";
@@ -856,6 +862,7 @@ export interface Settings {
   wsjtx: WsjtxConfig;
   backup: BackupConfig;
   lotw: LotwConfig;
+  eqsl: EqslConfig;
   /** Look for a new version when QSOXchange starts. */
   check_updates: boolean;
   /** The first-launch setup guide has been gone through or skipped. */
@@ -912,6 +919,17 @@ export const WSJTX_QSO_EVENT = "wsjtx-qso";
 export const WSJTX_STATUS_EVENT = "wsjtx-status";
 
 /** ARRL Logbook of The World. */
+/** eQSL.cc. */
+export interface EqslConfig {
+  /** The eQSL.cc username: usually the callsign. */
+  username: string;
+  password: string;
+  /** Which of the account's QTHs contacts are from: needed when it has more than one. */
+  qth_nickname: string;
+  /** Send each contact to eQSL as it's logged. */
+  realtime: boolean;
+}
+
 export interface LotwConfig {
   /** The LoTW login; empty uses the station callsign. */
   callsign: string;
@@ -1167,6 +1185,14 @@ export const api = {
   /** Sign and send the contacts not yet sent to LoTW, or with `ids` those contacts. */
   lotwUpload: (config: LotwConfig, ids?: number[]) =>
     invoke<{ sent: number; message: string; view: LogView }>("lotw_upload", { config, ids: ids ?? null }).then((r) => ({ ...r, view: fillView(r.view) })),
+  /** Check an eQSL username and password: what eQSL says. */
+  eqslTest: (config: EqslConfig) => invoke<string>("eqsl_test", { config }),
+  /** eQSL's confirmations (your eQSL inbox) since the last fetch for this log, or with `all` every one. */
+  eqslSync: (config: EqslConfig, all = false) =>
+    invoke<SyncResult>("eqsl_sync", { config, all }).then((r) => ({ ...r, view: fillView(r.view) })),
+  /** Send the contacts not yet on eQSL, or with `ids` those contacts, and mark them sent. */
+  eqslUpload: (config: EqslConfig, ids?: number[]) =>
+    invoke<{ message: string; view: LogView }>("eqsl_upload", { config, ids: ids ?? null }).then((r) => ({ ...r, view: fillView(r.view) })),
   /** Back up the open database now; returns the backup's path. */
   backupNow: () => invoke<string>("backup_now"),
   /** The open database's backups, with `config` (being edited) where given; null with no database open. */
