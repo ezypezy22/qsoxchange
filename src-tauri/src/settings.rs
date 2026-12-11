@@ -34,6 +34,8 @@ pub struct ChatConfig {
     pub notify: bool,
     /// A soft ping for a message from someone else while QSOXchange isn't in front.
     pub ping: bool,
+    /// Open the chat in its own window when QSOXchange starts.
+    pub pop_out: bool,
     /// The key each chat server gave this station's callsign when it registered it, by
     /// `server|CALLSIGN`: what proves it's this station. Kept only here, in this private
     /// file, and changed only by the chat (`chat_key_set`), never by saving settings.
@@ -43,7 +45,7 @@ pub struct ChatConfig {
 
 impl Default for ChatConfig {
     fn default() -> Self {
-        ChatConfig { enabled: false, server: DEFAULT_CHAT_SERVER.into(), notify: true, ping: true, keys: Default::default() }
+        ChatConfig { enabled: false, server: DEFAULT_CHAT_SERVER.into(), notify: true, ping: true, pop_out: true, keys: Default::default() }
     }
 }
 

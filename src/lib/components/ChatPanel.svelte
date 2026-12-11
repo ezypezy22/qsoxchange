@@ -3,6 +3,7 @@
   import PopOutButton from "./PopOutButton.svelte";
   import { api, type ChatConfig, type ChatMessage } from "$lib/api";
   import { ping } from "$lib/ping";
+  import { EMOJI, withEmoji } from "$lib/emoji";
   import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
   import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 
@@ -37,6 +38,19 @@
   let status = $state<"off" | "connecting" | "on" | "pending" | "error">("off");
   let error = $state("");
   let draft = $state("");
+  let input = $state<HTMLInputElement>();
+  let picking = $state(false);
+
+  /** Put an emoji where the cursor is in the message, and carry on typing after it. */
+  async function insertEmoji(e: string) {
+    const at = input?.selectionStart ?? draft.length;
+    const to = input?.selectionEnd ?? at;
+    draft = (draft.slice(0, at) + e + draft.slice(to)).slice(0, 500);
+    picking = false;
+    await tick();
+    input?.focus();
+    input?.setSelectionRange(at + e.length, at + e.length);
+  }
   let room = $state(savedRoom());
   /** Messages since each room was last looked at. */
   let unread = $state<Record<string, number>>({});
@@ -125,7 +139,7 @@
   }
   function popUp(msg: ChatMessage) {
     const where = rooms.find((r) => r.id === msg.room)?.name ?? msg.room;
-    const text = msg.text.length > 160 ? `${msg.text.slice(0, 160)}…` : msg.text;
+    const text = withEmoji(msg.text.length > 160 ? `${msg.text.slice(0, 160)}…` : msg.text);
     popups = [...popups, { id: msg.id, call: msg.call, where, roomId: msg.room, text }];
     popupTimers.set(msg.id, setTimeout(() => dismiss(msg.id), POPUP_MS));
     // The oldest goes when a burst would pile them up.
@@ -157,7 +171,7 @@
       allowed ??= (await isPermissionGranted()) || (await requestPermission()) === "granted";
       if (!allowed) return;
       const where = rooms.find((r) => r.id === msg.room)?.name ?? msg.room;
-      const text = msg.text.length > 200 ? `${msg.text.slice(0, 200)}…` : msg.text;
+      const text = withEmoji(msg.text.length > 200 ? `${msg.text.slice(0, 200)}…` : msg.text);
       sendNotification({ title: `${msg.call} in ${where} chat`, body: text });
     } catch {
       // No notifications here: the unread counts still show.
@@ -454,20 +468,39 @@
             onclick={() => oncall?.(m.call)}
             title={oncall ? `Put ${m.call} on the entry line` : m.call}>{m.call}</button
           >
-          <span class="text">{m.text}</span>
+          <span class="text">{withEmoji(m.text)}</span>
         </li>
       {:else}
         <li class="muted">Nothing said here yet.</li>
       {/each}
     </ul>
+    {#if picking}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="pickveil" onclick={() => (picking = false)}></div>
+      <div class="picker" role="dialog" aria-label="Emoji" tabindex="-1" onkeydown={(e) => e.key === "Escape" && ((picking = false), input?.focus())}>
+        {#each EMOJI as e (e)}
+          <button type="button" onclick={() => insertEmoji(e)} title="Insert {e}">{e}</button>
+        {/each}
+      </div>
+    {/if}
     <form onsubmit={send}>
       <input
+        bind:this={input}
         bind:value={draft}
         maxlength="500"
         placeholder="Message {rooms.find((r) => r.id === room)?.name ?? ''}"
         aria-label="Message"
         disabled={status !== "on"}
       />
+      <button
+        type="button"
+        class="emoji"
+        class:on={picking}
+        aria-expanded={picking}
+        onclick={() => (picking = !picking)}
+        disabled={status !== "on"}
+        title="Emoji (typing :) :D ;) or <3 works too)">🙂</button
+      >
       <button type="submit" disabled={status !== "on" || !draft.trim()}>Send</button>
     </form>
   {/if}
@@ -499,6 +532,7 @@
     flex-direction: column;
     gap: 6px;
     min-height: 0;
+    position: relative;
   }
   .head {
     display: flex;
@@ -646,6 +680,45 @@
   }
   form button {
     font-size: 0.8rem;
+  }
+  form .emoji {
+    padding: 2px 6px;
+    font-size: 1rem;
+    line-height: 1;
+  }
+  form .emoji.on {
+    border-color: var(--accent);
+  }
+  .pickveil {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+  }
+  .picker {
+    position: absolute;
+    right: 8px;
+    bottom: 44px;
+    z-index: 21;
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 2px;
+    padding: 6px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+  }
+  .picker button {
+    border: none;
+    background: none;
+    font-size: 1.15rem;
+    line-height: 1;
+    padding: 4px;
+    border-radius: 4px;
+  }
+  .picker button:hover,
+  .picker button:focus-visible {
+    background: var(--panel-2);
   }
   .callsigns,
   .popups {

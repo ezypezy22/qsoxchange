@@ -857,6 +857,8 @@ export interface ChatConfig {
   notify: boolean;
   /** A soft ping for a message from someone else while QSOXchange isn't in front. */
   ping: boolean;
+  /** Open the chat in its own window when QSOXchange starts. */
+  pop_out: boolean;
 }
 
 /** A message on the chat server. */

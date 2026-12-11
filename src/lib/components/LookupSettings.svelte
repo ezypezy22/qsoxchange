@@ -987,6 +987,10 @@
       </label>
       <button onclick={ping} title="Play the ping">Test</button>
     </div>
+    <label class="check" title="Each time QSOXchange starts, the chat opens in a window of its own; Pop back in puts it in the side panels">
+      <input type="checkbox" bind:checked={chat.pop_out} />
+      Open the chat in its own window when QSOXchange starts
+    </label>
     <label>
       Server
       <input class="mono" bind:value={chat.server} placeholder="Blank for the QSOXchange chat server" autocomplete="off" spellcheck="false" />

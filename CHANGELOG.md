@@ -9,6 +9,15 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **Emoji in the chat.** A 🙂 button beside Send opens a picker of emoji to put in a message, and typed emoticons such as `:)`, `:D`, `;)`, `:(` and `<3` show as emoji, in messages, pop-ups and notifications.
+- **The chat opens in its own window** when QSOXchange starts, at a comfortable 440 × 620; turn it off under Settings › Chat. A chat window left stretched taller than most of the screen opens at that size again.
+
+### Changed
+
+- **A tidier title bar.** Sharing a log and joining a shared one are now at the bottom of the **Log ▾** menu, and the Log button says when the log is shared ("Log · sharing (2)"). **Settings** is now a menu: **Settings…**, then **Radio…**, **Rotator…** and **Antenna…**.
+
 ## [26.12.24] - 2026-12-11
 
 ### Added

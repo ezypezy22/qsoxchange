@@ -72,7 +72,7 @@
   import { hiddenKey, setViewMode, viewMode, VIEW_MODES } from "$lib/viewmode.svelte";
   import { AUTO_FETCH_EVERY_MS, AUTO_FETCH_GAP_MS, autoFetch, lastFetched, noteFetched } from "$lib/autofetch.svelte";
   import { applyMinimal, enterMinimal, leaveMinimal, rememberMinimalSize } from "$lib/minimalwindow";
-  import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
+  import { currentMonitor, getCurrentWindow, LogicalSize, UserAttentionType } from "@tauri-apps/api/window";
   import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
   import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { emit } from "@tauri-apps/api/event";
@@ -174,13 +174,13 @@
 
   let entry: EntryLine | undefined = $state();
   /** The title bar's drop-downs: which is open, and where it hangs (under its button). */
-  let menuOpen = $state<"log" | "share" | "view" | "more" | null>(null);
+  let menuOpen = $state<"log" | "settings" | "view" | "more" | null>(null);
   let menuAt = $state({ x: 0, y: 0 });
 
   // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
   /** The menu's buttons that can be tucked away, the first to go first. Log always stays. The DXpedition ticker
    * is only hidden (it isn't in More): it's what's left of the spots, which the DX cluster panel has. */
-  const TUCK_ORDER = ["mission", "awards", "about", "keyer", "antenna", "rotator", "radio", "ticker", "views", "settings", "share"] as const;
+  const TUCK_ORDER = ["mission", "awards", "about", "keyer", "ticker", "views", "settings"] as const;
   type Tuck = (typeof TUCK_ORDER)[number];
   let navEl = $state<HTMLElement>();
   let tucked = $state<Tuck[]>([]);
@@ -242,7 +242,7 @@
     tick().then(fitNav);
   });
 
-  function toggleMenu(which: "log" | "share" | "view" | "more", e: MouseEvent) {
+  function toggleMenu(which: "log" | "settings" | "view" | "more", e: MouseEvent) {
     if (menuOpen === which) {
       menuOpen = null;
       return;
@@ -306,6 +306,8 @@
   /** This computer is working on another's log: it keeps the log, and this is a place to log into it. */
   /** Joined to another computer's log, including while it rejoins. */
   let joined = $derived(remote.status === "connected" || remote.status === "reconnecting");
+  /** Shown on the Log button while this log is shared, or another's joined: what the Share button said. */
+  let shareState = $derived(joined ? `shared with ${remote.hostCall}` : sharedOperators.length ? `sharing (${sharedOperators.length})` : "");
 
   /** Spots of your own call, oldest first: marked in the cluster list, and in the info tile. */
   let ownSpots = $state<Spot[]>([]);
@@ -516,6 +518,9 @@
     win.once("tauri://error", (e) => say(`Couldn't open mission control: ${e.payload}`, true));
   }
 
+  /** The chat window's size when it first opens. */
+  const CHAT_SIZE = { width: 440, height: 620 };
+
   async function popOut(id: PanelId) {
     const label = `panel-${id}`;
     const open = await WebviewWindow.getByLabel(label);
@@ -523,9 +528,19 @@
     const win = new WebviewWindow(label, {
       url: `index.html?panel=${id}`,
       title: `QSOXchange · ${PANEL_TITLES[id]}`,
-      width: id === "map" ? 900 : id === "cluster" || id === "dxped" || id === "chat" ? 380 : 320,
-      height: id === "bands" ? 420 : id === "map" ? 420 : 560,
+      width: id === "map" ? 900 : id === "chat" ? CHAT_SIZE.width : id === "cluster" || id === "dxped" ? 380 : 320,
+      height: id === "bands" ? 420 : id === "map" ? 420 : id === "chat" ? CHAT_SIZE.height : 560,
     });
+    // The chat comes back at the size it was last; one stretched taller than most of the screen goes back to its own.
+    if (id === "chat")
+      win.once("tauri://created", async () => {
+        try {
+          const [size, screen] = await Promise.all([win.innerSize(), currentMonitor()]);
+          if (screen && size.height > screen.size.height * 0.7) await win.setSize(new LogicalSize(CHAT_SIZE.width, CHAT_SIZE.height));
+        } catch {
+          // Left as it is.
+        }
+      });
     popped = [...popped, id];
     const back = () => (popped = popped.filter((p) => p !== id));
     win.once("tauri://destroyed", back);
@@ -705,6 +720,8 @@
           const last = database?.path ? database.logs[0] : undefined;
           if (last) await openLogById(last.id);
         }
+        // The chat in its own window, as Settings › Chat asks.
+        if (settings.welcome_done && settings.chat.enabled && settings.chat.pop_out !== false) popOut("chat");
         refocus();
       } catch (e) {
         say(errorText(e), true);
@@ -1681,18 +1698,18 @@
       {/if}
     </div>
     <nav data-tauri-drag-region aria-label="Menu" bind:this={navEl}>
-      <button class="menubtn" class:open={menuOpen === "log"} onclick={(e) => toggleMenu("log", e)} aria-haspopup="menu" aria-expanded={menuOpen === "log"} title="New, open, import and export logs">Log ▾</button>
-      <button data-tuck="share" class="menubtn" class:open={menuOpen === "share"} onclick={(e) => toggleMenu("share", e)} aria-haspopup="menu" aria-expanded={menuOpen === "share"} title="Share this log with other computers, or join one">{joined ? `Shared with ${remote.hostCall}` : sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share"} ▾</button>
+      <button class="menubtn" class:open={menuOpen === "log"} onclick={(e) => toggleMenu("log", e)} aria-haspopup="menu" aria-expanded={menuOpen === "log"} title="New, open, import, export and share logs"
+        >Log{shareState ? ` · ${shareState}` : ""} ▾</button
+      >
       <button
         data-tuck="settings"
-        onclick={openSetup}
-        disabled={!settings}
-        title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial"
-        >Settings</button
+        class="menubtn"
+        class:open={menuOpen === "settings"}
+        onclick={(e) => toggleMenu("settings", e)}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen === "settings"}
+        title="Settings, and the radio, rotator and antenna">Settings ▾</button
       >
-      <button data-tuck="radio" onclick={() => (rigDialog = true)}>Radio…</button>
-      <button data-tuck="rotator" onclick={() => (rotatorDialog = true)} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
-      <button data-tuck="antenna" onclick={() => (antennaDialog = true)} disabled={!settings} title="An UltraBeam antenna: follow the radio, direction (normal, 180°, both ways) and retract">Antenna…</button>
       <button data-tuck="keyer" onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
         >Keyer…</button
       >
@@ -2273,11 +2290,7 @@
   <div class="menuveil" onclick={() => (menuOpen = null)}></div>
   <div class="dropmenu" role="menu" style:left="{menuAt.x}px" style:top="{menuAt.y}px">
     {#if menuOpen === "more"}
-      {#if tucked.includes("share")}<button role="menuitem" onclick={() => (menuOpen = "share")}>{joined ? `Shared with ${remote.hostCall}` : sharedOperators.length ? `Sharing (${sharedOperators.length})` : "Share"} ▸</button>{/if}
-      {#if tucked.includes("settings")}<button role="menuitem" onclick={() => menuDo(openSetup)} disabled={!settings}>Settings…</button>{/if}
-      {#if tucked.includes("radio")}<button role="menuitem" onclick={() => menuDo(() => (rigDialog = true))}>Radio…</button>{/if}
-      {#if tucked.includes("rotator")}<button role="menuitem" onclick={() => menuDo(() => (rotatorDialog = true))} disabled={!settings}>Rotator…</button>{/if}
-      {#if tucked.includes("antenna")}<button role="menuitem" onclick={() => menuDo(() => (antennaDialog = true))} disabled={!settings}>Antenna…</button>{/if}
+      {#if tucked.includes("settings")}<button role="menuitem" onclick={() => (menuOpen = "settings")}>Settings ▸</button>{/if}
       {#if tucked.includes("keyer")}<button role="menuitem" onclick={() => menuDo(() => (keyerDialog = true))} disabled={!settings}>Keyer…</button>{/if}
       {#if tucked.includes("about")}<button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))}>About</button>{/if}
       {#if tucked.includes("awards")}<button role="menuitem" onclick={() => menuDo(() => (awardsOpen = true))} disabled={!view || !general}>Awards</button>{/if}
@@ -2308,6 +2321,12 @@
       {/each}
       <hr />
       <button role="menuitem" onclick={() => menuDo(resetLayout)} title="Both columns back in their first order, the side panel its first width, and this view's panels as it started">Reset panel layout</button>
+    {:else if menuOpen === "settings"}
+      <button role="menuitem" onclick={() => menuDo(openSetup)} disabled={!settings} title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial">Settings…</button>
+      <hr />
+      <button role="menuitem" onclick={() => menuDo(() => (rigDialog = true))} title="Hamlib, FLRig, TCI or FlexRadio; and sharing the radio with WSJT-X or JTDX">Radio…</button>
+      <button role="menuitem" onclick={() => menuDo(() => (rotatorDialog = true))} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
+      <button role="menuitem" onclick={() => menuDo(() => (antennaDialog = true))} disabled={!settings} title="An UltraBeam antenna: follow the radio, direction (normal, 180°, both ways) and retract">Antenna…</button>
     {:else if menuOpen === "log"}
       <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
       <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>
@@ -2335,7 +2354,7 @@
       {#if view && (view.contest.scoring.qtc_points ?? 0) > 0}
         <button role="menuitem" onclick={() => menuDo(() => (qtcDialog = true))} title="Send QTCs: report earlier contacts to a European station for extra points (Ctrl+Z)">QTC…</button>
       {/if}
-    {:else}
+      <hr />
       {#if joined}
         <p class="menunote">
           {#if remote.status === "reconnecting"}
