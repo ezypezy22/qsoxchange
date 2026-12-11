@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.25] - 2026-12-11
+
 ### Fixed
 
 - **The UltraBeam controller's firmware shows as it should.** An RCU-06 on firmware 4.42 showed as 4.66 in Antenna….
