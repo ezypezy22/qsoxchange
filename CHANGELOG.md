@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.23] - 2026-12-11
+
 ### Fixed
 
 - **Clicking a spot tunes every kind of radio, not just TCI.** A radio connected through Hamlib (on a USB or serial port, or a rigctld you run), FLRig or a FlexRadio was followed, but clicking a spot (on the band spectrum, in the DX cluster, DXpeditions, the map, the ticker or the SPOTTED alert), or a band (on the entry line or in Conditions), didn't move it: only TCI radios were tuned, and the others were passed over without a word. Now each is tuned, and the mode set to the spot's (SSB on the band's sideband, CW, data on upper sideband data such as USB-D, RTTY, AM or FM) when the radio isn't in it already, so a filter set on the radio is kept. A mode the radio won't take leaves the mode alone and still tunes; a frequency it won't take is said on the entry line. FLRig gets CW, USB and LSB, as its other modes are named differently for each radio; a FlexRadio tunes the slice QSOXchange follows.
