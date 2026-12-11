@@ -60,10 +60,7 @@ impl Client {
             return Err(format!("{port_name} not found; is the radio plugged in and switched on?"));
         }
         let exe = find_rigctld(resource_dir).ok_or_else(|| not_found("rigctld"))?;
-        let tcp_port = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .map_err(|e| e.to_string())?
-            .port();
+        let tcp_port = listen_port(cfg)?;
 
         let mut cmd = command(&exe);
         cmd.args(["-m", &cfg.model.to_string(), "-r", port_name])
@@ -135,6 +132,27 @@ impl Client {
             Err(e) => Err(e),
         }
     }
+}
+
+/// The port rigctld listens on: the one shared with other programs, or any free one.
+fn listen_port(cfg: &RigConfig) -> Result<u16, String> {
+    let want = if cfg.share { cfg.share_port } else { 0 };
+    if cfg.share && want == 0 {
+        return Err("Choose a port to share the radio on, in Radio…".into());
+    }
+    std::net::TcpListener::bind(("127.0.0.1", want))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .map_err(|e| {
+            if cfg.share && e.kind() == std::io::ErrorKind::AddrInUse {
+                format!(
+                    "Port {want}, to share the radio on, is in use by another program (another rigctld?): \
+                     close it, or choose another port in Radio…"
+                )
+            } else {
+                e.to_string()
+            }
+        })
 }
 
 /// Why `rigctld` exited, from the last thing it printed.
@@ -401,5 +419,31 @@ mod tests {
     fn skips_backend_noise() {
         assert!(!is_message("initrigs4_icom: _init called"));
         assert!(is_message("rig_open: error = IO error"));
+    }
+}
+
+#[cfg(test)]
+mod share_tests {
+    use super::*;
+
+    #[test]
+    fn shares_on_the_port_asked_for_or_says_it_is_taken() {
+        // Not shared: any free port.
+        assert!(listen_port(&RigConfig::default()).unwrap() > 0);
+        // Shared on a port another program holds.
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        let cfg = RigConfig { share: true, share_port: port, ..Default::default() };
+        let err = listen_port(&cfg).unwrap_err();
+        assert!(err.contains(&format!("Port {port}")), "{err}");
+        // Free again: that port.
+        drop(held);
+        assert_eq!(listen_port(&cfg).unwrap(), port);
+    }
+
+    #[test]
+    fn old_settings_read_back_unshared() {
+        let cfg: RigConfig = serde_json::from_str(r#"{"kind":"hamlib","model":3062,"serial_port":"COM3"}"#).unwrap();
+        assert_eq!((cfg.share, cfg.share_port), (false, 4532));
     }
 }

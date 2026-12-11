@@ -174,10 +174,27 @@
           Extra rigctld options
           <input class="mono" bind:value={config.rigctld_args} placeholder="optional, e.g. --set-conf=civaddr=0xA2" />
         </label>
+        <div class="row">
+          <label class="check" title="Let WSJT-X, JTDX or another program use the radio through QSOXchange, instead of OmniRig or its own connection">
+            <input type="checkbox" bind:checked={config.share} />
+            Share the radio with WSJT-X / JTDX
+          </label>
+          <label title="The port they connect to: Hamlib's usual is 4532">
+            On port
+            <input type="number" bind:value={config.share_port} min="1024" max="65535" disabled={!config.share} />
+          </label>
+        </div>
         <p class="hint">
           QSOXchange runs Hamlib's rigctld for you while connected. If the radio doesn't answer, set the baud rate to
           match the radio's CAT or CI-V USB setting.
         </p>
+        {#if config.share}
+          <p class="hint">
+            In WSJT-X or JTDX, under Settings › Radio, set Rig to <b>Hamlib NET rigctl</b>, Network Server to
+            <span class="mono">127.0.0.1:{config.share_port}</span> and PTT Method to <b>CAT</b>. Start QSOXchange and
+            connect the radio first. Only programs on this computer can connect.
+          </p>
+        {/if}
       {/if}
     {:else if config.kind !== "none"}
       <div class="row">

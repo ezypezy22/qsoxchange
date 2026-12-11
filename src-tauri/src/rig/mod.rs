@@ -47,6 +47,10 @@ pub struct RigConfig {
     pub baud: u32,
     /// Hamlib: extra rigctld options, e.g. `--set-conf=civaddr=0xA2`.
     pub rigctld_args: String,
+    /// Hamlib: run rigctld on `share_port` (on this computer only), so WSJT-X, JTDX or another program can use
+    /// the radio through it ("Hamlib NET rigctl") while QSOXchange does.
+    pub share: bool,
+    pub share_port: u16,
 }
 
 impl Default for RigConfig {
@@ -61,6 +65,8 @@ impl Default for RigConfig {
             serial_port: String::new(),
             baud: 0,
             rigctld_args: String::new(),
+            share: false,
+            share_port: 4532,
         }
     }
 }

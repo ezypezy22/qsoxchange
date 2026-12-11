@@ -562,6 +562,9 @@ export interface RigConfig {
   serial_port: string;
   baud: number;
   rigctld_args: string;
+  /** Hamlib: run rigctld on `share_port` (this computer only), so WSJT-X or JTDX can use the radio too. */
+  share: boolean;
+  share_port: number;
 }
 
 export type RotatorKind = "none" | "hamlib" | "rotctld" | "pst_rotator";
