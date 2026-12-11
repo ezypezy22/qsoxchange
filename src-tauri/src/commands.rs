@@ -2284,23 +2284,11 @@ pub fn rig_connect(app: AppHandle, state: State<AppState>, config: RigConfig) ->
     Ok(())
 }
 
-/// Tune the radio to `hz`, and to `mode` (a general log's mode) if given, where
-/// the connection can (TCI). Returns whether it did.
-// Off the window's main thread: it runs as you type or click, so a slow one mustn't freeze the screen.
-#[tauri::command(async)]
-pub fn rig_tune(state: State<AppState>, hz: u64, mode: Option<String>) -> bool {
-    let kind = state.settings.guard().rig.kind;
-    match kind {
-        RigKind::Tci if state.rig.status().connected => {
-            // Mode first: some servers move the VFO when the mode changes.
-            if let Some(mode) = mode {
-                state.rig.send(format!("modulation:0,{};", tci::modulation(&mode, hz)));
-            }
-            state.rig.send(format!("vfo:0,0,{hz};"));
-            true
-        }
-        _ => false,
-    }
+/// Tune the radio to `hz`, and to `mode` (a general log's mode) if given: Ok(true) when it did, Ok(false) with
+/// no radio connected, or why the radio wouldn't. Every kind of connection can (Hamlib, rigctld, FLRig, TCI, FlexRadio).
+#[tauri::command]
+pub async fn rig_tune(state: State<'_, AppState>, hz: u64, mode: Option<String>) -> CmdResult<bool> {
+    state.rig.tune(hz, mode).await
 }
 
 #[tauri::command]

@@ -478,7 +478,7 @@
   let entryBand = $state("");
 
   /**
-   * A band clicked in the conditions: over TCI, tune the radio to where you last
+   * A band clicked (in the conditions or on the entry line): tune the radio to where you last
    * operated on it; else change the entry line's band, unless the radio sets that.
    */
   async function goToBand(b: string) {
@@ -488,11 +488,13 @@
     if (khz != null) {
       try {
         if (await api.rigTune(khz * 1000, view.contest.general ? last!.mode : null)) return;
-      } catch {
-        // Fall through to changing the band on the entry line.
+      } catch (e) {
+        say(`Couldn't tune the radio to ${b}: ${errorText(e)}`, true);
+        return;
       }
     }
-    if (!entry?.chooseBand(b)) say(`Change band on the radio: ${b} can't be set here while following it.`);
+    if (!entry?.chooseBand(b))
+      say(`Change band on the radio: there's no contact on ${b} in this log to tune back to, and the radio sets the band.`);
     else refocus();
   }
 

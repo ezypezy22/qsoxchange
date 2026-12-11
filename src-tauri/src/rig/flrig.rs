@@ -133,6 +133,20 @@ impl Client {
         self.set("rig.cwio_send", "<param><value><i4>0</i4></value></param>").await
     }
 
+    /// Tune to `hz`, after setting `mode` (CW, USB or LSB) if given; a mode FLRig won't take is left as it is.
+    pub async fn tune(&mut self, hz: u64, mode: Option<&str>) -> Result<(), String> {
+        // These answer with nothing, which FLRig sends as an empty value.
+        let quiet = |r: Result<String, String>| match r {
+            Err(e) if e.starts_with("Unexpected reply") => Ok(()),
+            other => other.map(|_| ()),
+        };
+        if let Some(m) = mode {
+            let _ = quiet(self.call_with("rig.set_mode", &format!("<param><value><string>{m}</string></value></param>")).await);
+        }
+        quiet(self.call_with("rig.set_frequency", &format!("<param><value><double>{hz}.0</double></value></param>")).await)
+            .map_err(|e| format!("FLRig wouldn't tune the radio: {e}"))
+    }
+
     pub async fn poll(&mut self) -> Result<(u64, String), String> {
         let freq = self.call("rig.get_vfo").await?;
         let hz = freq

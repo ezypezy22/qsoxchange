@@ -121,6 +121,13 @@ impl Client {
         self.rigctld.stop_morse().await
     }
 
+    pub async fn tune(&mut self, hz: u64, mode: Option<&str>) -> Result<(), String> {
+        match self.rigctld.tune(hz, mode).await {
+            Err(_) if self.process.exited() => Err(stopped(&self.stderr).await),
+            other => other,
+        }
+    }
+
     pub async fn poll(&mut self) -> Result<(u64, String), String> {
         match self.rigctld.poll().await {
             Ok(r) => Ok(r),

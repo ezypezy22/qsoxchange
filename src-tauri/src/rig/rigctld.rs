@@ -85,6 +85,18 @@ impl Client {
         })
     }
 
+    /// Tune to `hz`, after setting `mode` (Hamlib's name for it) if given. A mode the radio won't take is
+    /// left as it is: the frequency is what was asked for.
+    pub async fn tune(&mut self, hz: u64, mode: Option<&str>) -> Result<(), String> {
+        if let Some(m) = mode {
+            // A passband of -1 keeps the radio's filter; Hamlib before 4.0 doesn't know it, and takes 0 (its usual width).
+            if self.set(&format!("M {m} -1\n"), TIMEOUT).await.is_err() {
+                let _ = self.set(&format!("M {m} 0\n"), TIMEOUT).await;
+            }
+        }
+        self.set(&format!("F {hz}\n"), TIMEOUT).await
+    }
+
     /// Stop sending CW.
     pub async fn stop_morse(&mut self) -> Result<(), String> {
         self.set("\\stop_morse\n", TIMEOUT).await

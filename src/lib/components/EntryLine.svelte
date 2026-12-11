@@ -449,8 +449,11 @@
     const m = general && s.band ? spotMode(s.band, s.freq_khz, s.comment) : null;
     const wanted = m && contest.modes.includes(m) ? m : null;
     const following = rigDriven;
-    // The radio first, so nothing on the screen can hold up the tune.
-    const tuning = api.rigTune(s.freq_khz * 1000, wanted).catch(() => false);
+    // The radio first, so nothing on the screen can hold up the tune. A radio that won't is said, not passed over.
+    const tuning = api.rigTune(s.freq_khz * 1000, wanted).catch((e) => {
+      error = `Couldn't tune the radio to ${s.freq_khz.toFixed(1)}: ${errorText(e)}`;
+      return false;
+    });
     useSpot(s.call, s.band, s.comment);
     // Not following a radio: the entry line takes the spot's mode now.
     if (wanted && !following) mode = wanted;

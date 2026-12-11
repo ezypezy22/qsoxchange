@@ -98,6 +98,38 @@ pub fn contest_mode(rig_mode: &str) -> Option<&'static str> {
     }
 }
 
+/// A log's mode (SSB, CW, FT8…) as the radio's mode, the way each kind of connection names it: SSB on the sideband
+/// the band uses (upper on 60 m and from 10 MHz), and data modes on upper sideband data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ModeNames {
+    Hamlib,
+    Flex,
+    Flrig,
+}
+
+fn radio_mode(names: ModeNames, mode: &str, hz: u64) -> Option<&'static str> {
+    let mode = mode.trim().to_ascii_uppercase();
+    let sideband = match mode.as_str() {
+        "USB" => "usb",
+        "LSB" => "lsb",
+        "SSB" | "PH" => tci::modulation("SSB", hz),
+        m => tci::modulation(m, hz),
+    };
+    let rtty = mode == "RTTY";
+    Some(match (names, sideband) {
+        (_, "cw") => "CW",
+        (_, "lsb") => "LSB",
+        (_, "usb") => "USB",
+        // FLRig's other modes are named differently for each radio (USB-D, DATA-U…): left to the radio.
+        (ModeNames::Flrig, _) => return None,
+        (_, "am") => "AM",
+        (_, "nfm") => "FM",
+        (_, _) if rtty => "RTTY",
+        (ModeNames::Hamlib, _) => "PKTUSB",
+        (ModeNames::Flex, _) => "DIGU",
+    })
+}
+
 enum Client {
     Hamlib(hamlib::Client),
     Rigctld(rigctld::Client),
@@ -194,6 +226,28 @@ impl Client {
         }
     }
 
+    /// Tune to `hz`, and to the log's `mode` if given and the radio isn't in it already (`now`, as the radio
+    /// last said), so a filter set on the radio isn't reset by every click.
+    async fn tune(&mut self, hz: u64, mode: Option<&str>, now: Option<&str>) -> Result<(), String> {
+        let wanted = |names| {
+            mode.and_then(|m| radio_mode(names, m, hz))
+                .filter(|target| !now.is_some_and(|n| n.eq_ignore_ascii_case(target)))
+        };
+        match self {
+            Client::Hamlib(c) => c.tune(hz, wanted(ModeNames::Hamlib)).await,
+            Client::Rigctld(c) => c.tune(hz, wanted(ModeNames::Hamlib)).await,
+            Client::Flrig(c) => c.tune(hz, wanted(ModeNames::Flrig)).await,
+            Client::Flex(c) => c.tune(hz, wanted(ModeNames::Flex)).await,
+            Client::Tci(c) => {
+                // Mode first: some servers move the VFO when the mode changes.
+                if let Some(m) = mode {
+                    c.send(&format!("modulation:0,{};", tci::modulation(m, hz))).await?;
+                }
+                c.send(&format!("vfo:0,0,{hz};")).await
+            }
+        }
+    }
+
     /// Whether the radio pushes changes (TCI, FlexRadio) rather than being polled.
     fn pushes(&self) -> bool {
         matches!(self, Client::Tci(_) | Client::Flex(_))
@@ -220,6 +274,11 @@ impl Client {
                 let _ = done.send(self.cw(&op).await);
                 Ok(())
             }
+            Command::Tune { hz, mode, now, done } => {
+                // As for PTT: a refusal is reported to whoever asked, not a reason to drop the radio.
+                let _ = done.send(self.tune(hz, mode.as_deref(), now.as_deref()).await);
+                Ok(())
+            }
         }
     }
 }
@@ -235,10 +294,19 @@ enum Command {
     Transmit(Arc<Vec<f32>>, Arc<AtomicBool>, oneshot::Sender<Result<(), String>>),
     /// Send CW with the radio's keyer (or stop it), then say how it went.
     Cw(CwOp, oneshot::Sender<Result<(), String>>),
+    /// Tune to `hz` (and the log's `mode`, unless the radio is in it `now`), then say how it went.
+    Tune {
+        hz: u64,
+        mode: Option<String>,
+        now: Option<String>,
+        done: oneshot::Sender<Result<(), String>>,
+    },
 }
 
 /// How long a PTT command may take before it's given up on.
 const PTT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long tuning may take: a mode and a frequency, each answered over a serial port.
+const TUNE_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Default)]
 pub struct Rig {
@@ -373,6 +441,27 @@ impl Rig {
         }
     }
 
+    /// Tune the radio to `hz`, and to the log's `mode` if given. Returns Ok(false) when no radio is connected.
+    pub async fn tune(&self, hz: u64, mode: Option<String>) -> Result<bool, String> {
+        let now = {
+            let status = self.status.guard();
+            if !status.connected {
+                return Ok(false);
+            }
+            status.rig_mode.clone()
+        };
+        let Some(tx) = self.outbox.guard().clone() else {
+            return Ok(false);
+        };
+        let (done, result) = oneshot::channel();
+        tx.send(Command::Tune { hz, mode, now, done }).map_err(|_| "The radio connection has closed".to_string())?;
+        match tokio::time::timeout(TUNE_TIMEOUT, result).await {
+            Ok(Ok(r)) => r.map(|()| true),
+            Ok(Err(_)) => Err("The radio connection closed before tuning".into()),
+            Err(_) => Err("The radio didn't answer the tuning command".into()),
+        }
+    }
+
     /// Send CW with the radio's own keyer, or stop it. Returns Ok(false) when no
     /// radio is connected.
     pub async fn cw(&self, op: CwOp) -> Result<bool, String> {
@@ -435,7 +524,93 @@ impl Rig {
 
 #[cfg(test)]
 mod tests {
-    use super::contest_mode;
+    use super::{Client, ModeNames, contest_mode, radio_mode, rigctld};
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[test]
+    fn a_logs_mode_as_each_radio_names_it() {
+        let h = |m, hz| radio_mode(ModeNames::Hamlib, m, hz);
+        // SSB on the band's sideband: lower below 10 MHz, but upper on 60 m.
+        assert_eq!(h("SSB", 7_150_000), Some("LSB"));
+        assert_eq!(h("SSB", 5_357_000), Some("USB"));
+        assert_eq!(h("SSB", 14_200_000), Some("USB"));
+        assert_eq!(h("ssb", 3_700_000), Some("LSB"));
+        assert_eq!(h("CW", 7_010_000), Some("CW"));
+        assert_eq!(h("FT8", 7_074_000), Some("PKTUSB"), "data on upper sideband, on any band");
+        assert_eq!(h("FT4", 14_080_000), Some("PKTUSB"));
+        assert_eq!(h("RTTY", 14_085_000), Some("RTTY"));
+        assert_eq!(h("AM", 7_200_000), Some("AM"));
+        assert_eq!(h("FM", 29_600_000), Some("FM"));
+        assert_eq!(radio_mode(ModeNames::Flex, "FT8", 14_074_000), Some("DIGU"));
+        assert_eq!(radio_mode(ModeNames::Flex, "SSB", 7_150_000), Some("LSB"));
+        assert_eq!(radio_mode(ModeNames::Flrig, "CW", 7_010_000), Some("CW"));
+        assert_eq!(radio_mode(ModeNames::Flrig, "FT8", 14_074_000), None, "FLRig's data modes differ by radio");
+    }
+
+    /// A pretend rigctld: answers each command with the next of `replies` (RPRT 0 once they run out), and keeps
+    /// what it was sent.
+    async fn fake_rigctld(replies: &[&str]) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (heard2, mut replies) = (heard.clone(), replies.iter().map(|r| r.to_string()).collect::<Vec<_>>());
+        replies.reverse();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let (read, mut write) = sock.into_split();
+            let mut lines = BufReader::new(read).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                heard2.lock().unwrap().push(line);
+                let reply = replies.pop().unwrap_or_else(|| "RPRT 0".into());
+                write.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+            }
+        });
+        (port, heard)
+    }
+
+    async fn rigctld_client(port: u16) -> Client {
+        Client::Rigctld(rigctld::Client::connect("127.0.0.1", port).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn hamlib_tunes_the_mode_then_the_frequency() {
+        let (port, heard) = fake_rigctld(&[]).await;
+        let mut c = rigctld_client(port).await;
+        c.tune(14_074_000, Some("FT8"), Some("USB")).await.unwrap();
+        assert_eq!(*heard.lock().unwrap(), ["M PKTUSB -1", "F 14074000"]);
+    }
+
+    #[tokio::test]
+    async fn hamlib_leaves_a_mode_the_radio_is_in_alone() {
+        let (port, heard) = fake_rigctld(&[]).await;
+        let mut c = rigctld_client(port).await;
+        c.tune(7_010_000, Some("CW"), Some("CW")).await.unwrap();
+        c.tune(7_025_000, None, Some("CW")).await.unwrap();
+        assert_eq!(*heard.lock().unwrap(), ["F 7010000", "F 7025000"], "no mode command, so the filter stays");
+    }
+
+    #[tokio::test]
+    async fn an_older_hamlib_takes_the_usual_width_and_a_refused_mode_still_tunes() {
+        // Hamlib before 4.0 refuses a passband of -1: it's asked again with 0.
+        let (port, heard) = fake_rigctld(&["RPRT -1"]).await;
+        let mut c = rigctld_client(port).await;
+        c.tune(3_700_000, Some("SSB"), None).await.unwrap();
+        assert_eq!(*heard.lock().unwrap(), ["M LSB -1", "M LSB 0", "F 3700000"]);
+        // A radio that can't do the mode (no data mode through Hamlib) is still tuned.
+        let (port, heard) = fake_rigctld(&["RPRT -11", "RPRT -11"]).await;
+        let mut c = rigctld_client(port).await;
+        c.tune(14_074_000, Some("FT8"), None).await.unwrap();
+        assert_eq!(heard.lock().unwrap().last().map(String::as_str), Some("F 14074000"));
+    }
+
+    #[tokio::test]
+    async fn a_frequency_the_radio_refuses_is_said() {
+        let (port, _) = fake_rigctld(&["RPRT -11"]).await;
+        let mut c = rigctld_client(port).await;
+        let e = c.tune(50_313_000, None, None).await.unwrap_err();
+        assert!(e.contains("doesn't support"), "{e}");
+    }
 
     #[test]
     fn modes() {

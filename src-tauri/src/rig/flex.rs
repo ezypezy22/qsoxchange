@@ -67,6 +67,16 @@ struct Radio {
 }
 
 impl Radio {
+    /// The index of the slice followed: the transmit slice, else the active one, else the first.
+    fn followed(&self) -> Option<u32> {
+        let slices = || self.slices.iter();
+        slices()
+            .find(|(_, s)| s.tx)
+            .or_else(|| slices().find(|(_, s)| s.active))
+            .or_else(|| slices().next())
+            .map(|(i, _)| *i)
+    }
+
     /// The transmit slice, else the active one, else the first.
     fn state(&self) -> Option<(u64, String)> {
         let slices = || self.slices.values();
@@ -357,6 +367,18 @@ impl Client {
         }
     }
 
+    /// Tune the slice QSOXchange follows (the transmit slice, else the active one) to `hz`, after setting `mode`
+    /// (SmartSDR's name) if given. A mode the radio won't take is left as it is.
+    pub async fn tune(&mut self, hz: u64, mode: Option<&str>) -> Result<(), String> {
+        let index = self.radio.followed().ok_or("FlexRadio has no slice open to tune: open one in SmartSDR")?;
+        if let Some(m) = mode {
+            let _ = self.request(&format!("slice set {index} mode={m}")).await;
+        }
+        self.request(&format!("slice tune {index} {:.6}", hz as f64 / 1e6))
+            .await
+            .map_err(|e| format!("FlexRadio wouldn't tune: {e}"))
+    }
+
     /// Send one SmartSDR API command, e.g. `spot add ...`.
     pub async fn send(&mut self, command: &str) -> Result<(), String> {
         self.seq += 1;
@@ -593,6 +615,17 @@ mod tests {
         );
         assert!(got[5].starts_with("C6|spot add rx_freq=3.650000 callsign=VK2ABC"));
         assert_eq!(c.poll(Duration::from_secs(1)).await, Err("FlexRadio closed the connection".into()));
+    }
+
+    #[tokio::test]
+    async fn tunes_the_slice_it_follows() {
+        let (mut c, radio) = ptt_radio("0|", "S0|interlock state=RECEIVE").await;
+        c.tune(7_074_000, Some("DIGU")).await.unwrap();
+        c.tune(7_010_000, None).await.unwrap();
+        drop(c);
+        let got = radio.await.unwrap();
+        let commands: Vec<&str> = got[5..].iter().map(|l| l.split_once('|').unwrap().1).collect();
+        assert_eq!(commands, ["slice set 0 mode=DIGU", "slice tune 0 7.074000", "slice tune 0 7.010000"]);
     }
 
     /// A fake radio for PTT: AetherSDR's slice transmits and transmit audio
