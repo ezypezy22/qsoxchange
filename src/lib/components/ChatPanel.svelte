@@ -2,6 +2,7 @@
   import { tick, untrack } from "svelte";
   import PopOutButton from "./PopOutButton.svelte";
   import { api, type ChatConfig, type ChatMessage } from "$lib/api";
+  import { ping } from "$lib/ping";
   import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
   import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 
@@ -86,9 +87,10 @@
     watch.observe(panel);
     return () => watch.disconnect();
   });
-  /** One notification at a time for a burst of messages. */
+  /** One notification, and one ping, at a time for a burst of messages. */
   const NOTIFY_GAP_MS = 3000;
   let notifiedAt = 0;
+  let pingedAt = 0;
   let allowed: boolean | null = null;
 
   // Pop-ups: a message that comes in while you're in QSOXchange but not looking at it shows for a few
@@ -143,6 +145,10 @@
     const front = document.hasFocus();
     if (front && inSight && msg.room === room) return;
     if (front && popupsOn && !popups.some((p) => p.id === msg.id)) popUp(msg);
+    if (!front && config.ping !== false && Date.now() - pingedAt >= NOTIFY_GAP_MS) {
+      pingedAt = Date.now();
+      ping();
+    }
     if (config.notify === false) return;
     if (!front) getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});
     if (Date.now() - notifiedAt < NOTIFY_GAP_MS) return;

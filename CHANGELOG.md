@@ -12,6 +12,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ### Added
 
 - **Awards by year and by continent.** Two new choices beside the Awards filters: **All years** or one year, and **All continents** or one (North America, Europe, Oceania and so on). The counts, the bars down the left, the grid and the claim list then count only the contacts made in that year, or with stations on that continent, and the line above the grid says so ("with Europe, in 2025"). The DX Marathon's year is chosen there too.
+- **A soft ping for chat.** A message from someone else that comes in while you're in another program plays a short, quiet two-note ping (once for a burst of messages). It's on to start with; turn it off, or hear it with **Test**, under Settings › Chat.
 - **Tooltips in Settings › Integrations.** Pointing at a box, tick or button on the QRZ.com, Club Log, LoTW and eQSL pages (and at those four tabs) says what it's for and where to find what it asks for.
 
 ### Changed

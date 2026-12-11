@@ -28,6 +28,7 @@
 <script lang="ts">
   import { autoFetch, setAutoFetch } from "$lib/autofetch.svelte";
   import { onMount } from "svelte";
+  import { ping } from "$lib/ping";
   import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -979,6 +980,13 @@
       <input type="checkbox" bind:checked={chat.notify} />
       Notify me of a message when QSOXchange isn't in front, the chat is out of sight, or it's in another room
     </label>
+    <div class="row">
+      <label class="check" title="A short, quiet two-note sound when someone else's message comes in and you're in another program">
+        <input type="checkbox" bind:checked={chat.ping} />
+        Play a soft ping for a message when QSOXchange isn't in front
+      </label>
+      <button onclick={ping} title="Play the ping">Test</button>
+    </div>
     <label>
       Server
       <input class="mono" bind:value={chat.server} placeholder="Blank for the QSOXchange chat server" autocomplete="off" spellcheck="false" />

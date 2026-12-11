@@ -818,6 +818,8 @@ export interface ChatConfig {
   server: string;
   /** A notification of a message from someone else, when it may not have been seen. */
   notify: boolean;
+  /** A soft ping for a message from someone else while QSOXchange isn't in front. */
+  ping: boolean;
 }
 
 /** A message on the chat server. */
