@@ -20,6 +20,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 - **A contact's CQ and ITU zones come from its call**, not its country as a whole: a VK6 station is in CQ zone 29, where every VK contact used to be zone 30. A zone the contact carries itself (from an imported ADIF file) comes first.
 
+- **The VK5GR cluster** (gate.vk5gr.id.au, port 7300) is in the list of DX clusters to choose from in Settings › DX cluster, as well as the HRD cluster.
 - **The view is chosen from a View ▾ menu** in the title bar, instead of the Min, Std and Adv buttons, to save room: Minimal, Standard or Advanced, and **Reset panel layout** for the view you're in. In a narrow window it goes into More ▾ as View ▸.
 
 ## [26.12.22] - 2026-12-08

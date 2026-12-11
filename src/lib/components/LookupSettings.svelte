@@ -94,7 +94,10 @@
   let wsjtxStatus = $state<WsjtxStatus | null>(null);
 
   /** Clusters everyone can choose from; the operator adds their own (kept in `cluster.nodes`). */
-  const KNOWN_CLUSTERS: { node: string; name: string }[] = [{ node: "hrd.wa9pie.net:8000", name: "HRD cluster (WA9PIE)" }];
+  const KNOWN_CLUSTERS: { node: string; name: string }[] = [
+    { node: "hrd.wa9pie.net:8000", name: "HRD cluster (WA9PIE)" },
+    { node: "gate.vk5gr.id.au:7300", name: "VK5GR cluster (Australia)" },
+  ];
   const ADD_CLUSTER = "+add";
   /** The cluster chosen, as "host:port". */
   let clusterNode = $derived(`${cluster.host.trim()}:${cluster.port}`);
