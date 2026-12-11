@@ -169,7 +169,7 @@
 
   let entry: EntryLine | undefined = $state();
   /** The title bar's drop-downs: which is open, and where it hangs (under its button). */
-  let menuOpen = $state<"log" | "share" | "more" | null>(null);
+  let menuOpen = $state<"log" | "share" | "view" | "more" | null>(null);
   let menuAt = $state({ x: 0, y: 0 });
 
   // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
@@ -237,7 +237,7 @@
     tick().then(fitNav);
   });
 
-  function toggleMenu(which: "log" | "share" | "more", e: MouseEvent) {
+  function toggleMenu(which: "log" | "share" | "view" | "more", e: MouseEvent) {
     if (menuOpen === which) {
       menuOpen = null;
       return;
@@ -1563,6 +1563,7 @@
   /** How many tiles the side column is showing: in Minimal, none means no column at all. */
   let sideShown = $state(1);
   let noSide = $derived(viewMode.mode === "minimal" && sideShown === 0);
+  let currentView = $derived(VIEW_MODES.find((m) => m.id === viewMode.mode)!);
 
   /** Both columns back in their first order, the side panel its first width, and this view's panels its preset. */
   function resetLayout() {
@@ -1574,7 +1575,7 @@
     leftOrder = [...LEFT_DEFAULT];
     sideWidth = SIDE_MIN;
     tilesKey++;
-    say(`Panels back where they started (the ${VIEW_MODES.find((m) => m.id === viewMode.mode)!.name} view)`);
+    say(`Panels back where they started (the ${currentView.name} view)`);
   }
   /** The radio's frequency as the entry line follows it, for the spectrum. */
   let entryFreq = $state<number | null>(null);
@@ -1663,17 +1664,7 @@
         >Keyer…</button
       >
       <button data-tuck="about" onclick={() => (aboutDialog = true)}>About</button>
-      <div class="views" data-tuck="views" role="radiogroup" aria-label="View">
-        {#each VIEW_MODES as m (m.id)}
-          <button
-            role="radio"
-            aria-checked={viewMode.mode === m.id}
-            class:on={viewMode.mode === m.id}
-            onclick={() => setViewMode(m.id)}
-            title={m.title}>{m.short}</button
-          >
-        {/each}
-      </div>
+      <button data-tuck="views" class="menubtn" class:open={menuOpen === "view"} onclick={(e) => toggleMenu("view", e)} aria-haspopup="menu" aria-expanded={menuOpen === "view"} title="How much is on screen: Minimal, Standard or Advanced (now {currentView.name})">View ▾</button>
       <button data-tuck="mission" onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission control</button>
       <button
         class="menubtn more"
@@ -2243,14 +2234,7 @@
       {#if tucked.includes("keyer")}<button role="menuitem" onclick={() => menuDo(() => (keyerDialog = true))} disabled={!settings}>Keyer…</button>{/if}
       {#if tucked.includes("about")}<button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))}>About</button>{/if}
       {#if tucked.includes("mission")}<button role="menuitem" onclick={() => menuDo(openMission)} disabled={!view}>Mission control</button>{/if}
-      {#if tucked.includes("views")}
-        <hr />
-        {#each VIEW_MODES as m (m.id)}
-          <button role="menuitemradio" aria-checked={viewMode.mode === m.id} onclick={() => menuDo(() => setViewMode(m.id))} title={m.title}>
-            {viewMode.mode === m.id ? "● " : "○ "}{m.name} view
-          </button>
-        {/each}
-      {/if}
+      {#if tucked.includes("views")}<button role="menuitem" onclick={() => (menuOpen = "view")}>View ▸</button>{/if}
       {#if narrowTitle}
         <hr />
         <label class="menuhue" title="Accent colour: drag to choose, double-click to go back to amber">
@@ -2268,6 +2252,14 @@
           </span>
         </label>
       {/if}
+    {:else if menuOpen === "view"}
+      {#each VIEW_MODES as m (m.id)}
+        <button role="menuitemradio" aria-checked={viewMode.mode === m.id} onclick={() => menuDo(() => setViewMode(m.id))} title={m.title}>
+          {viewMode.mode === m.id ? "● " : "○ "}{m.name}
+        </button>
+      {/each}
+      <hr />
+      <button role="menuitem" onclick={() => menuDo(resetLayout)} title="Both columns back in their first order, the side panel its first width, and this view's panels as it started">Reset panel layout</button>
     {:else if menuOpen === "log"}
       <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
       <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>
@@ -2638,29 +2630,6 @@
     flex: 1 1 0;
     align-self: stretch;
     min-width: 0;
-  }
-  /* Minimal, Standard, Advanced: one segmented switch. */
-  .views {
-    flex: none;
-    display: flex;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-  .views button {
-    font-size: 0.78rem;
-    padding: 3px 8px;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-  }
-  .views button + button {
-    border-left: 1px solid var(--border);
-  }
-  .views button.on {
-    background: var(--accent);
-    color: var(--primary-fg);
-    font-weight: 600;
   }
   .splitter.gone {
     display: none;

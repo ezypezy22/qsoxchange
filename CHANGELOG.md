@@ -9,6 +9,10 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Changed
+
+- **The view is chosen from a View ▾ menu** in the title bar, instead of the Min, Std and Adv buttons, to save room: Minimal, Standard or Advanced, and **Reset panel layout** for the view you're in. In a narrow window it goes into More ▾ as View ▸.
+
 ## [26.12.22] - 2026-12-08
 
 ### Added

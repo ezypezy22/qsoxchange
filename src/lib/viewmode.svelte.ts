@@ -4,10 +4,10 @@
 
 export type ViewMode = "minimal" | "standard" | "advanced";
 
-export const VIEW_MODES: { id: ViewMode; name: string; short: string; title: string }[] = [
-  { id: "minimal", name: "Minimal", short: "Min", title: "Minimal: the entry line and the log (and the score in a contest)" },
-  { id: "standard", name: "Standard", short: "Std", title: "Standard: plus DXCC, By band, the DX cluster and the world map" },
-  { id: "advanced", name: "Advanced", short: "Adv", title: "Advanced: every panel, and the band spectrum" },
+export const VIEW_MODES: { id: ViewMode; name: string; title: string }[] = [
+  { id: "minimal", name: "Minimal", title: "Minimal: the entry line and the log (and the score in a contest)" },
+  { id: "standard", name: "Standard", title: "Standard: plus DXCC, By band, the DX cluster and the world map" },
+  { id: "advanced", name: "Advanced", title: "Advanced: every panel, and the band spectrum" },
 ];
 
 const VIEW_KEY = "qsoxchange.view";
