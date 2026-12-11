@@ -4,6 +4,8 @@
   import { api, type ChatConfig, type ChatMessage } from "$lib/api";
   import { ping } from "$lib/ping";
   import { EMOJI, withEmoji } from "$lib/emoji";
+  import { listen } from "@tauri-apps/api/event";
+  import { CHAT_POST_EVENT, type ChatPost } from "$lib/chatpost";
   import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
   import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 
@@ -364,6 +366,32 @@
     draft = "";
   }
 
+  /** Why a spot posted from elsewhere couldn't be sent, shown for a few seconds. */
+  let postNote = $state("");
+  let postNoteTimer: ReturnType<typeof setTimeout> | undefined;
+  function notePost(text: string) {
+    postNote = text;
+    clearTimeout(postNoteTimer);
+    postNoteTimer = setTimeout(() => (postNote = ""), 6000);
+  }
+
+  // A spot right-clicked anywhere (the DX cluster, the band spectrum, another window): sent to its room, which opens.
+  $effect(() => {
+    const unlisten = listen<ChatPost>(CHAT_POST_EVENT, (e) => {
+      if (socket?.readyState !== WebSocket.OPEN || status !== "on") {
+        notePost("Not connected to the chat: the spot wasn't posted");
+        return;
+      }
+      const to = rooms.some((r) => r.id === e.payload.room) ? e.payload.room : room;
+      socket.send(JSON.stringify({ type: "say", room: to, text: e.payload.text }));
+      pick(to);
+    });
+    return () => {
+      clearTimeout(postNoteTimer);
+      unlisten.then((f) => f());
+    };
+  });
+
   let shown = $derived(messages.filter((m) => m.room === room));
   const hm = (t: number) => new Date(t).toISOString().slice(11, 16);
 </script>
@@ -410,6 +438,7 @@
   {:else if status !== "on"}
     <p class="muted" class:bad={status === "error"}>{error || "Connecting…"}</p>
   {/if}
+  {#if postNote}<p class="postnote">{postNote}</p>{/if}
 
   {#if adminOpen && isAdmin && status === "on"}
     <div class="admin">
@@ -680,6 +709,11 @@
   }
   form button {
     font-size: 0.8rem;
+  }
+  .postnote {
+    margin: 0;
+    font-size: 0.78rem;
+    color: var(--bad);
   }
   form .emoji {
     padding: 2px 6px;

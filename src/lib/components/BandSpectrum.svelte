@@ -4,6 +4,7 @@
   import { PLANS, type Segment } from "$lib/bandplan";
   import { theme as appTheme } from "$lib/theme.svelte";
   import SpotMenu from "./SpotMenu.svelte";
+  import { postSpot } from "$lib/chatpost";
 
   let {
     band,
@@ -14,6 +15,7 @@
     selected = "",
     onclear,
     onlookup,
+    chatOn = false,
   }: {
     band: string;
     /** The radio's frequency, when it's connected. */
@@ -29,6 +31,8 @@
     onclear?: () => void;
     /** Look a station up: its details and where it is from you. */
     onlookup?: (spot: Spot) => void;
+    /** The chat is on: spots can be posted in it. */
+    chatOn?: boolean;
   } = $props();
 
   /** The right-click menu: which station, and where. */
@@ -956,7 +960,7 @@
     ></div>
   </div>
 {#if menu && onlookup}
-  <SpotMenu spot={menu.spot} x={menu.x} y={menu.y} {onlookup} onwork={onspot} onclose={() => (menu = null)} />
+  <SpotMenu spot={menu.spot} x={menu.x} y={menu.y} {onlookup} onwork={onspot} onchat={chatOn ? postSpot : undefined} onclose={() => (menu = null)} />
 {/if}
 {/if}
 

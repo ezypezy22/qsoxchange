@@ -1,6 +1,7 @@
 <script lang="ts">
   import PopOutButton from "./PopOutButton.svelte";
   import SpotMenu from "./SpotMenu.svelte";
+  import { postSpot } from "$lib/chatpost";
   import { isMyCall } from "$lib/contestinfo";
   import { api, errorText, hhmm, type ClusterStatus, type QsoRow, type Spot } from "$lib/api";
   import { logIndex } from "$lib/logindex";
@@ -16,6 +17,7 @@
     myCall = "",
     alertSpotted = true,
     onpopout,
+    chatOn = false,
   }: {
     /** Recent spots, oldest first. */
     spots: Spot[];
@@ -34,6 +36,8 @@
     alertSpotted?: boolean;
     /** Pop this panel out into its own window; none when it already is. */
     onpopout?: () => void;
+    /** The chat is on: spots can be posted in it. */
+    chatOn?: boolean;
   } = $props();
 
   const MAX_SHOWN = 100;
@@ -284,6 +288,7 @@
     y={menu.y}
     {onlookup}
     onwork={onspot}
+    onchat={chatOn ? postSpot : undefined}
     onclose={() => (menu = null)}
   />
 {/if}

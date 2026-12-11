@@ -1842,6 +1842,7 @@
                     selected={typedCall}
                     onclear={() => entry?.clear()}
                     onlookup={(s) => (lookupSpot = s)}
+                    chatOn={!!settings?.chat.enabled}
                   />
                 </div>
               {:else if b === "entry"}

@@ -515,6 +515,7 @@
       {alertSpotted}
       myCall={stationCall}
       onpopout={pop("cluster")}
+      chatOn={!!chat?.enabled}
     />
   {:else if id === "dxped"}
     <DxpeditionPanel {spots} qsos={view.qsos} {onspot} onpopout={pop("dxped")} />

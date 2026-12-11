@@ -8,6 +8,7 @@
     y,
     onlookup,
     onwork,
+    onchat,
     onclose,
   }: {
     spot: Spot;
@@ -16,13 +17,15 @@
     y: number;
     onlookup: (spot: Spot) => void;
     onwork: (spot: Spot) => void;
+    /** Post the spot in the chat; none when the chat is off. */
+    onchat?: (spot: Spot) => void;
     onclose: () => void;
   } = $props();
 
   let el = $state<HTMLElement>();
   // Kept inside the window, whichever edge it was clicked near.
   let left = $derived(Math.max(4, Math.min(x, (typeof window === "undefined" ? x : window.innerWidth) - 210)));
-  let top = $derived(Math.max(4, Math.min(y, (typeof window === "undefined" ? y : window.innerHeight) - 90)));
+  let top = $derived(Math.max(4, Math.min(y, (typeof window === "undefined" ? y : window.innerHeight) - 120)));
 
   $effect(() => {
     el?.querySelector<HTMLElement>("button")?.focus();
@@ -60,6 +63,16 @@
       onwork(s);
     }}>Work {spot.call}</button
   >
+  {#if onchat}
+    <button
+      role="menuitem"
+      onclick={() => {
+        const s = spot;
+        onclose();
+        onchat(s);
+      }}>Post {spot.call} in chat</button
+    >
+  {/if}
   {#if rotator.status.set_up}
     <button
       role="menuitem"

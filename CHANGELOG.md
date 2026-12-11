@@ -12,6 +12,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ### Added
 
 - **Emoji in the chat.** A 🙂 button beside Send opens a picker of emoji to put in a message, and typed emoticons such as `:)`, `:D`, `;)`, `:(` and `<3` show as emoji, in messages, pop-ups and notifications.
+- **Post a spot in the chat.** Right-click a spot in the DX cluster or on the band spectrum and choose **Post … in chat**: it goes to the chat's DX room as "VK9XX 14025.0 Norfolk Island · CW up 2 (VK2YI 07:12Z)", and the chat opens that room. Shown when the chat is on; from a popped-out DX cluster or chat window too.
 - **The chat opens in its own window** when QSOXchange starts, at a comfortable 440 × 620; turn it off under Settings › Chat. A chat window left stretched taller than most of the screen opens at that size again.
 
 ### Changed
