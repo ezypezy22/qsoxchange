@@ -1,5 +1,6 @@
-// New versions of QSOXchange: looked for at startup (unless turned off in Settings) and from
-// About, downloaded and installed on request, then the app restarts into the new version.
+// New versions of QSOXchange: looked for at startup and every few hours (unless turned off in Settings),
+// and from About. Update shows the new version's notes first; Update now downloads and installs it, then
+// the app restarts into the new version.
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { errorText } from "$lib/api";
@@ -14,7 +15,14 @@ export const updates = $state<{
   /** What the last check or install said, for the About window. */
   message: string;
   error: boolean;
-}>({ available: null, checking: false, installing: false, progress: null, message: "", error: false });
+  /** The new version's notes are showing, before it's installed. */
+  reviewing: boolean;
+}>({ available: null, checking: false, installing: false, progress: null, message: "", error: false, reviewing: false });
+
+/** Show the new version's release notes, with Update now and Not now. */
+export function reviewUpdate() {
+  if (updates.available && !updates.installing) updates.reviewing = true;
+}
 
 /** Look for a newer version. `quiet` (at startup) says nothing unless one is found. */
 export async function checkForUpdate(quiet: boolean): Promise<Update | null> {
@@ -44,6 +52,7 @@ export async function checkForUpdate(quiet: boolean): Promise<Update | null> {
 export async function installUpdate(): Promise<void> {
   const update = updates.available;
   if (!update || updates.installing) return;
+  updates.reviewing = false;
   updates.installing = true;
   updates.progress = null;
   updates.message = `Downloading QSOXchange ${update.version}…`;

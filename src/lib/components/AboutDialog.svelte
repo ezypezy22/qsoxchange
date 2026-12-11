@@ -2,7 +2,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Brand from "./Brand.svelte";
   import Modal from "./Modal.svelte";
-  import { checkForUpdate, installUpdate, updates } from "$lib/updates.svelte";
+  import { checkForUpdate, reviewUpdate, updates } from "$lib/updates.svelte";
   import { save } from "@tauri-apps/plugin-dialog";
   import { api, errorText } from "$lib/api";
 
@@ -88,8 +88,15 @@
     <p>A contest and DX logger for amateur radio.</p>
     <div class="updates">
       {#if updates.available}
-        <button class="primary" onclick={installUpdate} disabled={updates.installing}>
-          {updates.installing ? "Updating…" : `Install ${updates.available.version} and restart`}
+        <button
+          class="primary"
+          onclick={() => {
+            onclose();
+            reviewUpdate();
+          }}
+          disabled={updates.installing}
+        >
+          {updates.installing ? "Updating…" : `What's new in ${updates.available.version}…`}
         </button>
       {:else}
         <button onclick={() => checkForUpdate(false)} disabled={updates.checking}>

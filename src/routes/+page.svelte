@@ -110,7 +110,8 @@
   import { handlers as remoteHandlers, leave as leaveRemote, remote } from "$lib/remote.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { spotAllowed } from "$lib/spotfilter";
-  import { checkForUpdate, installUpdate, updates } from "$lib/updates.svelte";
+  import { checkForUpdate, reviewUpdate, updates } from "$lib/updates.svelte";
+  import ReleaseNotesDialog from "$lib/components/ReleaseNotesDialog.svelte";
 
   /** The operator's database and the logs in it: the start screen and the chooser show these. */
   let database = $state<DatabaseState | null>(null);
@@ -281,6 +282,14 @@
   /** Spot a contact from the log: the spot box, with its call, frequency and mode, for a comment before it goes. */
   function spotFromLog(row: QsoRow) {
     spotBox = { call: row.call, freq: row.freq_khz ?? null, comment: row.mode, quick: true, worked: row.time };
+  }
+
+  const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
+  /** Look for a new version quietly; one not seen before is mentioned, beside the Update button. */
+  async function lookForUpdate() {
+    const before = updates.available?.version;
+    const found = await checkForUpdate(true);
+    if (found && found.version !== before) say(`QSOXchange ${found.version} is out: Update shows what's new`);
   }
 
   function say(text: string, isError = false) {
@@ -731,7 +740,9 @@
       const recent = Date.now() - DXPED_SHOW_MS;
       for (const s of spots) if (s.dxpedition && new Date(s.time).getTime() >= recent) alertDxpedition(s);
       // A little after starting, so it doesn't hold anything up.
-      if (settings?.check_updates) setTimeout(() => checkForUpdate(true), 8000);
+      if (settings?.check_updates) setTimeout(lookForUpdate, 8000);
+      // And again every few hours, for a QSOXchange left running for days.
+      setInterval(() => settings?.check_updates && lookForUpdate(), UPDATE_EVERY_MS);
     })();
     return () => {
       unlisten.then((f) => f());
@@ -1728,9 +1739,9 @@
       {#if updates.available}
         <button
           class="update"
-          onclick={installUpdate}
+          onclick={reviewUpdate}
           disabled={updates.installing}
-          title="Download QSOXchange {updates.available.version}, install it and restart"
+          title="See what's new in QSOXchange {updates.available.version}, then install it and restart"
           >{updates.installing
             ? `Updating${updates.progress != null ? ` ${Math.round(updates.progress * 100)}%` : "…"}`
             : `Update to ${updates.available.version}`}</button
@@ -2209,6 +2220,10 @@
       refocus();
     }}
   />
+{/if}
+
+{#if updates.reviewing}
+  <ReleaseNotesDialog />
 {/if}
 
 {#if antennaDialog && settings}
