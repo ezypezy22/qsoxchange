@@ -1,7 +1,7 @@
 # Awards, and operators with more than one callsign
 
 A plan for an awards section like DXKeeper's Check Progress, and for logging under more than one of your own callsigns.
-Phase 1 of the awards is built; the rest is still a plan.
+Phase 1 of the awards is built, with WAS, IOTA and the DX Marathon from phase 2; the rest is still a plan.
 
 ## Awards
 
@@ -13,9 +13,12 @@ counts, and for the award chosen, its progress by mode and band, and a claim lis
 | Award | Sponsor | Counts | From |
 | --- | --- | --- | --- |
 | DXCC | ARRL | current DXCC entities; 100, then 150, 200, 250, 275, 300 and up by 5, Honor Roll, #1 Honor Roll | the contact's DXCC number |
-| Worked All Zones | CQ | the 40 CQ zones | the contact's own `CQZ` if it has one, otherwise its call's prefix in the country file (VK6 is zone 29) |
+| CQ WAZ | CQ | the 40 CQ zones | the contact's own `CQZ` if it has one, otherwise its call's prefix in the country file (VK6 is zone 29) |
 | Worked All Continents | IARU | NA, SA, EU, AF, AS, OC | the country file |
-| WPX | CQ | prefixes; 400 mixed, 300 for each mode, then by 50 to 1000 and 100 after | the call, as the WPX contest works it out |
+| CQ WPX | CQ | prefixes; 400 mixed, 300 for each mode, then by 50 to 1000 and 100 after | the call, as the WPX contest works it out |
+| Worked All States | ARRL | the 50 states; Alaska and Hawaii by their DXCC entity, Washington DC for Maryland | the contact's `STATE` |
+| IOTA | IOTA | island groups; 100, then by 100 to 700, and 750 (to check); QSL cards to start with | the contact's `IOTA` |
+| DX Marathon | CQ | DXCC entities and CQ zones *worked* in a calendar year, no confirmation needed (Marathon's extra countries beyond DXCC aren't counted yet) | the DXCC number and zone |
 | VUCC | ARRL | 4-character grid squares, on each band from 6 m to 10 GHz | the received locator |
 | Grid squares | (a report) | grid squares on HF, 6 m, 2 m and 70 cm, with no levels | the received locator |
 
@@ -35,16 +38,21 @@ import) over that.
 The levels are from each sponsor's published rules as we understand them. **Check them against the current rules** before anyone
 relies on them for an application.
 
+A contact's state and IOTA reference are kept with its other ADIF fields (`STATE`, `IOTA`): they come in from imports, a
+contact logged with QRZ.com lookups on keeps QRZ.com's state, and the edit window has boxes for both (**Look up on QRZ** fills a
+blank state). An edit only changes them if their boxes were changed.
+
 ### Phase 2: awards that need more about each contact
 
-WAS, USA-CA (US counties), IOTA, WAJA and JCC (Japan), RDA (Russian districts), WAB, SOTA and POTA, and the WIA's awards.
+USA-CA (US counties), WAJA and JCC (Japan), RDA (Russian districts), WAB, SOTA and POTA, and the WIA's awards. (WAS and IOTA,
+first planned here, are built.)
 
 These need the other station's state, county, IOTA reference, SOTA or POTA reference and so on, stored with each contact:
 
 - **Imports** already keep them (`STATE`, `CNTY`, `IOTA`, `SOTA_REF`, `POTA_REF`, …) among a contact's other ADIF fields; the rows
   would need to carry them to the window.
-- **QRZ.com lookups** would fill them in when a contact is logged. QRZ.com's XML gives the state, county, IOTA and zones; we only
-  read the name, city, state and grid today.
+- **QRZ.com lookups** would fill them in when a contact is logged, as the state already is. QRZ.com's XML gives the county, IOTA
+  and zones too; we read only the name, city, state and grid today.
 - **The edit window** would need boxes for them.
 
 Before writing the WIA awards, take their rules from the WIA itself.

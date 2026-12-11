@@ -48,6 +48,7 @@
     type DateRange,
     type LogSetup,
     type LogView,
+    type PlaceEdit,
     type Qso,
     type QsoInput,
     type KeyerConfig,
@@ -1103,9 +1104,9 @@
     }
   }
 
-  async function saveQso(qso: Qso, was: Qso) {
+  async function saveQso(qso: Qso, was: Qso, places?: PlaceEdit) {
     try {
-      const change = await api.updateQso(qso, was);
+      const change = await api.updateQso(qso, was, places);
       if (view) setView(applyChange(view, change), change);
       editRow = null;
       refocus();

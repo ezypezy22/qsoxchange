@@ -12,6 +12,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ### Added
 
 - **Awards.** **Awards** in the title bar (general logs) shows how far along you are with **DXCC**, **Worked All Zones**, **Worked All Continents**, **WPX** and **VUCC**, and a **Grid squares** report, in one window: a card for each with a bar to the next level, then for the one chosen, the confirmed and worked counts by mode (or, for VUCC, by band), every zone, continent, country, prefix or grid square by band (W worked, ✓ confirmed), and filters for what's not confirmed or not worked. Each award counts the confirmations its sponsor accepts (LoTW and QSL cards to start with); tick eQSL or QRZ.com to count those too. The **Claim list** gives the first confirmed contact for each, and how it's confirmed, with **Copy as CSV** for an application. **More DXCC…** opens the DXCC window as before.
+- **Worked All States, IOTA and the DX Marathon** in Awards. WAS counts the 50 states (Alaska and Hawaii by their DXCC entity, Washington DC for Maryland), IOTA counts island groups, and the CQ DX Marathon counts the countries and CQ zones worked in a year you choose, confirmed or not. WAZ and WPX are now called **CQ WAZ** and **CQ WPX**.
+- **State and IOTA in the edit window.** A contact's state or province and its IOTA reference can be typed or corrected there, and **Look up on QRZ** fills a blank state. A contact logged while QRZ.com lookups are on keeps QRZ.com's state. Both are written to ADIF exports, and come in from ADIF imports (DXKeeper writes them).
 
 ### Changed
 

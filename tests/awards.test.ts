@@ -1,7 +1,7 @@
 // The awards engine: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { awardDefs, claims, claimsCsv, gridSquare, progress, tally, unitsOf, type AwardContact, type Source } from "../src/lib/awards.ts";
+import { awardDefs, claims, claimsCsv, gridSquare, progress, tally, unitsOf, wasState, type AwardContact, type Source } from "../src/lib/awards.ts";
 
 const ENTITIES = [
   { dxcc: 150, name: "Australia", prefix: "VK" },
@@ -25,6 +25,8 @@ function qso(call: string, over: Partial<AwardContact> = {}): AwardContact {
     cqz: 0,
     prefix: "",
     grid: "",
+    state: "",
+    iota: "",
     confirmed: [],
     ...over,
   };
@@ -100,4 +102,39 @@ test("a claim list as CSV", () => {
   const csv = claimsCsv(dxcc, claims(dxcc, t, LOTW_CARD));
   assert.equal(csv.split("\n")[0], "Country,Name,Call,Date,Time,Band,Mode,Confirmed by");
   assert.match(csv.split("\n")[1], /^VK,Australia,VK2AA,2026-01-01,\d\d:\d\d,20m,SSB,LoTW \+ QSL card$/);
+});
+
+test("WAS: Alaska and Hawaii by their entity, the rest by the contact's state, DC for Maryland", () => {
+  assert.equal(wasState(qso("KL7AA", { dxcc: 6 })), "AK");
+  assert.equal(wasState(qso("KH6AA", { dxcc: 110 })), "HI");
+  assert.equal(wasState(qso("W1AW", { dxcc: 291, state: "CT" })), "CT");
+  assert.equal(wasState(qso("K3AA", { dxcc: 291, state: "DC" })), "MD");
+  assert.equal(wasState(qso("W1AA", { dxcc: 291 })), null, "no state, no credit");
+  assert.equal(wasState(qso("W1AA", { dxcc: 291, state: "AK" })), null, "Alaska counts by its own entity");
+  assert.equal(wasState(qso("VE3AA", { dxcc: 1, state: "ON" })), null);
+  assert.equal(award("was").units!.length, 50);
+});
+
+test("IOTA counts island groups, confirmed by card to start with", () => {
+  const iota = award("iota");
+  const t = tally(iota, [qso("VK9AA", { iota: "OC-005", confirmed: ["lotw"] }), qso("VK4AA", { iota: "OC-006", confirmed: ["card"] }), qso("VK2AA")], {
+    mode: "all",
+    sources: iota.sources,
+  });
+  assert.deepEqual([...t.keys()].sort(), ["OC-005", "OC-006"]);
+  assert.deepEqual(progress(iota, t, "all"), { worked: 2, confirmed: 1, next: 100, reached: null });
+});
+
+test("DX Marathon: countries and zones worked in one year, no confirmation needed", () => {
+  const m = award("marathon");
+  const contacts = [
+    qso("JA1AA", { dxcc: 339, cqz: 25, time: "2026-03-01T00:00:00Z" }),
+    qso("JA2AA", { dxcc: 339, cqz: 25, time: "2026-04-01T00:00:00Z" }),
+    qso("VK6AA", { dxcc: 150, cqz: 29, time: "2026-05-01T00:00:00Z" }),
+    qso("K1AA", { dxcc: 291, cqz: 5, time: "2025-12-31T23:59:00Z" }),
+  ];
+  const t = tally(m, contacts, { mode: "all", sources: [], year: 2026 });
+  assert.deepEqual([...t.keys()].sort(), ["C150", "C339", "Z25", "Z29"]);
+  assert.deepEqual(progress(m, t, "all"), { worked: 4, confirmed: 4, next: null, reached: null });
+  assert.equal(tally(m, contacts, { mode: "all", sources: [], year: 2025 }).size, 2);
 });

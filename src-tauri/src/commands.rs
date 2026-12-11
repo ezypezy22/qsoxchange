@@ -18,7 +18,7 @@ use crate::settings::Settings;
 use crate::db::{Database, LogInfo, LogStore};
 use crate::{callsign, geo, modes};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -301,6 +301,72 @@ pub struct QsoRow<Q = Qso, R = QsoResult> {
     /// Confirmed in the QRZ Logbook.
     #[serde(skip_serializing_if = "engine::is_false")]
     qrz_confirmed: bool,
+    #[serde(flatten)]
+    places: Places,
+}
+
+/// Where the station was, for awards, as far as the contact says: from an import (DXKeeper and others write these).
+#[derive(Debug, Default, Serialize)]
+struct Places {
+    /// A US state or Canadian province (ADIF STATE).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    state: String,
+    /// An IOTA reference, as OC-001.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    iota: String,
+}
+
+/// The state and IOTA reference typed in the edit window: blank clears one.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PlaceEdit {
+    pub state: String,
+    pub iota: String,
+}
+
+/// Put an edit's state and IOTA reference in a contact's ADIF fields, or say what's wrong with them.
+fn set_places(adif: &mut std::collections::BTreeMap<String, String>, p: &PlaceEdit) -> CmdResult<()> {
+    for (key, typed, value, problem) in [
+        ("STATE", &p.state, state_code(&p.state), "State: type its code, such as CT or NSW"),
+        ("IOTA", &p.iota, iota_ref(&p.iota), "IOTA: type a reference such as OC-001"),
+    ] {
+        if typed.trim().is_empty() {
+            adif.remove(key);
+        } else if value.is_empty() {
+            return Err(problem.into());
+        } else {
+            adif.insert(key.into(), value);
+        }
+    }
+    Ok(())
+}
+
+/// A state or province code (CT, NSW) in capitals, or "" if it isn't one.
+fn state_code(text: &str) -> String {
+    let s = text.trim().to_ascii_uppercase();
+    if (2..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphabetic()) { s } else { String::new() }
+}
+
+fn places(q: &Qso) -> Places {
+    let field = |k: &str| q.details.adif.get(k).map(String::as_str).unwrap_or_default();
+    Places {
+        state: state_code(field("STATE")),
+        iota: iota_ref(field("IOTA")),
+    }
+}
+
+/// An IOTA reference in its usual form, OC-001, from OC-001, OC001 or OC-1; "" if it isn't one.
+fn iota_ref(text: &str) -> String {
+    let t = text.trim().to_ascii_uppercase().replace(['-', ' '], "");
+    if !t.is_ascii() {
+        return String::new();
+    }
+    let (cont, num) = t.split_at(t.len().min(2));
+    let known = ["AF", "AN", "AS", "EU", "NA", "OC", "SA"].contains(&cont);
+    match num.parse::<u16>() {
+        Ok(n) if known && (1..=3).contains(&num.len()) && n >= 1 => format!("{cont}-{n:03}"),
+        _ => String::new(),
+    }
 }
 
 /// What logging a contact changed: in a general log, usually just the new row
@@ -464,6 +530,7 @@ fn general_row(cty: &Cty, q: &Qso, new_dxcc: bool) -> QsoRow {
         qrz_sent: crate::qrz::was_sent(q),
         qrz_confirmed: crate::confirm::qrz_confirmed(q),
         qtc: qtc_view(q),
+        places: places(q),
         qso: q.clone(),
         result: QsoResult::default(),
         new_dxcc,
@@ -514,6 +581,7 @@ fn rows<'a>(log: &'a OpenLog, cty: &Cty, results: &'a [QsoResult]) -> Vec<QsoRow
                 qrz_sent: crate::qrz::was_sent(qso),
                 qrz_confirmed: crate::confirm::qrz_confirmed(qso),
                 qtc: qtc_view(qso),
+                places: places(qso),
                 qso,
                 result,
                 country,
@@ -657,6 +725,12 @@ fn draft_qso(log: &OpenLog, input: &QsoInput) -> Qso {
             name: input.name.trim().to_string(),
             qth: input.qth.trim().to_string(),
             comment: input.comment.trim().to_string(),
+            // From a lookup, not typed: one that isn't a code is left out rather than refusing the contact.
+            adif: [("STATE", state_code(&input.state)), ("IOTA", iota_ref(&input.iota))]
+                .into_iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
             ..Default::default()
         },
     }
@@ -1415,6 +1489,7 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
                 qrz_sent: crate::qrz::was_sent(qso),
                 qrz_confirmed: crate::confirm::qrz_confirmed(qso),
                 qtc: qtc_view(qso),
+                places: places(qso),
                 qso: qso.clone(),
                 result,
                 new_dxcc: false,
@@ -1544,6 +1619,7 @@ pub fn log_qso_inner(
                     qrz_sent: crate::qrz::was_sent(&q),
                     qrz_confirmed: crate::confirm::qrz_confirmed(&q),
                     qtc: qtc_view(&q),
+                    places: places(&q),
                     qso: q,
                     result: QsoResult::default(),
                     country,
@@ -1567,8 +1643,8 @@ pub fn log_qso_inner(
 }
 
 #[tauri::command(async)]
-pub fn update_qso(state: State<AppState>, qso: Qso, was: Option<Qso>) -> CmdResult<Changed> {
-    let change = update_qso_inner(&state, qso, was)?;
+pub fn update_qso(state: State<AppState>, qso: Qso, was: Option<Qso>, places: Option<PlaceEdit>) -> CmdResult<Changed> {
+    let change = update_qso_inner(&state, qso, was, places)?;
     shared::announce_changed(&state, None, &shared::host_name(&state), &change);
     Ok(change)
 }
@@ -1576,7 +1652,7 @@ pub fn update_qso(state: State<AppState>, qso: Qso, was: Option<Qso>) -> CmdResu
 /// Save an edited contact. `was` is the contact as the edit began: a QSL status the edit
 /// left as it was keeps what's stored now, which an upload or a fetch of confirmations
 /// may have changed while the edit was open.
-pub fn update_qso_inner(state: &AppState, qso: Qso, was: Option<Qso>) -> CmdResult<Changed> {
+pub fn update_qso_inner(state: &AppState, qso: Qso, was: Option<Qso>, places: Option<PlaceEdit>) -> CmdResult<Changed> {
     with_log(state, |log| {
         let mut qso = qso;
         qso.call = callsign::normalize(&qso.call);
@@ -1600,6 +1676,9 @@ pub fn update_qso_inner(state: &AppState, qso: Qso, was: Option<Qso>) -> CmdResu
         // The UI isn't sent these, so keep what's stored.
         qso.details.adif = stored.details.adif.clone();
         qso.details.dxcc = stored.details.dxcc;
+        if let Some(p) = &places {
+            set_places(&mut qso.details.adif, p)?;
+        }
         if let Some(was) = &was {
             qso.details.keep_untouched_qsl(&was.details, &stored.details);
         }
@@ -1689,6 +1768,7 @@ fn scored_changes(
             qrz_sent: crate::qrz::was_sent(q),
             qrz_confirmed: crate::confirm::qrz_confirmed(q),
             qtc: qtc_view(q),
+            places: places(q),
             qso: q.clone(),
             result: r.clone(),
             country: None,
@@ -3318,5 +3398,43 @@ mod tests {
         assert_eq!(zones(&qso("VK2ABC", &[("CQZ", "41"), ("ITUZ", "x")])), Some((30, 59)));
         // A call the file places elsewhere keeps the stored country.
         assert_eq!(country_of(&cty, &qso("JA1AA", &[])).map(|c| (c.dxcc, c.cqz)), Some((150, 30)));
+    }
+
+    #[test]
+    fn award_places_come_from_the_contacts_adif_fields() {
+        assert_eq!(iota_ref("oc-001"), "OC-001");
+        assert_eq!(iota_ref("OC001"), "OC-001");
+        assert_eq!(iota_ref("eu-5"), "EU-005");
+        for bad in ["", "XX-001", "OC-0000", "OC-000", "OC", "ÖC-001", "OÜ1"] {
+            assert_eq!(iota_ref(bad), "", "{bad}");
+        }
+        let mut q = general_log(&["W1AW"]).qsos.remove(0);
+        q.details.adif.insert("STATE".into(), " ct ".into());
+        q.details.adif.insert("IOTA".into(), "na-046".into());
+        let p = places(&q);
+        assert_eq!((p.state.as_str(), p.iota.as_str()), ("CT", "NA-046"));
+        q.details.adif.insert("STATE".into(), "Connecticut".into());
+        assert_eq!(places(&q).state, "", "only a code");
+    }
+
+    #[test]
+    fn a_contacts_state_and_iota_from_a_lookup_or_an_edit() {
+        let log = general_log(&["W1AW"]);
+        let draft = |state: &str, iota: &str| {
+            draft_qso(&log, &QsoInput { call: "W1AW".into(), band: "20m".into(), mode: "SSB".into(), state: state.into(), iota: iota.into(), ..Default::default() })
+        };
+        let q = draft("ct", "na-46");
+        assert_eq!((q.details.adif["STATE"].as_str(), q.details.adif["IOTA"].as_str()), ("CT", "NA-046"));
+        // A lookup's odd value is left out, not refused.
+        assert!(draft("Connecticut", "").details.adif.is_empty());
+
+        let mut adif = std::collections::BTreeMap::from([("STATE".to_string(), "CT".to_string()), ("CNTY".to_string(), "CT,HARTFORD".to_string())]);
+        set_places(&mut adif, &PlaceEdit { state: "ma".into(), iota: "oc001".into() }).unwrap();
+        assert_eq!((adif["STATE"].as_str(), adif["IOTA"].as_str(), adif["CNTY"].as_str()), ("MA", "OC-001", "CT,HARTFORD"));
+        set_places(&mut adif, &PlaceEdit::default()).unwrap();
+        assert!(!adif.contains_key("STATE") && !adif.contains_key("IOTA"), "blank clears them");
+        // Typed: a mistake is said, and nothing changes.
+        assert!(set_places(&mut adif, &PlaceEdit { state: "M4".into(), iota: String::new() }).unwrap_err().starts_with("State"));
+        assert!(set_places(&mut adif, &PlaceEdit { state: String::new(), iota: "XX-1".into() }).unwrap_err().starts_with("IOTA"));
     }
 }

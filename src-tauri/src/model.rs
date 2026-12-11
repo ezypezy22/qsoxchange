@@ -176,6 +176,9 @@ pub struct QsoInput {
     pub name: String,
     pub qth: String,
     pub comment: String,
+    /// For awards: the station's state or province and IOTA reference (from a QRZ.com lookup), kept if they're valid.
+    pub state: String,
+    pub iota: String,
     /// Logged while running (calling CQ), not searching and pouncing: it isn't spotted on the
     /// SDR's band display, where it would only pile up on your own frequency.
     pub run: bool,

@@ -83,6 +83,8 @@
   let show = $state<"all" | "needed" | "unconfirmed" | "unworked">("all");
   let search = $state("");
   let tab = $state<"progress" | "claims">("progress");
+  /** The year a yearly award (DX Marathon) counts: this year to start with. */
+  let year = $state(new Date().getUTCFullYear());
 
   function pick(id: string) {
     awardId = id;
@@ -120,12 +122,19 @@
         cqz: r.cqz ?? 0,
         prefix: wpxPrefix(r.call),
         grid: r.rcvd_locator,
+        state: r.state ?? "",
+        iota: r.iota ?? "",
         confirmed: confirmations(r),
       })),
   );
 
+  /** The years in the log, newest first, and this year. */
+  let years = $derived(
+    [...new Set([new Date().getUTCFullYear(), ...contacts.map((c) => Number(c.time.slice(0, 4)))])].sort((a, b) => b - a),
+  );
+
   function busiestBand(d: AwardDef): string {
-    const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d) });
+    const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year });
     let best = d.bands[0];
     let most = -1;
     for (const b of d.bands) {
@@ -142,7 +151,7 @@
   /** Each award's summary for the list down the side: mixed, on its best band for a per-band one. */
   let summaries = $derived(
     defs.map((d) => {
-      const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d) });
+      const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year });
       if (!d.perBand) return { d, p: progress(d, t, "all"), band: "" };
       const best = d.bands
         .map((b) => ({ b, p: progress(d, t, "all", b) }))
@@ -151,9 +160,9 @@
     }),
   );
 
-  let tallies = $derived(def ? tally(def, contacts, { mode, specific, sources }) : new Map());
+  let tallies = $derived(def ? tally(def, contacts, { mode, specific, sources, year }) : new Map());
   let modeTallies = $derived(
-    def?.byMode ? new Map(MODE_KEYS.map((m) => [m.key, progress(def, tally(def, contacts, { mode: m.key, sources }), m.key)])) : new Map(),
+    def?.byMode ? new Map(MODE_KEYS.map((m) => [m.key, progress(def, tally(def, contacts, { mode: m.key, sources, year }), m.key)])) : new Map(),
   );
   let bandProgress = $derived(def ? new Map(def.bands.map((b) => [b, progress(def, tallies, mode, b)])) : new Map());
   let shown = $derived(def ? progress(def, tallies, mode, def.perBand ? band : "") : null);
@@ -176,6 +185,14 @@
     });
   });
 
+  /** The DX Marathon's score: countries and zones worked in the year. */
+  let marathon = $derived.by(() => {
+    if (def?.id !== "marathon") return null;
+    const ids = [...tallies.entries()].filter(([, t]) => cellOf(t, band) > 0).map(([id]) => id);
+    const countries = ids.filter((id) => id.startsWith("C")).length;
+    return { countries, zones: ids.length - countries };
+  });
+
   let claimList = $derived(def ? claims(def, tallies, sources, band) : []);
   let copied = $state("");
   async function copyClaims() {
@@ -189,6 +206,7 @@
 
   const CELL_TEXT = ["", "W", "✓"];
   const CELL_TITLE = ["not worked", "worked, not confirmed", "confirmed"];
+  let cellTitle = $derived(def?.workedOnly ? ["not worked", "worked", "worked"] : CELL_TITLE);
   const short = (b: string) => b.replace(/m$/, "");
   const pct = (n: number, of: number | null) => (of ? Math.min(100, (n / of) * 100) : 0);
   const date = (t: string) => `${t.slice(0, 10)} ${t.slice(11, 16)}`;
@@ -216,7 +234,13 @@
                   <span class="c" style:width="{pct(p.confirmed, of)}%"></span>
                 </span>
               {/if}
-              <span class="nums"><b>{p.confirmed}</b> confirmed · {p.worked} worked{of ? ` · of ${of}` : ""}</span>
+              <span class="nums">
+                {#if d.workedOnly}
+                  <b>{p.worked}</b> in {year}
+                {:else}
+                  <b>{p.confirmed}</b> confirmed · {p.worked} worked{of ? ` · of ${of}` : ""}
+                {/if}
+              </span>
             </button>
           </li>
         {/each}
@@ -264,7 +288,23 @@
           </div>
         {/if}
 
-        {#if shown}
+        {#if def.yearly}
+          <div class="next">
+            <label class="check">
+              Year
+              <select bind:value={year}>
+                {#each years as y (y)}<option value={y}>{y}</option>{/each}
+              </select>
+            </label>
+            {#if marathon}
+              <span>
+                Score <b>{marathon.countries + marathon.zones}</b>: {marathon.countries} countries and {marathon.zones} zones worked{band
+                  ? ` on ${band}`
+                  : ""} in {year}
+              </span>
+            {/if}
+          </div>
+        {:else if shown}
           <div class="next">
             {#if shown.next}
               <div class="bigbar"><div style:width="{pct(shown.confirmed, shown.next)}%"></div></div>
@@ -301,7 +341,7 @@
               {#each def.bands as b (b)}<option value={b}>On {b}</option>{/each}
             </select>
           {/if}
-          <span class="sources" title="The confirmations counted. {def.sponsor === 'Report' ? '' : `${def.sponsor} accepts ${sourceList(def.sources)}.`}">
+          <span class="sources" class:gone={def.workedOnly} title="The confirmations counted. {def.sponsor === 'Report' ? '' : `${def.sponsor} accepts ${sourceList(def.sources)}.`}">
             {#each SOURCES as s (s.id)}
               <label class="check">
                 <input type="checkbox" checked={sources.includes(s.id)} onchange={() => toggleSource(s.id)} />
@@ -313,7 +353,9 @@
 
         <div class="views" role="tablist">
           <button role="tab" aria-selected={tab === "progress"} class:on={tab === "progress"} onclick={() => (tab = "progress")}>Progress</button>
-          <button role="tab" aria-selected={tab === "claims"} class:on={tab === "claims"} onclick={() => (tab = "claims")}>Claim list ({claimList.length})</button>
+          <button role="tab" aria-selected={tab === "claims"} class:on={tab === "claims"} onclick={() => (tab = "claims")}
+            >{def.workedOnly ? "First contacts" : "Claim list"} ({claimList.length})</button
+          >
           {#if tab === "claims"}
             <button class="copy" onclick={copyClaims} disabled={!claimList.length} title="Copy the list as CSV, for a spreadsheet or an award application">Copy as CSV</button>
             {#if copied}<span class="muted small">{copied}</span>{/if}
@@ -347,11 +389,11 @@
                     </td>
                     {#if !def.perBand}
                       {@const a = cellOf(t)}
-                      <td class="cell any c{a}" title="{u.name} on any band: {CELL_TITLE[a]}">{CELL_TEXT[a]}</td>
+                      <td class="cell any c{a}" title="{u.name} on any band: {cellTitle[a]}">{CELL_TEXT[a]}</td>
                     {/if}
                     {#each def.bands as b (b)}
                       {@const c = cellOf(t, b)}
-                      <td class="cell c{c}" class:sel={band === b} title="{u.name} on {b}: {CELL_TITLE[c]}">{CELL_TEXT[c]}</td>
+                      <td class="cell c{c}" class:sel={band === b} title="{u.name} on {b}: {cellTitle[c]}">{CELL_TEXT[c]}</td>
                     {/each}
                   </tr>
                 {:else}
@@ -368,7 +410,7 @@
                   <th>UTC</th>
                   <th>Band</th>
                   <th>Mode</th>
-                  <th>Confirmed by</th>
+                  {#if !def.workedOnly}<th>Confirmed by</th>{/if}
                 </tr>
               </thead>
               <tbody>
@@ -379,7 +421,7 @@
                     <td class="mono">{date(c.contact.time)}</td>
                     <td>{c.contact.band}</td>
                     <td>{c.contact.mode}</td>
-                    <td>{sourceList(c.by)}</td>
+                    {#if !def.workedOnly}<td>{sourceList(c.by)}</td>{/if}
                   </tr>
                 {:else}
                   <tr><td colspan="6" class="muted">Nothing confirmed yet{band ? ` on ${band}` : ""}.</td></tr>
@@ -390,12 +432,22 @@
         </div>
 
         <p class="muted small note">
+          {#if def.workedOnly}
+            From the contacts in this log in {year}: a contact worked counts, confirmed or not. CQ's Marathon counts a few
+            countries beyond DXCC's (see its rules), which aren't counted here.
+          {:else}
           From the contacts in this log. Counted as confirmed: {sources.length ? sourceList(sources) : "nothing (tick a source)"}.
           W is worked, not yet confirmed. The claim list gives the first confirmed contact for each {def.unitName}{band
             ? ` on ${band}`
             : ""}. Check the sponsor's rules before applying.
           {#if def.id === "waz"}CQ zones come from each contact's zone if it has one, otherwise from its call's prefix.{/if}
           {#if def.id === "vucc"}VUCC counts contacts made from within one 200 km circle.{/if}
+          {#if def.id === "was" || def.id === "iota"}
+            The {def.id === "was" ? "state" : "IOTA reference"} comes from the contact's own {def.id === "was" ? "STATE" : "IOTA"}
+            field: from an ADIF import (DXKeeper and other loggers write it){def.id === "was" ? ", or QRZ.com when it's logged" : ""}. Add
+            or correct one in the contact's edit window (double-click it in the log).
+          {/if}
+          {/if}
         </p>
       </section>
     </div>
@@ -548,6 +600,9 @@
     display: flex;
     gap: 8px;
     margin-left: auto;
+  }
+  .gone {
+    display: none !important;
   }
   .check {
     display: flex;

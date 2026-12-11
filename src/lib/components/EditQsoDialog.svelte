@@ -11,6 +11,7 @@
     zoneLabel,
     type ContestDef,
     type Qso,
+    type PlaceEdit,
     type QsoRow,
   } from "$lib/api";
 
@@ -26,8 +27,8 @@
     contest: ContestDef;
     /** Whether QRZ.com lookups are on in Settings. */
     qrzEnabled: boolean;
-    /** The edited contact, and the contact as the edit began. */
-    onsave: (qso: Qso, was: Qso) => void;
+    /** The edited contact, the contact as the edit began, and its state and IOTA reference if they were changed. */
+    onsave: (qso: Qso, was: Qso, places?: PlaceEdit) => void;
     ondelete: (id: number) => void;
     onclose: () => void;
   } = $props();
@@ -59,6 +60,10 @@
     eqsl_sent: r.eqsl_sent,
     eqsl_rcvd: r.eqsl_rcvd,
   });
+  /** For awards: the station's state or province and IOTA reference. Sent only if changed, so a value these boxes
+   * can't show (a state written out in full, from an import) isn't lost by saving something else. */
+  const placesWas: PlaceEdit = { state: r.state ?? "", iota: r.iota ?? "" };
+  let places = $state<PlaceEdit>({ ...placesWas });
   // As the edit began: a QSL status left as it was keeps whatever is stored by the time it's saved.
   const was = $state.snapshot(qso) as Qso;
   let timeText = $state(dateTimeText(r.time));
@@ -77,7 +82,7 @@
   let lookupNote = $state("");
   let lookupBad = $state(false);
 
-  /** Fill this contact's name, QTH and grid from QRZ.com: blanks only, what's already here is kept. */
+  /** Fill this contact's name, QTH, grid and state from QRZ.com: blanks only, what's already here is kept. */
   async function lookup() {
     const call = qso.call.trim();
     if (!call || looking) return;
@@ -107,6 +112,16 @@
           filled.push(label);
         } else if (qso[field].trim().toLowerCase() !== value.toLowerCase()) {
           kept.push(`${label} (QRZ: ${value})`);
+        }
+      }
+      // The state for WAS: a code (CT), only into a blank box.
+      const st = info.state.trim().toUpperCase();
+      if (general && /^[A-Z]{2,3}$/.test(st)) {
+        if (!places.state.trim()) {
+          places.state = st;
+          filled.push("state");
+        } else if (places.state.trim().toUpperCase() !== st) {
+          kept.push(`state (QRZ: ${st})`);
         }
       }
       const said = [filled.length ? `Filled ${filled.join(", ")}.` : "", kept.length ? `Kept yours: ${kept.join(", ")}.` : ""].filter(Boolean);
@@ -154,7 +169,8 @@
     // The box shows minutes: left as it was, the time keeps its seconds. Rounding them away would move the contact,
     // and an online log that matches to the second would take it for another.
     qso.time = timeText.trim() === dateTimeText(r.time) ? r.time : t;
-    onsave($state.snapshot(qso) as Qso, was);
+    const changed = places.state.trim().toUpperCase() !== placesWas.state || places.iota.trim().toUpperCase() !== placesWas.iota;
+    onsave($state.snapshot(qso) as Qso, was, changed ? { state: places.state.trim(), iota: places.iota.trim() } : undefined);
   }
 </script>
 
@@ -168,7 +184,7 @@
       <button
         onclick={lookup}
         disabled={!qrzEnabled || looking || !qso.call.trim()}
-        title={qrzEnabled ? "Fill the blank name, QTH and grid from QRZ.com; what's already here is kept" : "Turn on QRZ.com in Settings first"}
+        title={qrzEnabled ? "Fill the blank name, QTH, grid and state from QRZ.com; what's already here is kept" : "Turn on QRZ.com in Settings first"}
       >
         {looking ? "Looking up…" : "Look up on QRZ"}
       </button>
@@ -212,6 +228,14 @@
       <div class="row">
         <label>Name <input bind:value={qso.name} /></label>
         <label>QTH <input bind:value={qso.qth} /></label>
+      </div>
+      <div class="row">
+        <label title="A US state or Canadian province code (CT, ON), for Worked All States; any other country's code is kept too">
+          State <input class="mono" bind:value={places.state} maxlength="3" placeholder="CT" spellcheck="false" />
+        </label>
+        <label title="The island group's IOTA reference, for the IOTA award">
+          IOTA <input class="mono" bind:value={places.iota} maxlength="7" placeholder="OC-001" spellcheck="false" />
+        </label>
       </div>
       <label>Comment <input bind:value={qso.comment} /></label>
       <h3>QSL</h3>

@@ -245,6 +245,9 @@ export type QsoRow = Qso &
     qrz_confirmed: boolean;
     /** Set for a QTC (WAE), which reports earlier contacts instead of being one. */
     qtc?: QtcView;
+    /** For awards: the station's US state or Canadian province, and IOTA reference, where the contact has them. */
+    state?: string;
+    iota?: string;
   };
 
 /**
@@ -434,6 +437,15 @@ export interface QsoInput {
   comment: string;
   /** Logged while running (the keyer's Run set), not S&P: not spotted on the SDR's band display. */
   run?: boolean;
+  /** For awards: the station's state or province and IOTA reference, from a QRZ.com lookup. */
+  state?: string;
+  iota?: string;
+}
+
+/** A contact's state and IOTA reference as typed in the edit window: blank clears one. */
+export interface PlaceEdit {
+  state: string;
+  iota: string;
 }
 
 /** Whether a country has been worked before (on a band, in a mode class). */
@@ -1103,7 +1115,7 @@ export const api = {
             ? { ...l, rows: l.rows.map(fillRow) }
             : { kind: "view", view: fillView(l.view) },
     ),
-  updateQso: (qso: Qso, was?: Qso) => routed<Changed>("update_qso", { qso, was }).then(fillChanged),
+  updateQso: (qso: Qso, was?: Qso, places?: PlaceEdit) => routed<Changed>("update_qso", { qso, was, places }).then(fillChanged),
   deleteQso: (id: number) => routed<Changed>("delete_qso", { id }).then(fillChanged),
   /** Several contacts at once: the whole log comes back, scored again. */
   deleteQsos: (ids: number[]) => routed<Changed>("delete_qsos", { ids }).then(fillChanged),

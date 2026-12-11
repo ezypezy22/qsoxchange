@@ -225,6 +225,8 @@
       qth: "",
       comment: comment.trim(),
       run: keySet === "run",
+      // For WAS: QRZ.com's state for this call (the lookup is cleared whenever the call changes).
+      state: useKnown ? (qrz?.state ?? "") : "",
     };
   }
 

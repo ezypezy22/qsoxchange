@@ -37,6 +37,10 @@ export interface AwardContact {
   prefix: string;
   /** The station's grid locator as logged, any length. */
   grid: string;
+  /** A US state or Canadian province, as the contact has it (from an import), or "". */
+  state: string;
+  /** An IOTA reference (OC-001), or "". */
+  iota: string;
   /** Who has confirmed it. */
   confirmed: readonly Source[];
 }
@@ -57,8 +61,8 @@ export interface AwardDef {
   /** What a unit is called: "zone", "country". */
   unitName: string;
   unitsName: string;
-  /** What a contact counts for, or null if it doesn't. */
-  unitOf(c: AwardContact): string | null;
+  /** What a contact counts for (one thing or several), or null if it doesn't. */
+  unitOf(c: AwardContact): string | string[] | null;
   /** Every unit there is, where the list is fixed; none where it's open-ended (prefixes, grids). */
   units?: Unit[];
   /** A unit's name where there's no list to look it up in. */
@@ -73,6 +77,10 @@ export interface AwardDef {
   levels(mode: ModeKey, band: string): number[];
   /** The confirmations the sponsor accepts. */
   sources: Source[];
+  /** Counted again each calendar year (DX Marathon). */
+  yearly?: boolean;
+  /** A worked contact counts: no confirmation needed (DX Marathon). */
+  workedOnly?: boolean;
 }
 
 /** 0 not worked, 1 worked, 2 confirmed. */
@@ -94,6 +102,8 @@ export interface TallyOptions {
   /** One mode within the class (FT8), or "" for any. */
   specific?: string;
   sources: readonly Source[];
+  /** For a yearly award: the year counted. */
+  year?: number;
 }
 
 /** Each unit's best, from the contacts that match the mode. Contacts are taken in time order. */
@@ -104,17 +114,21 @@ export function tally(def: AwardDef, contacts: readonly AwardContact[], opts: Ta
   for (const c of sorted) {
     if (opts.mode !== "all" && c.cls !== opts.mode) continue;
     if (opts.specific && c.mode.toUpperCase() !== opts.specific) continue;
-    const id = def.unitOf(c);
-    if (id == null || (valid && !valid.has(id))) continue;
-    const confirmed = c.confirmed.some((s) => opts.sources.includes(s));
+    if (def.yearly && opts.year != null && Number(c.time.slice(0, 4)) !== opts.year) continue;
+    const ids = def.unitOf(c);
+    if (ids == null) continue;
+    const confirmed = def.workedOnly || c.confirmed.some((s) => opts.sources.includes(s));
     const cell: Cell = confirmed ? 2 : 1;
-    let t = out.get(id);
-    if (!t) out.set(id, (t = { any: 0, bands: new Map(), first: c, proof: null, bandProof: new Map() }));
-    if (cell > t.any) t.any = cell;
-    if ((t.bands.get(c.band) ?? 0) < cell) t.bands.set(c.band, cell);
-    if (confirmed) {
-      t.proof ??= c;
-      if (!t.bandProof.has(c.band)) t.bandProof.set(c.band, c);
+    for (const id of typeof ids === "string" ? [ids] : ids) {
+      if (valid && !valid.has(id)) continue;
+      let t = out.get(id);
+      if (!t) out.set(id, (t = { any: 0, bands: new Map(), first: c, proof: null, bandProof: new Map() }));
+      if (cell > t.any) t.any = cell;
+      if ((t.bands.get(c.band) ?? 0) < cell) t.bands.set(c.band, cell);
+      if (confirmed) {
+        t.proof ??= c;
+        if (!t.bandProof.has(c.band)) t.bandProof.set(c.band, c);
+      }
     }
   }
   return out;
@@ -183,6 +197,34 @@ const VUCC_LEVELS: Record<string, [number, number]> = {
   "10G": [10, 5],
 };
 
+/** The 50 states WAS counts. */
+const STATES: [string, string][] = [
+  ["AL", "Alabama"], ["AK", "Alaska"], ["AZ", "Arizona"], ["AR", "Arkansas"], ["CA", "California"], ["CO", "Colorado"],
+  ["CT", "Connecticut"], ["DE", "Delaware"], ["FL", "Florida"], ["GA", "Georgia"], ["HI", "Hawaii"], ["ID", "Idaho"],
+  ["IL", "Illinois"], ["IN", "Indiana"], ["IA", "Iowa"], ["KS", "Kansas"], ["KY", "Kentucky"], ["LA", "Louisiana"],
+  ["ME", "Maine"], ["MD", "Maryland"], ["MA", "Massachusetts"], ["MI", "Michigan"], ["MN", "Minnesota"], ["MS", "Mississippi"],
+  ["MO", "Missouri"], ["MT", "Montana"], ["NE", "Nebraska"], ["NV", "Nevada"], ["NH", "New Hampshire"], ["NJ", "New Jersey"],
+  ["NM", "New Mexico"], ["NY", "New York"], ["NC", "North Carolina"], ["ND", "North Dakota"], ["OH", "Ohio"], ["OK", "Oklahoma"],
+  ["OR", "Oregon"], ["PA", "Pennsylvania"], ["RI", "Rhode Island"], ["SC", "South Carolina"], ["SD", "South Dakota"], ["TN", "Tennessee"],
+  ["TX", "Texas"], ["UT", "Utah"], ["VT", "Vermont"], ["VA", "Virginia"], ["WA", "Washington"], ["WV", "West Virginia"],
+  ["WI", "Wisconsin"], ["WY", "Wyoming"],
+];
+const STATE_CODES = new Set(STATES.map(([c]) => c));
+/** DXCC entities WAS counts: the USA, Alaska and Hawaii. */
+const USA = 291;
+const ALASKA = 6;
+const HAWAII = 110;
+
+/** The state a contact counts for in WAS: Alaska and Hawaii by their DXCC entity, the rest by the contact's state. */
+export function wasState(c: AwardContact): string | null {
+  if (c.dxcc === ALASKA) return "AK";
+  if (c.dxcc === HAWAII) return "HI";
+  if (c.dxcc !== USA) return null;
+  // Washington, DC counts for Maryland.
+  const s = c.state === "DC" ? "MD" : c.state;
+  return STATE_CODES.has(s) && s !== "AK" && s !== "HI" ? s : null;
+}
+
 const CONTINENTS: Unit[] = [
   { id: "NA", name: "North America" },
   { id: "SA", name: "South America" },
@@ -217,7 +259,7 @@ export function awardDefs(entities: readonly { dxcc: number; name: string; prefi
     },
     {
       id: "waz",
-      name: "Worked All Zones",
+      name: "CQ WAZ",
       sponsor: "CQ",
       rulesUrl: "https://cq-amateur-radio.com/cq_awards/cq_waz_awards/index_cq_waz_award.html",
       unitName: "zone",
@@ -245,7 +287,7 @@ export function awardDefs(entities: readonly { dxcc: number; name: string; prefi
     },
     {
       id: "wpx",
-      name: "WPX",
+      name: "CQ WPX",
       sponsor: "CQ",
       rulesUrl: "https://cq-amateur-radio.com/cq_awards/cq_wpx_awards/index_cq_wpx_award.html",
       unitName: "prefix",
@@ -256,6 +298,58 @@ export function awardDefs(entities: readonly { dxcc: number; name: string; prefi
       byMode: true,
       levels: (mode) => steps(mode === "all" ? 400 : 300, [50, 1000], [100, 5000]),
       sources: ["lotw", "card"],
+    },
+    {
+      id: "was",
+      name: "Worked All States",
+      sponsor: "ARRL",
+      rulesUrl: "https://www.arrl.org/was",
+      unitName: "state",
+      unitsName: "states",
+      unitOf: wasState,
+      units: STATES.map(([id, name]) => ({ id, name, tag: id })),
+      bands: [...HF_6, "2m"],
+      byMode: true,
+      levels: () => [50],
+      sources: ["lotw", "card"],
+    },
+    {
+      id: "iota",
+      name: "IOTA",
+      sponsor: "IOTA",
+      rulesUrl: "https://www.iota-world.org/",
+      unitName: "island group",
+      unitsName: "island groups",
+      unitOf: (c) => c.iota || null,
+      nameOf: (id) => id,
+      bands: HF_6,
+      byMode: false,
+      levels: () => [100, 200, 300, 400, 500, 600, 700, 750],
+      sources: ["card"],
+    },
+    {
+      id: "marathon",
+      name: "DX Marathon",
+      sponsor: "CQ",
+      rulesUrl: "https://www.dxmarathon.com/",
+      unitName: "country or zone",
+      unitsName: "countries and zones",
+      unitOf: (c) => {
+        const out: string[] = [];
+        if (c.dxcc != null) out.push(`C${c.dxcc}`);
+        if (c.cqz >= 1 && c.cqz <= 40) out.push(`Z${c.cqz}`);
+        return out;
+      },
+      units: [
+        ...dxccUnits.map((u) => ({ ...u, id: `C${u.id}` })),
+        ...Array.from({ length: 40 }, (_, i) => ({ id: `Z${i + 1}`, name: `CQ zone ${i + 1}`, tag: "Zone" })),
+      ],
+      bands: HF_6,
+      byMode: false,
+      levels: () => [],
+      sources: [],
+      yearly: true,
+      workedOnly: true,
     },
     {
       id: "vucc",

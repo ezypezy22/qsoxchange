@@ -124,6 +124,7 @@ fn perf_big_general_log() {
         qth: String::new(),
         comment: String::new(),
         run: false,
+        ..Default::default()
     };
     let worked = calls[7919 % calls.len()].clone();
     for partial in [&worked[..2], &worked[..worked.len() - 1], worked.as_str()] {
