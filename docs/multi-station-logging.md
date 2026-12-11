@@ -6,7 +6,7 @@ Running QSOXchange on several computers against **one** contest log: a multi-ope
 
 On the computer that will keep the log (the **host**):
 
-1. Open the log, then choose **Share log…**, give it a passphrase of at least four characters, and press **Start sharing**.
+1. Open the log, then choose **Share log…**, give it a passphrase of at least eight characters, and press **Start sharing**.
 2. It shows the address the others type, like `192.168.1.20:7373`. Your computer's firewall may ask whether to let QSOXchange
    accept connections: say yes.
 

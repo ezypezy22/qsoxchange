@@ -9,6 +9,10 @@ OpenVKCL's contests and adds to them on its own release schedule.
 Built with [Tauri 2](https://tauri.app) (Rust backend) and Svelte.
 Changes are listed in [CHANGELOG](CHANGELOG.md).
 
+**How to use it is in the [user guide on the wiki](https://github.com/ezypezy22/qsoxchange/wiki)**:
+installing, logging, DX and contests, radio, keyer and rotator control, and
+keyboard shortcuts.
+
 ## Moving from OpenVKCL
 
 - **Logs:** each operator has one database (a `.qsodb` file, by default
