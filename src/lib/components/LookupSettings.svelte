@@ -524,16 +524,16 @@
     {/if}
     {#if section === "qrz"}
     <h3>QRZ.com</h3>
-    <label class="check">
+    <label class="check" title="Show each station's name, QTH and grid from QRZ.com as you type the call">
       <input type="checkbox" bind:checked={qrz.enabled} />
       Look up each callsign on QRZ.com
     </label>
     <div class="row">
-      <label>Username <input bind:value={qrz.username} autocomplete="off" spellcheck="false" /></label>
-      <label>Password <input type="password" bind:value={qrz.password} autocomplete="off" /></label>
+      <label title="Your QRZ.com login: usually your callsign">Username <input bind:value={qrz.username} autocomplete="off" spellcheck="false" /></label>
+      <label title="Your QRZ.com password, kept in QSOXchange's settings on this computer">Password <input type="password" bind:value={qrz.password} autocomplete="off" /></label>
     </div>
     <div class="row">
-      <button onclick={test} disabled={testBusy || !qrz.username || !qrz.password}>
+      <button onclick={test} disabled={testBusy || !qrz.username || !qrz.password} title="Sign in to QRZ.com with these, and say what your subscription gives">
         {testBusy ? "Checking…" : "Test login"}
       </button>
     </div>
@@ -543,12 +543,12 @@
       Your password is stored in QSOXchange's settings file on this computer.
     </p>
     <div class="row">
-      <label>
+      <label title="From the QRZ Logbook page, under Settings: lets QSOXchange send contacts to your logbook and read its confirmations">
         QRZ Logbook API key
-        <input class="mono" bind:value={qrz.logbook_key} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" />
+        <input class="mono" type="password" bind:value={qrz.logbook_key} autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" />
       </label>
     </div>
-    <label class="check">
+    <label class="check" title={qrz.logbook_key.trim() ? "Upload each contact to your QRZ Logbook the moment it's logged" : "Add the QRZ Logbook API key first"}>
       <input type="checkbox" bind:checked={qrz.realtime} disabled={!qrz.logbook_key.trim()} />
       Send each contact to the QRZ Logbook as it's logged
     </label>
@@ -589,7 +589,7 @@
     {/if}
     {#if section === "clublog"}
     <h3>Club Log</h3>
-    <label>
+    <label title="A token you make on clublog.org under Settings › API; it starts with cl_">
       API token
       <input
         class="mono"
@@ -601,7 +601,7 @@
       />
     </label>
     <div class="row">
-      <label>
+      <label title="Which of your Club Log callsigns this log goes to; blank uses the station callsign">
         Callsign of your log on Club Log
         <input
           class="mono"
@@ -620,7 +620,7 @@
         {syncBusy === "clublog-test" ? "Checking…" : "Test token"}
       </button>
     </div>
-    <label class="check">
+    <label class="check" title="Upload each contact to Club Log the moment it's logged">
       <input type="checkbox" bind:checked={clublog.realtime} />
       Send each contact to Club Log as it's logged
     </label>
@@ -669,22 +669,22 @@
     <h3>Logbook of The World</h3>
     <h4>Upload (push)</h4>
     <div class="row">
-      <label class="grow">
+      <label class="grow" title="The Station Location you made in TQSL for this callsign, named exactly as it is there">
         TQSL Station Location
         <input bind:value={lotw.station_location} placeholder="As named in TQSL, e.g. Home" autocomplete="off" spellcheck="false" />
       </label>
     </div>
     <div class="row">
-      <label class="grow">
+      <label class="grow" title="Where ARRL's TQSL program is; leave blank to find it where it's normally installed">
         TQSL program
         <input bind:value={lotw.tqsl_path} placeholder={tqslFound ?? "Found by itself where it's installed"} autocomplete="off" spellcheck="false" />
       </label>
-      <button onclick={chooseTqsl}>Choose…</button>
+      <button onclick={chooseTqsl} title="Pick the TQSL program yourself">Choose…</button>
     </div>
     <p class="status" class:ok={!!tqslFound} class:bad={tqslFound === null}>
       {tqslFound ? `TQSL: ${tqslFound}` : tqslFound === null ? "TQSL isn't installed here (or isn't where it says above)" : ""}
     </p>
-    <label class="check">
+    <label class="check" title={lotw.station_location.trim() ? "Sign each contact with TQSL and upload it to LoTW the moment it's logged" : "Type the TQSL Station Location first"}>
       <input type="checkbox" bind:checked={lotw.realtime} disabled={!lotw.station_location.trim()} />
       Sign and upload each contact to LoTW as it's logged (TQSL runs in the background; its certificate mustn't need a password)
     </label>
@@ -706,7 +706,7 @@
 
     <h4>Confirmations (pull)</h4>
     <div class="row">
-      <label>
+      <label title="The callsign you sign in to the LoTW website with; blank uses the station callsign">
         LoTW callsign
         <input
           class="mono"
@@ -717,7 +717,7 @@
           spellcheck="false"
         />
       </label>
-      <label>
+      <label title="Your LoTW website password (not the certificate's), kept in QSOXchange's settings on this computer">
         LoTW password
         <input type="password" bind:value={lotw.password} autocomplete="off" />
       </label>
@@ -750,7 +750,7 @@
     {#if section === "eqsl"}
     <h3>eQSL</h3>
     <div class="row">
-      <label>
+      <label title="The username you sign in to eqsl.cc with: usually your callsign">
         eQSL username
         <input
           class="mono"
@@ -761,7 +761,7 @@
           spellcheck="false"
         />
       </label>
-      <label>
+      <label title="Your eqsl.cc password, kept in QSOXchange's settings on this computer">
         eQSL password
         <input type="password" bind:value={eqsl.password} autocomplete="off" />
       </label>
@@ -779,7 +779,7 @@
     </div>
     {#if syncMessage["eqsl-test"]?.text}<p class="status" class:bad={syncMessage["eqsl-test"].bad} class:ok={!syncMessage["eqsl-test"].bad}>{syncMessage["eqsl-test"].text}</p>{/if}
     <h4>Upload (push)</h4>
-    <label class="check">
+    <label class="check" title={eqsl.username.trim() && eqsl.password ? "Upload each contact to eQSL the moment it's logged" : "Add your eQSL username and password first"}>
       <input type="checkbox" bind:checked={eqsl.realtime} disabled={!eqsl.username.trim() || !eqsl.password} />
       Send each contact to eQSL as it's logged
     </label>

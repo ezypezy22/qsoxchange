@@ -102,8 +102,10 @@ export interface TallyOptions {
   /** One mode within the class (FT8), or "" for any. */
   specific?: string;
   sources: readonly Source[];
-  /** For a yearly award: the year counted. */
-  year?: number;
+  /** Only the contacts made in this year (for a yearly award, the year counted), or every year when left out. */
+  year?: number | null;
+  /** Only the contacts with stations on this continent (NA, EU…), or every continent with "". */
+  cont?: string;
 }
 
 /** Each unit's best, from the contacts that match the mode. Contacts are taken in time order. */
@@ -114,7 +116,8 @@ export function tally(def: AwardDef, contacts: readonly AwardContact[], opts: Ta
   for (const c of sorted) {
     if (opts.mode !== "all" && c.cls !== opts.mode) continue;
     if (opts.specific && c.mode.toUpperCase() !== opts.specific) continue;
-    if (def.yearly && opts.year != null && Number(c.time.slice(0, 4)) !== opts.year) continue;
+    if (opts.year != null && Number(c.time.slice(0, 4)) !== opts.year) continue;
+    if (opts.cont && c.cont !== opts.cont) continue;
     const ids = def.unitOf(c);
     if (ids == null) continue;
     const confirmed = def.workedOnly || c.confirmed.some((s) => opts.sources.includes(s));
@@ -225,7 +228,7 @@ export function wasState(c: AwardContact): string | null {
   return STATE_CODES.has(s) && s !== "AK" && s !== "HI" ? s : null;
 }
 
-const CONTINENTS: Unit[] = [
+export const CONTINENTS: Unit[] = [
   { id: "NA", name: "North America" },
   { id: "SA", name: "South America" },
   { id: "EU", name: "Europe" },

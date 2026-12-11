@@ -115,6 +115,12 @@
       : null;
     onsave(setup, lookups, logName.trim() || (setup ? suggestedName(setup) : ""));
   }
+  const INTEGRATION_TIPS: Record<Integration, string> = {
+    qrz: "Callsign lookups, and the QRZ Logbook: upload contacts and fetch confirmations",
+    clublog: "Upload contacts to Club Log and fetch its LoTW matches",
+    lotw: "Sign and upload contacts with TQSL, and fetch LoTW confirmations",
+    eqsl: "Upload contacts to eQSL and fetch the eQSLs in your inbox",
+  };
 </script>
 
 <Modal title={log?.isNew ? "New log" : "Settings"} {onclose} wide>
@@ -149,7 +155,7 @@
         {#if tab === "integrations"}
           <div class="subtabs" role="tablist" aria-label="Integrations">
             {#each INTEGRATIONS as [id, label] (id)}
-              <button role="tab" aria-selected={integration === id} class:on={integration === id} onclick={() => (integration = id)}
+              <button role="tab" aria-selected={integration === id} class:on={integration === id} onclick={() => (integration = id)} title={INTEGRATION_TIPS[id]}
                 >{label}</button
               >
             {/each}

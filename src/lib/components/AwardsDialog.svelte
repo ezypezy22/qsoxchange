@@ -9,6 +9,7 @@
     cellOf,
     claims,
     claimsCsv,
+    CONTINENTS,
     MODE_KEYS,
     progress,
     SOURCES,
@@ -83,8 +84,20 @@
   let show = $state<"all" | "needed" | "unconfirmed" | "unworked">("all");
   let search = $state("");
   let tab = $state<"progress" | "claims">("progress");
-  /** The year a yearly award (DX Marathon) counts: this year to start with. */
-  let year = $state(new Date().getUTCFullYear());
+  const thisYear = new Date().getUTCFullYear();
+  /** The year counted, or null for every year. A yearly award (DX Marathon) always counts one: this year unless one's chosen. */
+  let year = $state<number | null>(null);
+  /** The continent counted (NA, EU…), or "" for every one. WAC's six, and Antarctica. */
+  let cont = $state("");
+  const CONT_CHOICES = [...CONTINENTS, { id: "AN", name: "Antarctica" }];
+  let contName = $derived(CONT_CHOICES.find((c) => c.id === cont)?.name ?? cont);
+  const yearFor = (d: AwardDef) => (d.yearly ? (year ?? thisYear) : year);
+  let shownYear = $derived(def ? yearFor(def) : year);
+  /** What the counts are limited to, as words: " with Europe, in 2025". */
+  let scope = $derived(
+    (cont ? ` with ${contName}` : "") +
+      (shownYear != null && !def?.yearly ? `${cont ? "," : ""} in ${shownYear}` : ""),
+  );
 
   function pick(id: string) {
     awardId = id;
@@ -134,7 +147,7 @@
   );
 
   function busiestBand(d: AwardDef): string {
-    const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year });
+    const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year: yearFor(d), cont });
     let best = d.bands[0];
     let most = -1;
     for (const b of d.bands) {
@@ -151,7 +164,7 @@
   /** Each award's summary for the list down the side: mixed, on its best band for a per-band one. */
   let summaries = $derived(
     defs.map((d) => {
-      const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year });
+      const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year: yearFor(d), cont });
       if (!d.perBand) return { d, p: progress(d, t, "all"), band: "" };
       const best = d.bands
         .map((b) => ({ b, p: progress(d, t, "all", b) }))
@@ -160,9 +173,9 @@
     }),
   );
 
-  let tallies = $derived(def ? tally(def, contacts, { mode, specific, sources, year }) : new Map());
+  let tallies = $derived(def ? tally(def, contacts, { mode, specific, sources, year: shownYear, cont }) : new Map());
   let modeTallies = $derived(
-    def?.byMode ? new Map(MODE_KEYS.map((m) => [m.key, progress(def, tally(def, contacts, { mode: m.key, sources, year }), m.key)])) : new Map(),
+    def?.byMode ? new Map(MODE_KEYS.map((m) => [m.key, progress(def, tally(def, contacts, { mode: m.key, sources, year: shownYear, cont }), m.key)])) : new Map(),
   );
   let bandProgress = $derived(def ? new Map(def.bands.map((b) => [b, progress(def, tallies, mode, b)])) : new Map());
   let shown = $derived(def ? progress(def, tallies, mode, def.perBand ? band : "") : null);
@@ -236,7 +249,7 @@
               {/if}
               <span class="nums">
                 {#if d.workedOnly}
-                  <b>{p.worked}</b> in {year}
+                  <b>{p.worked}</b> in {yearFor(d)}
                 {:else}
                   <b>{p.confirmed}</b> confirmed · {p.worked} worked{of ? ` · of ${of}` : ""}
                 {/if}
@@ -290,17 +303,11 @@
 
         {#if def.yearly}
           <div class="next">
-            <label class="check">
-              Year
-              <select bind:value={year}>
-                {#each years as y (y)}<option value={y}>{y}</option>{/each}
-              </select>
-            </label>
             {#if marathon}
               <span>
                 Score <b>{marathon.countries + marathon.zones}</b>: {marathon.countries} countries and {marathon.zones} zones worked{band
                   ? ` on ${band}`
-                  : ""} in {year}
+                  : ""}{cont ? ` with ${contName}` : ""} in {shownYear}
               </span>
             {/if}
           </div>
@@ -311,12 +318,12 @@
               <span>
                 <b>{shown.next - shown.confirmed}</b> more confirmed for {shown.reached ? `the ${shown.next} endorsement` : `the award (${shown.next})`}{def.perBand
                   ? ` on ${band}`
-                  : ""}{shown.reached ? ` · ${shown.reached} reached` : ""}
+                  : ""}{scope}{shown.reached ? ` · ${shown.reached} reached` : ""}
               </span>
             {:else if shown.reached}
-              <span class="ok">Every level reached: {shown.reached} {def.unitsName} confirmed.</span>
+              <span class="ok">Every level reached: {shown.reached} {def.unitsName} confirmed{scope}.</span>
             {:else}
-              <span class="muted">{shown.confirmed} {def.unitsName} confirmed, {shown.worked} worked{total ? ` of ${total}` : ""}.</span>
+              <span class="muted">{shown.confirmed} {def.unitsName} confirmed, {shown.worked} worked{total ? ` of ${total}` : ""}{scope}.</span>
             {/if}
           </div>
         {/if}
@@ -335,6 +342,19 @@
               {#each modeChoices as m (m)}<option value={m}>{m}</option>{/each}
             </select>
           {/if}
+          <select
+            value={shownYear ?? ""}
+            onchange={(e) => (year = e.currentTarget.value ? Number(e.currentTarget.value) : null)}
+            aria-label="Which year"
+            title={def.yearly ? `${def.name} counts one calendar year` : "Count the contacts from every year, or from one"}
+          >
+            {#if !def.yearly}<option value="">All years</option>{/if}
+            {#each years as y (y)}<option value={y}>{y}</option>{/each}
+          </select>
+          <select bind:value={cont} aria-label="Which continent" title="Count the contacts with stations on every continent, or on one">
+            <option value="">All continents</option>
+            {#each CONT_CHOICES as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+          </select>
           {#if !def.perBand}
             <select bind:value={band} aria-label="On which band">
               <option value="">Any band</option>
@@ -433,10 +453,10 @@
 
         <p class="muted small note">
           {#if def.workedOnly}
-            From the contacts in this log in {year}: a contact worked counts, confirmed or not. CQ's Marathon counts a few
+            From the contacts in this log{cont ? ` with ${contName}` : ""} in {shownYear}: a contact worked counts, confirmed or not. CQ's Marathon counts a few
             countries beyond DXCC's (see its rules), which aren't counted here.
           {:else}
-          From the contacts in this log. Counted as confirmed: {sources.length ? sourceList(sources) : "nothing (tick a source)"}.
+          From the contacts in this log{scope}. Counted as confirmed: {sources.length ? sourceList(sources) : "nothing (tick a source)"}.
           W is worked, not yet confirmed. The claim list gives the first confirmed contact for each {def.unitName}{band
             ? ` on ${band}`
             : ""}. Check the sponsor's rules before applying.

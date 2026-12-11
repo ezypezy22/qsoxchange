@@ -138,3 +138,19 @@ test("DX Marathon: countries and zones worked in one year, no confirmation neede
   assert.deepEqual(progress(m, t, "all"), { worked: 4, confirmed: 4, next: null, reached: null });
   assert.equal(tally(m, contacts, { mode: "all", sources: [], year: 2025 }).size, 2);
 });
+
+test("Any award counted for one year, or one continent", () => {
+  const d = award("dxcc");
+  const contacts = [
+    qso("JA1AA", { dxcc: 339, cont: "AS", time: "2025-03-01T00:00:00Z" }),
+    qso("K1AA", { dxcc: 291, cont: "NA", time: "2026-04-01T00:00:00Z" }),
+    qso("VK2AA", { dxcc: 150, cont: "OC", time: "2025-05-01T00:00:00Z" }),
+  ];
+  const keys = (o: { year?: number | null; cont?: string }) =>
+    [...tally(d, contacts, { mode: "all", sources: d.sources, ...o }).keys()].sort();
+  assert.deepEqual(keys({}), ["150", "291", "339"]);
+  assert.deepEqual(keys({ year: null }), ["150", "291", "339"]);
+  assert.deepEqual(keys({ year: 2025 }), ["150", "339"]);
+  assert.deepEqual(keys({ cont: "NA" }), ["291"]);
+  assert.deepEqual(keys({ year: 2025, cont: "OC" }), ["150"]);
+});
