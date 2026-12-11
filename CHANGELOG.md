@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.24] - 2026-12-11
+
 ### Added
 
 - **Awards by year and by continent.** Two new choices beside the Awards filters: **All years** or one year, and **All continents** or one (North America, Europe, Oceania and so on). The counts, the bars down the left, the grid and the claim list then count only the contacts made in that year, or with stations on that continent, and the line above the grid says so ("with Europe, in 2025"). The DX Marathon's year is chosen there too.
