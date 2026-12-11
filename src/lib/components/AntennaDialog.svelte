@@ -39,6 +39,7 @@
     max_mhz: null,
     off: false,
     busy_setup: false,
+    tracking: null,
     error: null,
   });
   let said = $state("");
@@ -46,6 +47,7 @@
   let ports = $state<SerialPort[]>([]);
   let otherPort = $state(false);
   let retractArmed = $state(false);
+  let calibrateArmed = $state(false);
 
   onMount(() => {
     api.antennaStatus().then((s) => (status = s)).catch(() => {});
@@ -64,7 +66,13 @@
     [0, "Normal", "Beam forward, as the antenna is mounted"],
     [1, "180°", "Beam backwards, without turning the rotator: the elements swap round"],
     [2, "Both ways", "Bidirectional: forward and back at once"],
+    [3, "¾ wave", "A SteppIR vertical at ¾ wavelength, for a lower angle on the higher bands"],
   ];
+  /** The controller set up (and connected with): what its window shows. */
+  let steppir = $derived(initial.kind === "steppir");
+  let directions = $derived(DIRECTIONS.filter(([d]) => d !== 3 || steppir));
+  let name = $derived(config.kind === "steppir" ? "SteppIR" : "UltraBeam");
+  const bauds = [1200, 4800, 9600, 19200];
 
   function portChanged(e: Event) {
     const value = (e.currentTarget as HTMLSelectElement).value;
@@ -93,6 +101,16 @@
     act(api.antennaRetract, "Retracting the elements");
   }
 
+  function calibrate() {
+    if (!calibrateArmed) {
+      calibrateArmed = true;
+      setTimeout(() => (calibrateArmed = false), 4000);
+      return;
+    }
+    calibrateArmed = false;
+    act(api.antennaCalibrate, "Calibrating: the elements go home, then back out");
+  }
+
   const mhz = (khz: number) => (khz / 1000).toFixed(3);
 </script>
 
@@ -103,12 +121,13 @@
       <select bind:value={config.kind}>
         <option value="none">No antenna controller</option>
         <option value="ultrabeam">UltraBeam (RCU-06) on a USB port</option>
+        <option value="steppir">SteppIR (SDA 100 or SDA 2000) on a serial or USB port</option>
       </select>
     </label>
 
-    {#if config.kind === "ultrabeam"}
+    {#if config.kind !== "none"}
       <div class="row">
-        <label title="The port the RCU-06's USB lead shows up as">
+        <label title={config.kind === "steppir" ? "The serial port on the controller's Data Out lead, or the SDA 2000's USB port" : "The port the RCU-06's USB lead shows up as"}>
           Port
           <select value={otherPort ? "" : config.serial_port} onchange={portChanged}>
             {#if !config.serial_port && !otherPort}
@@ -129,6 +148,14 @@
         <label>
           Port name
           <input class="mono" bind:value={config.serial_port} placeholder="COM5 or /dev/cu.usbserial-1410" spellcheck="false" />
+        </label>
+      {/if}
+      {#if config.kind === "steppir"}
+        <label title="The same as the controller's own baud rate setting">
+          Baud rate
+          <select bind:value={config.baud}>
+            {#each bauds as b (b)}<option value={b}>{b}</option>{/each}
+          </select>
         </label>
       {/if}
       <div class="row">
@@ -161,7 +188,11 @@
           {:else if status.off}
             <span class="muted">The controller is switched off</span>
           {:else if status.busy_setup}
-            <span class="muted">The controller is in one of its setup screens</span>
+            <span class="muted">{steppir ? "The controller is homing or calibrating the elements" : "The controller is in one of its setup screens"}</span>
+          {:else if status.tracking === false}
+            <span class="warn" title="As after Retract: Tune to the radio brings the elements out and turns frequency changes back on"
+              >Not taking frequency changes</span
+            >
           {:else}
             <span class="ok">Ready</span>
           {/if}
@@ -173,7 +204,7 @@
       </div>
 
       <div class="dirs" role="group" aria-label="Direction">
-        {#each DIRECTIONS as [d, label, tip] (d)}
+        {#each directions as [d, label, tip] (d)}
           <button class:on={status.direction === d} disabled={!ready} title={tip} onclick={() => act(() => api.antennaDirection(d), `${label}: moving the elements`)}>
             {label}
           </button>
@@ -195,21 +226,44 @@
         >
           {retractArmed ? "Sure? Click again" : "Retract elements"}
         </button>
+        {#if steppir}
+          <button
+            class:arm={calibrateArmed}
+            disabled={!status.connected}
+            title="Home the elements and send them back out, to put the controller back in step with them: after the power went off while they were out or moving"
+            onclick={calibrate}
+          >
+            {calibrateArmed ? "Sure? Click again" : "Calibrate"}
+          </button>
+        {/if}
       </div>
       {#if said}<p class="status" class:bad={saidBad} class:ok={!saidBad}>{said}</p>{/if}
       {#if status.connected}
         <p class="muted small">
-          RCU-06 firmware {status.firmware}{status.min_mhz != null ? ` · tunes ${status.min_mhz} to ${status.max_mhz} MHz` : ""}
+          {steppir ? `SteppIR ${status.firmware ?? ""}` : `RCU-06 firmware ${status.firmware}`}{status.min_mhz != null
+            ? ` · tunes ${status.min_mhz} to ${status.max_mhz} MHz`
+            : ""}
         </p>
       {/if}
     {/if}
 
-    {#if config.kind === "ultrabeam"}
+    {#if config.kind === "steppir"}
       <p class="hint">
-        Connect the RCU-06's USB port to this computer. With <b>Follow the radio's frequency</b>, the antenna is retuned
+        Connect a computer serial port (or a USB serial lead) to the controller's <b>Data Out</b> port with a null-modem
+        lead that has <b>only three wires</b>: TX, RX and ground (the other pins carry 5 volts). An SDA 2000 can use its
+        USB port instead. Set the baud rate here to the controller's, and have the controller in AutoTrack (General
+        Frequency) mode. Retracting the elements turns AutoTrack off until the antenna is next tuned.
+      </p>
+    {/if}
+    {#if config.kind === "ultrabeam"}
+      <p class="hint">Connect the RCU-06's USB port to this computer.</p>
+    {/if}
+    {#if config.kind !== "none"}
+      <p class="hint">
+        With <b>Follow the radio's frequency</b>, the antenna is retuned
         when the radio has stayed on a frequency for a moment and moved further than the step above from where the
-        antenna is, from any radio QSOXchange controls (Hamlib, FLRig, FlexRadio or TCI). If the RCU-06 also follows the
-        radio over its own CAT lead, turn one of the two off, so they don't both drive it. Retuning while transmitting
+        antenna is, from any radio QSOXchange controls (Hamlib, FLRig, FlexRadio or TCI). If the {name} controller also
+        follows the radio over its own radio lead, turn one of the two off, so they don't both drive it. Retuning while transmitting
         isn't wise: QSOXchange doesn't know when you're on the air, so pause before you talk on a new frequency.
       </p>
     {/if}
@@ -217,7 +271,7 @@
 
   {#snippet footer()}
     <button onclick={onclose}>Close</button>
-    <button class="primary" onclick={() => onconnect($state.snapshot(config) as AntennaConfig)} disabled={config.kind === "ultrabeam" && !config.serial_port.trim()}>
+    <button class="primary" onclick={() => onconnect($state.snapshot(config) as AntennaConfig)} disabled={config.kind !== "none" && !config.serial_port.trim()}>
       {config.kind === "none" ? "Disconnect" : "Connect"}
     </button>
   {/snippet}

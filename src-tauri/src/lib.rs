@@ -225,6 +225,7 @@ pub fn run() {
             commands::antenna_tune,
             commands::antenna_direction,
             commands::antenna_retract,
+            commands::antenna_calibrate,
             commands::flex_discover,
             commands::serial_ports,
             commands::app_version,

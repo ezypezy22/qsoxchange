@@ -1,0 +1,353 @@
+//! Antenna control: a motorised antenna's controller on a serial or USB port. It shows where the antenna is
+//! tuned, switches its direction, retracts its elements, and can tune it to the radio's frequency when the
+//! radio settles on a new one.
+//!
+//! - UltraBeam: the RCU-06 controller (`ultrabeam`).
+//! - SteppIR: the SDA 100 and SDA 2000 controllers (`steppir`).
+
+mod steppir;
+mod ultrabeam;
+
+use crate::commands::AppState;
+use crate::lock::LockExt;
+use serde::{Deserialize, Serialize};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const STATUS_EVENT: &str = "antenna-status";
+
+/// How often the controller is asked how it is: more often while the elements move.
+const POLL: Duration = Duration::from_millis(1000);
+const POLL_MOVING: Duration = Duration::from_millis(400);
+/// The radio must stay on a frequency this long before the antenna follows it, so tuning across a band
+/// doesn't drive the motors back and forth.
+const SETTLE: Duration = Duration::from_millis(1500);
+
+/// The directions an antenna can be set to. A SteppIR vertical's ¾ wave is one too.
+pub const NORMAL: u8 = 0;
+pub const REVERSE: u8 = 1;
+pub const BIDIRECTIONAL: u8 = 2;
+pub const THREE_QUARTER: u8 = 3;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AntennaKind {
+    #[default]
+    None,
+    /// An UltraBeam RCU-06 controller on a USB or serial port.
+    Ultrabeam,
+    /// A SteppIR SDA 100 or SDA 2000 controller, on its Data Out port or USB.
+    Steppir,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AntennaConfig {
+    pub kind: AntennaKind,
+    pub serial_port: String,
+    /// SteppIR: the baud rate set in the controller (the UltraBeam's is fixed).
+    pub baud: u32,
+    /// Tune the antenna to the radio's frequency when the radio settles on a new one.
+    pub follow: bool,
+    /// How far (kHz) the radio must be from where the antenna is tuned before it follows.
+    pub step_khz: u32,
+}
+
+impl Default for AntennaConfig {
+    fn default() -> Self {
+        AntennaConfig { kind: AntennaKind::None, serial_port: String::new(), baud: 9600, follow: true, step_khz: 25 }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AntennaStatus {
+    /// An antenna controller is set up (connected or not): the window shows its controls.
+    pub set_up: bool,
+    pub connected: bool,
+    /// The controller's firmware or interface version, as it gives it.
+    pub firmware: Option<String>,
+    /// The frequency the antenna is tuned for, in kHz; 0 when the elements are retracted.
+    pub freq_khz: Option<u32>,
+    /// 0 normal, 1 turned round (180°), 2 both ways, 3 ¾ wave (a SteppIR vertical).
+    pub direction: Option<u8>,
+    /// The elements are moving.
+    pub moving: bool,
+    /// How far through the move, 0 to 100, while moving (UltraBeam).
+    pub progress: Option<u8>,
+    /// The range it can tune, in MHz (UltraBeam).
+    pub min_mhz: Option<u8>,
+    pub max_mhz: Option<u8>,
+    /// The controller is switched to its "off" state (UltraBeam), or is in one of its own setup screens or
+    /// homing its elements.
+    pub off: bool,
+    pub busy_setup: bool,
+    /// SteppIR: whether it takes frequency changes. Off after its elements are retracted, until it's next tuned.
+    pub tracking: Option<bool>,
+    /// Why it isn't connected, or why the last command didn't work.
+    pub error: Option<String>,
+}
+
+/// How a controller is, as each kind reports it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Report {
+    pub firmware: String,
+    pub freq_khz: u32,
+    pub direction: u8,
+    pub moving: bool,
+    pub progress: Option<u8>,
+    pub off: bool,
+    pub busy_setup: bool,
+    /// The range it tunes, in MHz, where it says.
+    pub range_mhz: Option<(u8, u8)>,
+    pub tracking: Option<bool>,
+}
+
+/// What each kind of controller does.
+pub(crate) trait Controller {
+    fn report(&mut self) -> Result<Report, String>;
+    /// Go to `khz` in `direction`. `last` is how it was at the last report.
+    fn tune(&mut self, khz: u32, direction: u8, last: &AntennaStatus) -> Result<(), String>;
+    fn retract(&mut self) -> Result<(), String>;
+    /// Home the elements and go back out to the frequency, to put the controller back in step with them.
+    fn calibrate(&mut self) -> Result<(), String> {
+        Err("This controller doesn't calibrate from here: use its own menu".into())
+    }
+}
+
+fn open(cfg: &AntennaConfig) -> Result<Box<dyn Controller>, String> {
+    match cfg.kind {
+        AntennaKind::Ultrabeam => Ok(Box::new(ultrabeam::Rcu::open(&cfg.serial_port)?)),
+        AntennaKind::Steppir => Ok(Box::new(steppir::Sda::open(&cfg.serial_port, cfg.baud)?)),
+        AntennaKind::None => Err("No antenna controller is set up".into()),
+    }
+}
+
+enum Command {
+    /// Go to a frequency (kHz), in a direction (or the one it's in).
+    Tune(u32, Option<u8>),
+    Direction(u8),
+    Retract,
+    Calibrate,
+}
+
+fn publish(app: &AppHandle, shared: &Mutex<AntennaStatus>, status: AntennaStatus) {
+    let mut cur = shared.guard();
+    if *cur != status {
+        *cur = status.clone();
+        let _ = app.emit(STATUS_EVENT, status);
+    }
+}
+
+fn update(app: &AppHandle, shared: &Mutex<AntennaStatus>, f: impl FnOnce(&mut AntennaStatus)) {
+    let mut status = shared.guard().clone();
+    f(&mut status);
+    publish(app, shared, status);
+}
+
+/// The radio's frequency being followed: since when it's been there, and whether it's been sent (or
+/// refused), so it's sent once until the radio moves.
+#[derive(Default)]
+struct Follow {
+    khz: u32,
+    since: Option<Instant>,
+    sent: bool,
+}
+
+/// Talk to the controller until the connection is closed (the sender dropped). Runs on its own thread:
+/// serial ports block.
+fn run(app: AppHandle, cfg: AntennaConfig, shared: Arc<Mutex<AntennaStatus>>, inbox: mpsc::Receiver<Command>) {
+    let rig = app.state::<AppState>().rig.clone();
+    loop {
+        let error = match open(&cfg) {
+            Ok(mut ctl) => {
+                // Commands asked for while it wasn't connected are out of date now.
+                while inbox.try_recv().is_ok() {}
+                let mut follow = Follow::default();
+                loop {
+                    let wait = if shared.guard().moving { POLL_MOVING } else { POLL };
+                    match inbox.recv_timeout(wait) {
+                        Ok(cmd) => {
+                            update(&app, &shared, |s| s.error = None);
+                            let now = shared.guard().clone();
+                            let dir_now = now.direction.unwrap_or(NORMAL);
+                            let result = match cmd {
+                                Command::Tune(khz, dir) => ctl.tune(khz, dir.unwrap_or(dir_now), &now),
+                                Command::Direction(dir) => {
+                                    // Where it's tuned now; or, retracted, where the radio is.
+                                    let khz = now.freq_khz.filter(|&k| k > 0).or_else(|| radio_khz(&rig));
+                                    match khz {
+                                        Some(khz) => ctl.tune(khz, dir, &now),
+                                        None => Err("The antenna is retracted: tune it to a frequency first".into()),
+                                    }
+                                }
+                                Command::Retract => ctl.retract(),
+                                Command::Calibrate => ctl.calibrate(),
+                            };
+                            if let Err(e) = result {
+                                update(&app, &shared, |s| s.error = Some(e));
+                            }
+                        }
+                        Err(RecvTimeoutError::Disconnected) => return,
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                    let report = match ctl.report() {
+                        Ok(r) => r,
+                        Err(e) => break e,
+                    };
+                    update(&app, &shared, |s| {
+                        s.connected = true;
+                        s.firmware = Some(report.firmware.clone());
+                        s.freq_khz = Some(report.freq_khz);
+                        s.direction = Some(report.direction);
+                        s.moving = report.moving;
+                        s.progress = report.progress;
+                        s.min_mhz = report.range_mhz.map(|r| r.0);
+                        s.max_mhz = report.range_mhz.map(|r| r.1);
+                        s.off = report.off;
+                        s.busy_setup = report.busy_setup;
+                        s.tracking = report.tracking;
+                    });
+                    // Not while it's busy or set aside: retracted on purpose, it stays in until it's tuned.
+                    let ready = !report.moving && !report.off && !report.busy_setup && report.tracking != Some(false);
+                    if cfg.follow && ready {
+                        follow_radio(&app, &shared, ctl.as_mut(), &rig, &cfg, &report, &mut follow);
+                    }
+                }
+            }
+            Err(e) => e,
+        };
+        publish(&app, &shared, AntennaStatus { set_up: true, error: Some(error), ..Default::default() });
+        // Wait before trying again; a closed connection ends it.
+        match inbox.recv_timeout(Duration::from_secs(3)) {
+            Err(RecvTimeoutError::Disconnected) => return,
+            _ => while inbox.try_recv().is_ok() {},
+        }
+    }
+}
+
+/// The radio's frequency in kHz, when it's connected.
+fn radio_khz(rig: &crate::rig::Rig) -> Option<u32> {
+    let s = rig.status();
+    if !s.connected {
+        return None;
+    }
+    s.freq_hz.map(|hz| ((hz + 500) / 1000) as u32)
+}
+
+/// Send the radio's frequency to the antenna once the radio has stayed there a moment, if it's far enough
+/// from where the antenna is tuned and within what the antenna can do.
+fn follow_radio(
+    app: &AppHandle,
+    shared: &Mutex<AntennaStatus>,
+    ctl: &mut dyn Controller,
+    rig: &crate::rig::Rig,
+    cfg: &AntennaConfig,
+    report: &Report,
+    follow: &mut Follow,
+) {
+    let Some(khz) = radio_khz(rig) else {
+        *follow = Follow::default();
+        return;
+    };
+    if khz != follow.khz {
+        *follow = Follow { khz, since: Some(Instant::now()), sent: false };
+        return;
+    }
+    if !follow.since.is_some_and(|t| t.elapsed() >= SETTLE) {
+        return;
+    }
+    let in_range = report
+        .range_mhz
+        .is_none_or(|(lo, hi)| khz >= u32::from(lo) * 1000 && khz <= u32::from(hi) * 1000 + 999);
+    let far = report.freq_khz == 0 || khz.abs_diff(report.freq_khz) >= cfg.step_khz.max(1);
+    if !in_range || !far || follow.sent {
+        return;
+    }
+    follow.sent = true;
+    let now = shared.guard().clone();
+    let result = ctl.tune(khz, report.direction, &now);
+    update(app, shared, |s| s.error = result.err());
+}
+
+#[derive(Default)]
+pub struct Antenna {
+    status: Arc<Mutex<AntennaStatus>>,
+    outbox: Mutex<Option<mpsc::Sender<Command>>>,
+    kind: Mutex<AntennaKind>,
+}
+
+impl Antenna {
+    /// Connect as `cfg` says, in place of any connection already.
+    pub fn start(&self, app: AppHandle, cfg: AntennaConfig) {
+        // Dropping the sender ends the last connection's thread.
+        *self.outbox.guard() = None;
+        *self.kind.guard() = cfg.kind;
+        if cfg.kind == AntennaKind::None {
+            publish(&app, &self.status, AntennaStatus::default());
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        *self.outbox.guard() = Some(tx);
+        publish(&app, &self.status, AntennaStatus { set_up: true, ..Default::default() });
+        let shared = self.status.clone();
+        std::thread::spawn(move || run(app, cfg, shared, rx));
+    }
+
+    fn send(&self, cmd: Command) -> Result<(), String> {
+        let status = self.status.guard().clone();
+        if !status.set_up {
+            return Err("No antenna controller is set up: choose one in Antenna…".into());
+        }
+        if !status.connected {
+            return Err(status.error.unwrap_or_else(|| "The antenna controller isn't connected yet".into()));
+        }
+        let tx = self.outbox.guard().clone().ok_or("The antenna controller isn't connected")?;
+        tx.send(cmd).map_err(|_| "The antenna controller's connection has closed".to_string())
+    }
+
+    /// The directions this kind of controller has.
+    fn valid_direction(&self, d: u8) -> bool {
+        d <= BIDIRECTIONAL || (d == THREE_QUARTER && *self.kind.guard() == AntennaKind::Steppir)
+    }
+
+    pub fn tune(&self, khz: u32, direction: Option<u8>) -> Result<(), String> {
+        if !(1000..=60000).contains(&khz) {
+            return Err("That frequency is outside what the antenna tunes".into());
+        }
+        self.send(Command::Tune(khz, direction.filter(|&d| self.valid_direction(d))))
+    }
+
+    pub fn direction(&self, direction: u8) -> Result<(), String> {
+        if !self.valid_direction(direction) {
+            return Err("That direction isn't one this antenna has".into());
+        }
+        self.send(Command::Direction(direction))
+    }
+
+    pub fn retract(&self) -> Result<(), String> {
+        self.send(Command::Retract)
+    }
+
+    pub fn calibrate(&self) -> Result<(), String> {
+        self.send(Command::Calibrate)
+    }
+
+    pub fn status(&self) -> AntennaStatus {
+        self.status.guard().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_read_back() {
+        let cfg: AntennaConfig = serde_json::from_str(r#"{"kind":"ultrabeam","serial_port":"COM5"}"#).unwrap();
+        assert_eq!((cfg.kind, cfg.serial_port.as_str(), cfg.follow, cfg.step_khz), (AntennaKind::Ultrabeam, "COM5", true, 25));
+        let cfg: AntennaConfig = serde_json::from_str(r#"{"kind":"steppir","serial_port":"COM7","baud":19200}"#).unwrap();
+        assert_eq!((cfg.kind, cfg.baud), (AntennaKind::Steppir, 19200));
+    }
+}

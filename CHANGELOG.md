@@ -9,8 +9,13 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Fixed
+
+- **The UltraBeam controller's firmware shows as it should.** An RCU-06 on firmware 4.42 showed as 4.66 in Antenna….
+
 ### Added
 
+- **SteppIR antennas.** **Antenna…** (under Settings) now also connects to a SteppIR SDA 100 controller on its Data Out port (a three-wire null-modem lead) or an SDA 2000 on its USB port, at the controller's baud rate. As for an UltraBeam, it shows where the antenna is tuned and whether its elements are moving, switches it between **Normal**, **180°** and **Both ways** (and **¾ wave** for a SteppIR vertical), tunes it to the radio, follows the radio, and retracts the elements; **Calibrate** puts the controller back in step with them. After a retract the controller takes no frequency changes until it's next tuned, and the window says so.
 - **Emoji in the chat.** A 🙂 button beside Send opens a picker of emoji to put in a message, and typed emoticons such as `:)`, `:D`, `;)`, `:(` and `<3` show as emoji, in messages, pop-ups and notifications.
 - **Post a spot in the chat.** Right-click a spot in the DX cluster or on the band spectrum and choose **Post … in chat**: it goes to the chat's DX room as "VK9XX 14025.0 Norfolk Island · CW up 2 (VK2YI 07:12Z)", and the chat opens that room. Shown when the chat is on; from a popped-out DX cluster or chat window too.
 - **The chat opens in its own window** when QSOXchange starts, at a comfortable 440 × 620; turn it off under Settings › Chat. A chat window left stretched taller than most of the screen opens at that size again.

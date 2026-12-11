@@ -2327,7 +2327,7 @@
       <hr />
       <button role="menuitem" onclick={() => menuDo(() => (rigDialog = true))} title="Hamlib, FLRig, TCI or FlexRadio; and sharing the radio with WSJT-X or JTDX">Radio…</button>
       <button role="menuitem" onclick={() => menuDo(() => (rotatorDialog = true))} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
-      <button role="menuitem" onclick={() => menuDo(() => (antennaDialog = true))} disabled={!settings} title="An UltraBeam antenna: follow the radio, direction (normal, 180°, both ways) and retract">Antenna…</button>
+      <button role="menuitem" onclick={() => menuDo(() => (antennaDialog = true))} disabled={!settings} title="An UltraBeam or SteppIR antenna: follow the radio, direction (normal, 180°, both ways) and retract">Antenna…</button>
     {:else if menuOpen === "log"}
       <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
       <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>

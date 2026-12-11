@@ -2442,6 +2442,12 @@ pub fn antenna_retract(state: State<AppState>) -> CmdResult<()> {
     Ok(state.antenna.retract()?)
 }
 
+/// Home the antenna's elements and send them back out, to put the controller back in step with them (SteppIR).
+#[tauri::command]
+pub fn antenna_calibrate(state: State<AppState>) -> CmdResult<()> {
+    Ok(state.antenna.calibrate()?)
+}
+
 /// FlexRadios announcing themselves on the local network.
 #[tauri::command]
 pub async fn flex_discover() -> CmdResult<Vec<flex::Found>> {

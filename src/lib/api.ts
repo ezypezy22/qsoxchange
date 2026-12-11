@@ -595,20 +595,22 @@ export interface RotatorStatus {
   error: string | null;
 }
 
-export type AntennaKind = "none" | "ultrabeam";
+export type AntennaKind = "none" | "ultrabeam" | "steppir";
 
-/** An antenna controller: an UltraBeam RCU-06 on a USB or serial port. */
+/** An antenna controller: an UltraBeam RCU-06, or a SteppIR SDA 100 or SDA 2000, on a USB or serial port. */
 export interface AntennaConfig {
   kind: AntennaKind;
   serial_port: string;
+  /** SteppIR: the baud rate set in the controller. */
+  baud: number;
   /** Tune the antenna to the radio's frequency when the radio settles on a new one. */
   follow: boolean;
   /** How far (kHz) the radio must move from where the antenna is tuned before it follows. */
   step_khz: number;
 }
 
-/** 0 normal, 1 turned round (180°), 2 both ways. */
-export type AntennaDirection = 0 | 1 | 2;
+/** 0 normal, 1 turned round (180°), 2 both ways, 3 ¾ wave (a SteppIR vertical). */
+export type AntennaDirection = 0 | 1 | 2 | 3;
 
 export interface AntennaStatus {
   /** A controller is set up, connected or not. */
@@ -626,6 +628,8 @@ export interface AntennaStatus {
   /** The controller is switched off (its own Off), or in one of its setup screens. */
   off: boolean;
   busy_setup: boolean;
+  /** SteppIR: whether it takes frequency changes; off after its elements are retracted, until it's next tuned. */
+  tracking: boolean | null;
   error: string | null;
 }
 
@@ -1258,6 +1262,8 @@ export const api = {
   antennaTune: (khz: number, direction?: AntennaDirection) => invoke<void>("antenna_tune", { khz, direction: direction ?? null }),
   antennaDirection: (direction: AntennaDirection) => invoke<void>("antenna_direction", { direction }),
   antennaRetract: () => invoke<void>("antenna_retract"),
+  /** Home the elements and send them back out, to put the controller back in step (SteppIR). */
+  antennaCalibrate: () => invoke<void>("antenna_calibrate"),
   appVersion: () => invoke<string>("app_version"),
   scpStatus: () => invoke<ScpStatus>("scp_status"),
   scpDownload: () => invoke<ScpStatus>("scp_download"),
