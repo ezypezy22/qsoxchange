@@ -37,7 +37,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Changed
 
-- **Radio, Rotator and Antenna are tabs of Settings**, each with its own **Connect**, instead of windows of their own. **Settings ▾ › Radio…**, **Rotator…** and **Antenna…** open those tabs.
+- **Radio, Rotator and Antenna are tabs of Settings**, each with its own **Connect**, instead of windows of their own. **Settings…** in the title bar is now a button that opens Settings, with no menu.
 - **Faster start.** Windows used now and then (Awards, the keyer, About and others) load the first time they're opened, which halves what's loaded at start-up; the chat window opens a moment after the main one, without taking the keyboard from the log; and the window starts dark instead of white. The diagnostics report says how long start-up took.
 - **The world map's Night is now Greyline.**
 

@@ -158,7 +158,7 @@
 
   let entry: EntryLine | undefined = $state();
   /** The title bar's drop-downs: which is open, and where it hangs (under its button). */
-  let menuOpen = $state<"log" | "settings" | "view" | "more" | null>(null);
+  let menuOpen = $state<"log" | "view" | "more" | null>(null);
   let menuAt = $state({ x: 0, y: 0 });
 
   // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
@@ -226,7 +226,7 @@
     tick().then(fitNav);
   });
 
-  function toggleMenu(which: "log" | "settings" | "view" | "more", e: MouseEvent) {
+  function toggleMenu(which: "log" | "view" | "more", e: MouseEvent) {
     if (menuOpen === which) {
       menuOpen = null;
       return;
@@ -1760,14 +1760,8 @@
       <button class="menubtn" class:open={menuOpen === "log"} onclick={(e) => toggleMenu("log", e)} aria-haspopup="menu" aria-expanded={menuOpen === "log"} title="New, open, import, export and share logs"
         >Log{shareState ? ` · ${shareState}` : ""} ▾</button
       >
-      <button
-        data-tuck="settings"
-        class="menubtn"
-        class:open={menuOpen === "settings"}
-        onclick={(e) => toggleMenu("settings", e)}
-        aria-haspopup="menu"
-        aria-expanded={menuOpen === "settings"}
-        title="Settings, and the radio, rotator and antenna">Settings ▾</button
+      <button data-tuck="settings" onclick={openSetup} disabled={!settings} title="Settings: the radio, rotator and antenna, log setup, online logbooks, DX cluster and more"
+        >Settings…</button
       >
       <button data-tuck="keyer" onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
         >Keyer…</button
@@ -2389,7 +2383,7 @@
   <div class="menuveil" onclick={() => (menuOpen = null)}></div>
   <div class="dropmenu" role="menu" style:left="{menuAt.x}px" style:top="{menuAt.y}px">
     {#if menuOpen === "more"}
-      {#if tucked.includes("settings")}<button role="menuitem" onclick={() => (menuOpen = "settings")}>Settings ▸</button>{/if}
+      {#if tucked.includes("settings")}<button role="menuitem" onclick={() => menuDo(openSetup)} disabled={!settings}>Settings…</button>{/if}
       {#if tucked.includes("keyer")}<button role="menuitem" onclick={() => menuDo(() => (keyerDialog = true))} disabled={!settings}>Keyer…</button>{/if}
       {#if tucked.includes("about")}<button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))}>About</button>{/if}
       {#if tucked.includes("awards")}<button role="menuitem" onclick={() => menuDo(() => (awardsOpen = true))} disabled={!view || !general}>Awards</button>{/if}
@@ -2420,12 +2414,6 @@
       {/each}
       <hr />
       <button role="menuitem" onclick={() => menuDo(resetLayout)} title="Both columns back in their first order, the side panel its first width, and this view's panels as it started">Reset panel layout</button>
-    {:else if menuOpen === "settings"}
-      <button role="menuitem" onclick={() => menuDo(openSetup)} disabled={!settings} title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial">Settings…</button>
-      <hr />
-      <button role="menuitem" onclick={() => menuDo(() => openSettings("radio"))} disabled={!settings} title="Hamlib, FLRig, TCI or FlexRadio; and sharing the radio with WSJT-X or JTDX">Radio…</button>
-      <button role="menuitem" onclick={() => menuDo(() => openSettings("rotator"))} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
-      <button role="menuitem" onclick={() => menuDo(() => openSettings("antenna"))} disabled={!settings} title="An UltraBeam or SteppIR antenna: follow the radio, direction (normal, 180°, both ways) and retract">Antenna…</button>
     {:else if menuOpen === "log"}
       <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
       <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>
