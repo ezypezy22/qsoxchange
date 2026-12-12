@@ -164,7 +164,7 @@
   // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
   /** The menu's buttons that can be tucked away, the first to go first. Log always stays. The DXpedition ticker
    * is only hidden (it isn't in More): it's what's left of the spots, which the DX cluster panel has. */
-  const TUCK_ORDER = ["mission", "awards", "ticker", "views", "settings"] as const;
+  const TUCK_ORDER = ["about", "mission", "awards", "ticker", "views", "settings"] as const;
   type Tuck = (typeof TUCK_ORDER)[number];
   let navEl = $state<HTMLElement>();
   let tucked = $state<Tuck[]>([]);
@@ -199,6 +199,8 @@
       if (fits()) away.splice(away.indexOf(t), 1);
       else el.style.display = "none";
     }
+    // More stays for the accent colour in a narrow window, even when every button fits.
+    if (more && !away.some((t) => t !== "ticker") && !narrowTitle) more.style.display = "none";
     if (away.join() !== tucked.join()) tucked = away;
   }
   $effect(() => {
@@ -1764,13 +1766,14 @@
       <button data-tuck="awards" onclick={() => (awardsOpen = true)} disabled={!view || !general} title={view && !general ? "Awards are worked out from a general log" : "DXCC, WAZ, WAC, WPX and VUCC: how far along you are, and what to claim"}>Awards</button>
       <button data-tuck="mission" onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission control</button>
       <button data-tuck="views" class="menubtn" class:open={menuOpen === "view"} onclick={(e) => toggleMenu("view", e)} aria-haspopup="menu" aria-expanded={menuOpen === "view"} title="How much is on screen: Minimal, Standard or Advanced (now {currentView.name})">View ▾</button>
+      <button data-tuck="about" onclick={() => (aboutDialog = true)} title="Version, updates, the setup guide and the diagnostics report">About</button>
       <button
         class="menubtn more"
         class:open={menuOpen === "more"}
         onclick={(e) => toggleMenu("more", e)}
         aria-haspopup="menu"
         aria-expanded={menuOpen === "more"}
-        title="About QSOXchange, and what doesn't fit in the title bar">More ▾</button
+        title="What doesn't fit in the title bar in a window this narrow">More ▾</button
       >
       {#if updates.available}
         <button
@@ -2375,8 +2378,7 @@
       {#if tucked.includes("awards")}<button role="menuitem" onclick={() => menuDo(() => (awardsOpen = true))} disabled={!view || !general}>Awards</button>{/if}
       {#if tucked.includes("mission")}<button role="menuitem" onclick={() => menuDo(openMission)} disabled={!view}>Mission control</button>{/if}
       {#if tucked.includes("views")}<button role="menuitem" onclick={() => (menuOpen = "view")}>View ▸</button>{/if}
-      {#if tucked.some((t) => t !== "ticker")}<hr />{/if}
-      <button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))} title="Version, updates, the setup guide and the diagnostics report">About QSOXchange</button>
+      {#if tucked.includes("about")}<button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))}>About</button>{/if}
       {#if narrowTitle}
         <hr />
         <label class="menuhue" title="Accent colour: drag to choose, double-click to go back to amber">

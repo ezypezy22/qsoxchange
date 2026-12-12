@@ -9,6 +9,10 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Changed
+
+- **About is a button of its own again**, after View. More ▾ only shows in a window too narrow for every button.
+
 ### Fixed
 
 - **Back-to-back CW messages have a space between them.** F5 then F2 sent VK1ABC5NN; now it's VK1ABC 5NN, a word space apart, as if typed as one.
