@@ -187,3 +187,29 @@ button.icon {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* A touch screen (a tablet, or a laptop's touch screen in the field): bigger targets for a finger, and inputs at
+   16px so the screen doesn't zoom in on them. A mouse sees no change. */
+@media (pointer: coarse) {
+  button,
+  select {
+    min-height: 40px;
+    padding-inline: 14px;
+  }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    min-height: 40px;
+    font-size: max(16px, 1em);
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 22px;
+    height: 22px;
+  }
+  [role="menuitem"],
+  [role="menuitemradio"],
+  [role="tab"] {
+    min-height: 44px;
+  }
+}

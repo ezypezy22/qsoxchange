@@ -196,6 +196,8 @@ pub fn run() {
             commands::park_prepare,
             commands::park_map,
             commands::park_spot,
+            commands::park_spots,
+            commands::park_twins,
             commands::pota_list_status,
             commands::pota_list_download,
             commands::export_adif,

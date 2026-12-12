@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Countdown from "./Countdown.svelte";
+  import TwinHint from "./TwinHint.svelte";
+  import ActivationSummary from "./ActivationSummary.svelte";
+  import ActivationPlan from "./ActivationPlan.svelte";
   import { api, errorText, type LogView } from "$lib/api";
   import { isWwff, parkRefs, PARK_REF } from "$lib/exchange";
   import { locatorToLatLon } from "$lib/contestinfo";
@@ -91,6 +94,14 @@
   let byBand = $derived(tally((q) => q.band));
   let byMode = $derived(tally((q) => q.mode));
   let p2p = $derived(onDay.filter((q) => q.rcvd_exch.trim()).length);
+  let summary = $state(false);
+  let planning = $state(false);
+  /** The last five contacts, newest first: who's been worked, at a glance in a pile-up. */
+  let recent = $derived(view.qsos.slice(-5).reverse());
+  const ago = (t: string) => {
+    const m = Math.max(0, Math.round((now - new Date(t).getTime()) / 60_000));
+    return m < 1 ? "now" : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h`;
+  };
 
   /** 00:00 UTC next, when POTA's count starts again. */
   let midnight = $derived(new Date(`${today}T00:00:00Z`).getTime() + 86_400_000);
@@ -167,6 +178,8 @@
 <section>
   <div class="head">
     <h3>Park activation</h3>
+    <button class="spot" onclick={() => (planning = true)} title="Before you go: what's ready for the field, and an alert to post">Plan</button>
+    <button class="spot" onclick={() => (summary = true)} disabled={!counted.length} title="The activation as a picture: the park's map and the numbers, to save and share">Summary</button>
     <button
       class="spot"
       class:nudge={respot}
@@ -210,6 +223,15 @@
         >Now at <input class="mono" bind:value={nowAt} spellcheck="false" /></label
       >
       <button disabled={!moved || !nowAtOk} onclick={() => onpark?.(nowAtRefs.join(", "))} title="Log the next contacts from here">Move</button>
+    </div>
+    <TwinHint value={nowAt} onadd={(r) => (nowAt = [...nowAtRefs, r].join(", "))} />
+  {/if}
+
+  {#if recent.length}
+    <div class="recent" title="The last contacts: to check a call that comes back">
+      {#each recent as q (q.id)}
+        <span class="mono"><b>{q.call}</b> <span class="muted">{q.band} {q.mode} {ago(q.time)}</span></span>
+      {/each}
     </div>
   {/if}
 
@@ -258,6 +280,8 @@
           : "—"}{#if sun.set} · sunset {local(sun.set)}{/if}{/if}
     </p>
   {/if}
+  {#if summary}<ActivationSummary {view} {day} onclose={() => (summary = false)} />{/if}
+  {#if planning}<ActivationPlan {view} onclose={() => (planning = false)} />{/if}
 </section>
 
 <style>
@@ -275,8 +299,10 @@
   .head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
+  }
+  .head h3 {
+    margin-right: auto;
   }
   h3 {
     margin: 0;
@@ -341,6 +367,16 @@
   .spotform input:not([type="checkbox"]) {
     min-width: 0;
     width: 100%;
+  }
+  .recent {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin: 4px 0;
+    padding: 4px 6px;
+    border-radius: var(--radius);
+    background: var(--panel-2);
+    font-size: 0.8rem;
   }
   .nowat {
     display: flex;

@@ -69,6 +69,7 @@
   import { PLANS } from "$lib/bandplan";
   import LogTable from "$lib/components/LogTable.svelte";
   import ScorePanel, { PANEL_TITLES, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
+  import { bandOfKhz } from "$lib/bands";
   import { parkRefs } from "$lib/exchange";
   import { parkData } from "$lib/parks.svelte";
   import { hiddenKey, setViewMode, viewForLog, viewMode, VIEW_MODES } from "$lib/viewmode.svelte";
@@ -2005,6 +2006,19 @@
           onopenings={() => (openingsOpen = true)}
           entryCall={typedCall}
           onrotator={() => (rotatorDialog = true)}
+          onparkspot={(s) =>
+            entry?.workSpot(
+              {
+                time: s.time,
+                freq_khz: s.freq_khz,
+                call: s.activator,
+                spotter: s.spotter,
+                comment: `${s.mode} ${s.comments}`.trim(),
+                band: bandOfKhz(s.freq_khz),
+              },
+              s.reference,
+              s.park_name,
+            )}
           radioKhz={rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null}
           onpark={joined ? undefined : moveTo}
           bind:shown={sideShown}
@@ -2472,6 +2486,7 @@
 {#if awardsOpen && view}
   <AwardsDialog
     qsos={view.qsos}
+    potaLog={view.contest.number_rules === "pota"}
     onclose={() => (awardsOpen = false)}
     ondxcc={() => {
       awardsOpen = false;

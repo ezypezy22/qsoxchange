@@ -325,14 +325,61 @@ struct Places {
     /// An IOTA reference, as OC-001.
     #[serde(skip_serializing_if = "String::is_empty")]
     iota: String,
+    /// The other station's parks, POTA's and WWFF's (US-1234,VKFF-0195): the ones you've hunted.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    park: String,
 }
 
-/// The state and IOTA reference typed in the edit window: blank clears one.
+/// The state, IOTA reference and park(s) typed in the edit window: blank clears one.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PlaceEdit {
     pub state: String,
     pub iota: String,
+    pub park: String,
+}
+
+/// The ADIF fields that say which park the other station was in.
+const PARK_FIELDS: [&str; 3] = ["POTA_REF", "WWFF_REF", "SIG_INFO"];
+
+/// The other station's parks in a contact's ADIF fields: POTA_REF and WWFF_REF, or SIG_INFO when SIG says POTA
+/// or WWFF.
+fn hunted_parks(adif: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    let refs = |k: &str| adif.get(k).and_then(|v| contest::rules::park_refs(v)).unwrap_or_default();
+    let mut out = refs("POTA_REF");
+    out.extend(refs("WWFF_REF"));
+    let sig = adif.get("SIG").map(|s| s.trim().to_ascii_uppercase()).unwrap_or_default();
+    if sig == "POTA" || sig == "WWFF" {
+        out.extend(refs("SIG_INFO"));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Put the other station's parks in a contact's ADIF fields: POTA's in POTA_REF (and SIG POTA, SIG_INFO the
+/// first), WWFF's in WWFF_REF (and SIG WWFF when there's no POTA park). None clears them.
+fn set_hunted_parks(adif: &mut std::collections::BTreeMap<String, String>, refs: &[String]) {
+    let sig_is_park = adif.get("SIG").is_some_and(|s| matches!(s.trim().to_ascii_uppercase().as_str(), "POTA" | "WWFF"));
+    for k in PARK_FIELDS {
+        adif.remove(k);
+    }
+    if sig_is_park {
+        adif.remove("SIG");
+    }
+    let (wwff, pota): (Vec<&String>, Vec<&String>) = refs.iter().partition(|r| contest::rules::is_wwff(r));
+    if !pota.is_empty() {
+        adif.insert("POTA_REF".into(), pota.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
+        adif.insert("SIG".into(), "POTA".into());
+        adif.insert("SIG_INFO".into(), pota[0].clone());
+    }
+    if let Some(w) = wwff.first() {
+        adif.insert("WWFF_REF".into(), (*w).clone());
+        if pota.is_empty() {
+            adif.insert("SIG".into(), "WWFF".into());
+            adif.insert("SIG_INFO".into(), (*w).clone());
+        }
+    }
 }
 
 /// Put an edit's state and IOTA reference in a contact's ADIF fields, or say what's wrong with them.
@@ -349,6 +396,10 @@ fn set_places(adif: &mut std::collections::BTreeMap<String, String>, p: &PlaceEd
             adif.insert(key.into(), value);
         }
     }
+    match contest::rules::park_refs(&p.park) {
+        Some(refs) => set_hunted_parks(adif, &refs),
+        None => return Err("Park: type a park reference such as AU-1961 or VKFF-0195 (several with commas)".into()),
+    }
     Ok(())
 }
 
@@ -363,6 +414,7 @@ fn places(q: &Qso) -> Places {
     Places {
         state: state_code(field("STATE")),
         iota: iota_ref(field("IOTA")),
+        park: hunted_parks(&q.details.adif).join(","),
     }
 }
 
@@ -743,11 +795,21 @@ fn draft_qso(log: &OpenLog, input: &QsoInput) -> Qso {
             qth: input.qth.trim().to_string(),
             comment: input.comment.trim().to_string(),
             // From a lookup, not typed: one that isn't a code is left out rather than refusing the contact.
-            adif: [("STATE", state_code(&input.state)), ("IOTA", iota_ref(&input.iota))]
-                .into_iter()
-                .filter(|(_, v)| !v.is_empty())
-                .map(|(k, v)| (k.to_string(), v))
-                .collect(),
+            adif: {
+                let mut adif: std::collections::BTreeMap<String, String> = [("STATE", state_code(&input.state)), ("IOTA", iota_ref(&input.iota))]
+                    .into_iter()
+                    .filter(|(_, v)| !v.is_empty())
+                    .map(|(k, v)| (k.to_string(), v))
+                    .collect();
+                // A hunted park, in any log but a park activation's (whose parks are its exchange).
+                if !log.def.is_pota() {
+                    let refs = contest::rules::park_refs(&input.park).unwrap_or_default();
+                    if !refs.is_empty() {
+                        set_hunted_parks(&mut adif, &refs);
+                    }
+                }
+                adif
+            },
             ..Default::default()
         },
     }
@@ -2076,6 +2138,12 @@ pub async fn park_spot(state: State<'_, AppState>, spots: Vec<crate::parks::Self
     Ok(out)
 }
 
+/// The activators on the air now: POTA's spots and ParksnPeaks', newest first.
+#[tauri::command]
+pub async fn park_spots() -> CmdResult<Vec<crate::parks::ParkSpot>> {
+    Ok(crate::parks::activator_spots(&qrz_agent()).await?)
+}
+
 /// The map kept for a park, if there is one.
 #[tauri::command(async)]
 pub fn park_map(state: State<AppState>, reference: String) -> Option<crate::parks::ParkMap> {
@@ -2087,22 +2155,34 @@ pub fn pota_list_status(state: State<AppState>) -> crate::parks::ListStatus {
     state.parks.list_status()
 }
 
-/// Download POTA's list of parks (about 10 MB), so parks are named offline.
+/// Download POTA's list of parks (about 10 MB) and VKFF's (from ParksnPeaks, about 2.5 MB), so parks are named,
+/// and two-fers matched, offline.
 #[tauri::command]
 pub async fn pota_list_download(state: State<'_, AppState>) -> CmdResult<crate::parks::ListStatus> {
-    let fail = |e: reqwest::Error| crate::http::describe("The POTA park list", e);
-    let text = reqwest::Client::new()
-        .get(crate::parks::POTA_LIST_URL)
-        .header(reqwest::header::USER_AGENT, qrz_agent())
-        .timeout(std::time::Duration::from_secs(180))
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(fail)?
-        .text()
-        .await
-        .map_err(fail)?;
-    Ok(state.parks.install_list(&text)?)
+    async fn get(url: &str, what: &str) -> CmdResult<String> {
+        let fail = |e: reqwest::Error| crate::http::describe(what, e);
+        reqwest::Client::new()
+            .get(url)
+            .header(reqwest::header::USER_AGENT, qrz_agent())
+            .timeout(std::time::Duration::from_secs(180))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(fail)?
+            .text()
+            .await
+            .map_err(fail)
+    }
+    let (pota, vkff) = tokio::join!(get(crate::parks::POTA_LIST_URL, "The POTA park list"), get(crate::parks::VKFF_LIST_URL, "The VKFF park list"));
+    state.parks.install_list(&pota?)?;
+    state.parks.install_vkff(&vkff?)?;
+    Ok(state.parks.list_status())
+}
+
+/// The same park in the other program (a POTA park's VKFF reference, or the other way), for a two-fer.
+#[tauri::command(async)]
+pub fn park_twins(state: State<AppState>, reference: String) -> Vec<crate::parks::ParkInfo> {
+    state.parks.twins(&reference)
 }
 
 /// A POTA upload file written: its name, park, day and how many contacts.
@@ -3742,12 +3822,38 @@ mod tests {
         assert!(draft("Connecticut", "").details.adif.is_empty());
 
         let mut adif = std::collections::BTreeMap::from([("STATE".to_string(), "CT".to_string()), ("CNTY".to_string(), "CT,HARTFORD".to_string())]);
-        set_places(&mut adif, &PlaceEdit { state: "ma".into(), iota: "oc001".into() }).unwrap();
+        set_places(&mut adif, &PlaceEdit { state: "ma".into(), iota: "oc001".into(), ..Default::default() }).unwrap();
         assert_eq!((adif["STATE"].as_str(), adif["IOTA"].as_str(), adif["CNTY"].as_str()), ("MA", "OC-001", "CT,HARTFORD"));
         set_places(&mut adif, &PlaceEdit::default()).unwrap();
         assert!(!adif.contains_key("STATE") && !adif.contains_key("IOTA"), "blank clears them");
         // Typed: a mistake is said, and nothing changes.
-        assert!(set_places(&mut adif, &PlaceEdit { state: "M4".into(), iota: String::new() }).unwrap_err().starts_with("State"));
-        assert!(set_places(&mut adif, &PlaceEdit { state: String::new(), iota: "XX-1".into() }).unwrap_err().starts_with("IOTA"));
+        assert!(set_places(&mut adif, &PlaceEdit { state: "M4".into(), ..Default::default() }).unwrap_err().starts_with("State"));
+        assert!(set_places(&mut adif, &PlaceEdit { iota: "XX-1".into(), ..Default::default() }).unwrap_err().starts_with("IOTA"));
+    }
+
+    #[test]
+    fn a_hunted_park_is_kept_in_the_adif_and_read_back() {
+        let mut adif = std::collections::BTreeMap::new();
+        // A POTA park and a WWFF reference (a two-fer): POTA takes SIG, WWFF its own field.
+        set_places(&mut adif, &PlaceEdit { park: "au1961, vkff0195".into(), ..Default::default() }).unwrap();
+        assert_eq!(
+            (adif["POTA_REF"].as_str(), adif["SIG"].as_str(), adif["SIG_INFO"].as_str(), adif["WWFF_REF"].as_str()),
+            ("AU-1961", "POTA", "AU-1961", "VKFF-0195")
+        );
+        assert_eq!(hunted_parks(&adif), ["AU-1961", "VKFF-0195"]);
+        // A WWFF reference alone takes SIG too.
+        set_places(&mut adif, &PlaceEdit { park: "VKFF-0232".into(), ..Default::default() }).unwrap();
+        assert_eq!((adif["SIG"].as_str(), adif["SIG_INFO"].as_str()), ("WWFF", "VKFF-0232"));
+        assert!(!adif.contains_key("POTA_REF"));
+        // From another logger: SIG_INFO alone, when SIG says POTA.
+        let imported = std::collections::BTreeMap::from([("SIG".to_string(), "pota".to_string()), ("SIG_INFO".to_string(), "US-0001".to_string())]);
+        assert_eq!(hunted_parks(&imported), ["US-0001"]);
+        // Blank clears them, and leaves another SIG (SOTA, say) alone.
+        let mut other = std::collections::BTreeMap::from([("SIG".to_string(), "SOTA".to_string())]);
+        set_places(&mut other, &PlaceEdit::default()).unwrap();
+        assert_eq!(other.get("SIG").map(String::as_str), Some("SOTA"));
+        set_places(&mut adif, &PlaceEdit::default()).unwrap();
+        assert!(hunted_parks(&adif).is_empty() && !adif.contains_key("SIG"));
+        assert!(set_places(&mut adif, &PlaceEdit { park: "park".into(), ..Default::default() }).unwrap_err().starts_with("Park"));
     }
 }

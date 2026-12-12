@@ -33,6 +33,7 @@
     type Spot,
   } from "$lib/api";
   import { PARK_REF, parkRefs } from "$lib/exchange";
+  import TwinHint from "./TwinHint.svelte";
   import Countdown from "./Countdown.svelte";
 
   let {
@@ -228,6 +229,8 @@
       run: keySet === "run",
       // For WAS: QRZ.com's state for this call (the lookup is cleared whenever the call changes).
       state: useKnown ? (qrz?.state ?? "") : "",
+      // A hunted park, from a park spot clicked, while the call is still the spot's.
+      park: huntPark && huntFor === call.trim().toUpperCase() ? huntPark.reference : "",
     };
   }
 
@@ -291,6 +294,10 @@
       .catch(() => {});
     return () => (current = false);
   });
+
+  /** A park spot clicked in a log that isn't a park activation: the park the station's in, logged with it. */
+  let huntPark = $state<{ reference: string; name: string } | null>(null);
+  let huntFor = $state("");
 
   let callKey = $derived(call.trim().toUpperCase());
   /** The name the log or QRZ.com already has for this station, used when left blank. */
@@ -463,7 +470,8 @@
   }
 
   /** A spot clicked on the band spectrum: tune the radio to it (where it can) and work it. */
-  export async function workSpot(s: Spot) {
+  /** Work a spot: tune to it and fill in the call; `park` is the activator's park, put in Park in a park log. */
+  export async function workSpot(s: Spot, park = "", parkName = "") {
     // The spot's mode, from its comment, frequency or the band plan.
     const m = general && s.band ? spotMode(s.band, s.freq_khz, s.comment) : null;
     const wanted = m && contest.modes.includes(m) ? m : null;
@@ -474,6 +482,12 @@
       return false;
     });
     useSpot(s.call, s.band, s.comment);
+    if (park && contest.number_rules === "pota") rcvdExch = park;
+    else if (park) {
+      // Any other log: the park goes with the contact, for the hunter awards.
+      huntPark = { reference: park, name: parkName };
+      huntFor = s.call.trim().toUpperCase();
+    }
     // Not following a radio: the entry line takes the spot's mode now.
     if (wanted && !following) mode = wanted;
     // Following a radio that was tuned: take the mode too, as the radio reports
@@ -482,6 +496,7 @@
   }
 
   export function clear() {
+    huntPark = null;
     call = "";
     scp = null;
     rcvdRst = defaultRst;
@@ -660,7 +675,7 @@
   </div>
   <div class="workmain">
   <div class="fields">
-    <label class="call">
+    <label class="call" class:pileup={pota}>
       <span>Call<span class="keyhint" title={keyHints} aria-label="Keyboard: {keyHints}">?</span></span>
       <input
         class="mono"
@@ -819,6 +834,15 @@
         </span>
       {/if}
       {#if pota && check.result.warning}<span class="warn">{check.result.warning}</span>{/if}
+      {#if pota && rcvdExch.trim()}
+        <TwinHint value={rcvdExch} onadd={(r) => (rcvdExch = [...parkRefs(rcvdExch), r].join(","))} />
+      {/if}
+      {#if huntPark && huntFor === callKey}
+        <span class="huntpark" title="Logged with the contact, for the POTA and WWFF hunter awards">
+          Park {huntPark.reference}{huntPark.name ? ` · ${huntPark.name}` : ""}
+          <button tabindex="-1" onclick={() => (huntPark = null)} aria-label="Not from this park">✕</button>
+        </span>
+      {/if}
       {#if dx}
         {@const c = dx.country}
         <span class="country">{c.country}</span>
@@ -957,6 +981,16 @@
 </div>
 
 <style>
+  .huntpark {
+    color: var(--ok);
+    font-weight: 600;
+  }
+  .huntpark button {
+    all: unset;
+    cursor: pointer;
+    margin-left: 4px;
+    color: var(--muted);
+  }
   .entry {
     display: flex;
     flex-direction: column;
@@ -1163,6 +1197,12 @@
   .fields input {
     font-size: 1.35rem;
     padding: 6px 8px;
+  }
+  /* A park activation's pile-up: a call big enough to read at a glance. */
+  .call.pileup input {
+    font-size: 1.6rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
   }
   .call input {
     width: 13ch;

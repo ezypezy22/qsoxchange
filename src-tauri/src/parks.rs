@@ -18,7 +18,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const POTA_LIST_URL: &str = "https://pota.app/all_parks_ext.csv";
+/// VKFF's parks (WWFF in Australia), from ParksnPeaks: names and positions.
+pub const VKFF_LIST_URL: &str = "https://parksnpeaks.org/api/assets?asset_type=wwff%20park";
 const POTA_SPOT_URL: &str = "https://api.pota.app/spot/";
+const POTA_SPOTS_URL: &str = "https://api.pota.app/spot/activator";
+const PNP_SPOTS_URL: &str = "https://parksnpeaks.org/api/spots";
 const PNP_SPOT_URL: &str = "https://parksnpeaks.org/api/spots";
 const POTA_PARK_URL: &str = "https://api.pota.app/park/";
 const WWFF_REF_URL: &str = "https://www.gma.rocks/api/ref/?";
@@ -72,13 +76,15 @@ pub struct Parks {
     known: Mutex<BTreeMap<String, ParkInfo>>,
     /// POTA's whole list, read from its file the first time it's wanted.
     list: Mutex<Option<Arc<HashMap<String, ParkInfo>>>>,
+    /// VKFF's list, likewise.
+    vkff: Mutex<Option<Arc<HashMap<String, ParkInfo>>>>,
 }
 
 impl Parks {
     pub fn new(config_dir: &Path) -> Self {
         let dir = config_dir.join("parks");
         let known = std::fs::read_to_string(dir.join("parks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Parks { dir, known: Mutex::new(known), list: Mutex::new(None) }
+        Parks { dir, known: Mutex::new(known), list: Mutex::new(None), vkff: Mutex::new(None) }
     }
 
     fn list_path(&self) -> PathBuf {
@@ -95,12 +101,62 @@ impl Parks {
         list
     }
 
+    fn vkff_path(&self) -> PathBuf {
+        self.dir.join("vkff_parks.json")
+    }
+
+    fn vkff_list(&self) -> Arc<HashMap<String, ParkInfo>> {
+        let mut guard = self.vkff.guard();
+        if let Some(list) = guard.as_ref() {
+            return list.clone();
+        }
+        let list = Arc::new(std::fs::read_to_string(self.vkff_path()).map(|t| parse_vkff_list(&t)).unwrap_or_default());
+        *guard = Some(list.clone());
+        list
+    }
+
+    /// The downloaded lists: how many parks (POTA's and VKFF's), and when the older was fetched.
     pub fn list_status(&self) -> ListStatus {
-        let updated = std::fs::metadata(self.list_path())
-            .and_then(|m| m.modified())
-            .ok()
-            .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
-        ListStatus { count: self.pota_list().len(), updated }
+        let when = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let updated = match (when(self.list_path()), when(self.vkff_path())) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            _ => None,
+        }
+        .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+        ListStatus { count: self.pota_list().len() + self.vkff_list().len(), updated }
+    }
+
+    /// Keep a newly downloaded VKFF list, if it reads as one.
+    pub fn install_vkff(&self, text: &str) -> Result<(), String> {
+        let list = parse_vkff_list(text);
+        if list.len() < 100 {
+            return Err("The VKFF park list didn't download properly: try again later".into());
+        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        std::fs::write(self.vkff_path(), text).map_err(|e| format!("Couldn't keep the VKFF park list: {e}"))?;
+        *self.vkff.guard() = Some(Arc::new(list));
+        Ok(())
+    }
+
+    /// The same park in the other program: a POTA park's VKFF reference, or a VKFF reference's POTA park, matched
+    /// by name or by being within a kilometre. For a two-fer.
+    pub fn twins(&self, reference: &str) -> Vec<ParkInfo> {
+        let Some(r) = rules::park_ref(reference) else { return Vec::new() };
+        let Some(me) = self.lookup(std::slice::from_ref(&r)).pop().flatten() else { return Vec::new() };
+        let other = if rules::is_wwff(&r) { self.pota_list() } else { self.vkff_list() };
+        let name = simple_name(&me.name);
+        let mut out: Vec<(f64, ParkInfo)> = other
+            .values()
+            .filter_map(|p| {
+                let km = match (me.latitude, me.longitude, p.latitude, p.longitude) {
+                    (Some(a), Some(b), Some(c), Some(d)) => crate::geo::distance_between(a, b, c, d),
+                    _ => f64::INFINITY,
+                };
+                (km <= 1.0 || (!name.is_empty() && simple_name(&p.name) == name && km <= 50.0)).then(|| (km, p.clone()))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.into_iter().map(|(_, p)| p).take(3).collect()
     }
 
     /// Keep a newly downloaded POTA list, if it reads as one.
@@ -123,7 +179,7 @@ impl Parks {
             .iter()
             .map(|r| {
                 let r = rules::park_ref(r)?;
-                known.get(&r).cloned().or_else(|| list.get(&r).cloned())
+                known.get(&r).cloned().or_else(|| list.get(&r).cloned()).or_else(|| self.vkff_list().get(&r).cloned())
             })
             .collect()
     }
@@ -281,6 +337,146 @@ pub async fn spot(s: &SelfSpot, pnp: &PnpConfig, agent: &str) -> Result<String, 
     }
 }
 
+/// An activator on the air now, from POTA's or ParksnPeaks' spots.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ParkSpot {
+    pub activator: String,
+    /// The park or reference (US-1234, VKFF-0232).
+    pub reference: String,
+    /// "POTA" or "WWFF".
+    pub program: String,
+    pub park_name: String,
+    pub freq_khz: f64,
+    pub mode: String,
+    /// When it was spotted, UTC (ISO 8601).
+    pub time: String,
+    pub spotter: String,
+    pub comments: String,
+    /// Where it came from: "POTA" or "ParksnPeaks".
+    pub source: String,
+}
+
+/// The activators on the air now: POTA's spots and ParksnPeaks' (for VKFF), newest first. A feed that can't be
+/// reached is left out; an activator spotted on both, at the same reference, is listed once.
+pub async fn activator_spots(agent: &str) -> Result<Vec<ParkSpot>, String> {
+    let client = reqwest::Client::builder().user_agent(agent).timeout(TIMEOUT).build().unwrap_or_default();
+    let (pota, pnp) = tokio::join!(fetch_text(&client, POTA_SPOTS_URL, "POTA"), fetch_text(&client, PNP_SPOTS_URL, "ParksnPeaks"));
+    if let (Err(a), Err(_)) = (&pota, &pnp) {
+        return Err(a.clone());
+    }
+    let mut out = pota.map(|t| parse_pota_spots(&t)).unwrap_or_default();
+    for s in pnp.map(|t| parse_pnp_spots(&t)).unwrap_or_default() {
+        if !out.iter().any(|o| o.activator == s.activator && o.reference == s.reference) {
+            out.push(s);
+        }
+    }
+    out.sort_by(|a, b| b.time.cmp(&a.time));
+    Ok(out)
+}
+
+async fn fetch_text(client: &reqwest::Client, url: &str, service: &str) -> Result<String, String> {
+    client
+        .get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| crate::http::describe(service, e))?
+        .text()
+        .await
+        .map_err(|e| crate::http::describe(service, e))
+}
+
+/// A time as UTC ISO 8601, whether it came with a Z or without (POTA's have none, and are UTC).
+fn utc_time(t: &str) -> String {
+    let t = t.trim();
+    if t.ends_with('Z') || t.contains('+') { t.to_string() } else { format!("{t}Z") }
+}
+
+pub fn parse_pota_spots(text: &str) -> Vec<ParkSpot> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Raw {
+        #[serde(default)]
+        activator: String,
+        #[serde(default)]
+        reference: String,
+        #[serde(default)]
+        frequency: String,
+        #[serde(default)]
+        mode: String,
+        #[serde(default)]
+        spot_time: String,
+        #[serde(default)]
+        spotter: String,
+        #[serde(default)]
+        comments: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        invalid: Option<serde_json::Value>,
+    }
+    let raw: Vec<Raw> = serde_json::from_str(text).unwrap_or_default();
+    raw.into_iter()
+        .filter(|r| r.invalid.as_ref().is_none_or(|v| v.is_null() || v == &serde_json::Value::Bool(false)))
+        .filter_map(|r| {
+            Some(ParkSpot {
+                activator: r.activator.trim().to_ascii_uppercase(),
+                reference: rules::park_ref(&r.reference)?,
+                program: "POTA".into(),
+                park_name: r.name.unwrap_or_default(),
+                freq_khz: r.frequency.trim().parse().ok().filter(|f: &f64| *f > 0.0)?,
+                mode: r.mode.trim().to_ascii_uppercase(),
+                time: utc_time(&r.spot_time),
+                spotter: r.spotter,
+                comments: r.comments.unwrap_or_default(),
+                source: "POTA".into(),
+            })
+        })
+        .collect()
+}
+
+pub fn parse_pnp_spots(text: &str) -> Vec<ParkSpot> {
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        activator: String,
+        #[serde(default)]
+        reference: String,
+        #[serde(default)]
+        frequency: String,
+        #[serde(default)]
+        mode: String,
+        #[serde(default)]
+        referenced_time: String,
+        #[serde(default)]
+        spotter: String,
+        #[serde(default)]
+        comments: Option<String>,
+        #[serde(default)]
+        name: String,
+    }
+    let raw: Vec<Raw> = serde_json::from_str(text).unwrap_or_default();
+    raw.into_iter()
+        .filter_map(|r| {
+            let reference = rules::park_ref(&r.reference)?;
+            // "Heathcote National Park [VKFF-0232] {QF55lv}": the name alone.
+            let name = r.name.split(['[', '{']).next().unwrap_or_default().trim().to_string();
+            Some(ParkSpot {
+                activator: r.activator.trim().to_ascii_uppercase(),
+                program: if rules::is_wwff(&reference) { "WWFF" } else { "POTA" }.into(),
+                reference,
+                park_name: name,
+                freq_khz: r.frequency.trim().parse().ok().filter(|f: &f64| *f > 0.0)?,
+                mode: r.mode.trim().to_ascii_uppercase(),
+                time: utc_time(&r.referenced_time),
+                spotter: r.spotter,
+                comments: r.comments.unwrap_or_default(),
+                source: "ParksnPeaks".into(),
+            })
+        })
+        .collect()
+}
+
 /// Where a position is on the world map at `zoom`, in pixels of 256-pixel tiles (Web Mercator, as OpenStreetMap).
 pub fn world_pixel(lat: f64, lon: f64, zoom: u32) -> (f64, f64) {
     let size = 256.0 * f64::from(1u32 << zoom);
@@ -399,6 +595,58 @@ pub fn parse_pota_list(text: &str) -> HashMap<String, ParkInfo> {
     out
 }
 
+/// A park's name for matching: lower case, letters and digits, "national park" and the like as they are.
+fn simple_name(name: &str) -> String {
+    name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// ParksnPeaks' VKFF parks: [{"code":"VKFF-0195","name":"…","location":"POINT (151.0051 -33.9852)","region":"VK2-SY",…}].
+pub fn parse_vkff_list(text: &str) -> HashMap<String, ParkInfo> {
+    #[derive(Deserialize)]
+    struct Asset {
+        #[serde(default)]
+        code: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        location: Option<String>,
+        #[serde(default)]
+        region: Option<String>,
+        #[serde(default)]
+        is_active: Option<bool>,
+    }
+    let assets: Vec<Asset> = serde_json::from_str(text).unwrap_or_default();
+    assets
+        .into_iter()
+        .filter(|a| a.is_active != Some(false))
+        .filter_map(|a| {
+            let reference = rules::park_ref(&a.code).filter(|r| rules::is_wwff(r))?;
+            // "POINT (lon lat)".
+            let (lon, lat) = a
+                .location
+                .as_deref()
+                .and_then(|p| p.trim().strip_prefix("POINT")?.trim().strip_prefix('(')?.strip_suffix(')').map(str::to_string))
+                .and_then(|xy| {
+                    let mut it = xy.split_whitespace().map(|v| v.parse::<f64>().ok());
+                    Some((it.next()??, it.next()??))
+                })
+                .map_or((None, None), |(x, y)| (Some(x), Some(y)));
+            Some((
+                reference.clone(),
+                ParkInfo {
+                    reference,
+                    program: "WWFF".into(),
+                    name: a.name,
+                    location: a.region.unwrap_or_default(),
+                    latitude: lat,
+                    longitude: lon,
+                    ..Default::default()
+                },
+            ))
+        })
+        .collect()
+}
+
 /// A line of CSV whose fields may be quoted (with "" for a quote inside one).
 fn csv_fields(line: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -423,6 +671,41 @@ fn csv_fields(line: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_both_spot_feeds() {
+        let pota = r#"[{"spotId":1,"activator":"k8omb","frequency":"14080","mode":"FT4","reference":"US-2335","spotTime":"2026-12-12T00:00:26","spotter":"K3GMQ-#","comments":"RBN -17 dB","name":"Eisenhower State Park","invalid":null},
+                       {"activator":"X1X","frequency":"0","mode":"SSB","reference":"US-1","spotTime":"2026-12-12T00:00:00"}]"#;
+        let s = parse_pota_spots(pota);
+        assert_eq!(s.len(), 1, "a spot without a frequency or a park is left out");
+        assert_eq!((s[0].activator.as_str(), s[0].reference.as_str(), s[0].freq_khz, s[0].time.as_str()), ("K8OMB", "US-2335", 14080.0, "2026-12-12T00:00:26Z"));
+        assert_eq!(s[0].park_name, "Eisenhower State Park");
+        let pnp = r#"[{"id":20892,"comments":"","referenced_time":"2026-12-11T23:49:50.529Z","name":"Heathcote National Park [VKFF-0232] {QF55lv}","reference":"VKFF-0232","frequency":"7144.0","mode":"SSB","activator":"VK2HBG","spotter":"VK2BYF"}]"#;
+        let p = parse_pnp_spots(pnp);
+        assert_eq!((p[0].program.as_str(), p[0].park_name.as_str(), p[0].freq_khz), ("WWFF", "Heathcote National Park", 7144.0));
+    }
+
+    #[test]
+    fn reads_vkff_and_finds_the_twin_park() {
+        let vkff = r#"[{"code":"VKFF-0195","name":"Georges River National Park","location":"POINT (151.0051 -33.9852)","region":"VK2-SY","is_active":true},
+                       {"code":"VKFF-0232","name":"Heathcote National Park","location":"POINT (150.98 -34.13)","region":"VK2-SY","is_active":true},
+                       {"code":"VKFF-9999","name":"Gone","location":"POINT (1 1)","is_active":false}]"#;
+        let list = parse_vkff_list(vkff);
+        assert_eq!(list.len(), 2);
+        let g = &list["VKFF-0195"];
+        assert_eq!((g.latitude, g.longitude, g.location.as_str()), (Some(-33.9852), Some(151.0051), "VK2-SY"));
+
+        let dir = std::env::temp_dir().join(format!("qsox-twins-{}", std::process::id()));
+        let parks = Parks::new(&dir);
+        *parks.vkff.guard() = Some(Arc::new(list));
+        let pota = "\"reference\",\"name\",\"active\",\"entityId\",\"locationDesc\",\"latitude\",\"longitude\",\"grid\"\n\
+                    \"AU-1961\",\"Georges River National Park\",\"1\",\"150\",\"AU-NSW\",\"-33.9852\",\"151.005\",\"QF56ma\"\n";
+        *parks.list.guard() = Some(Arc::new(parse_pota_list(pota)));
+        assert_eq!(parks.twins("AU-1961").iter().map(|p| p.reference.as_str()).collect::<Vec<_>>(), ["VKFF-0195"]);
+        assert_eq!(parks.twins("vkff0195").iter().map(|p| p.reference.as_str()).collect::<Vec<_>>(), ["AU-1961"]);
+        assert!(parks.twins("VKFF-0232").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn reads_potas_list() {

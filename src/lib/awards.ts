@@ -41,6 +41,8 @@ export interface AwardContact {
   state: string;
   /** An IOTA reference (OC-001), or "". */
   iota: string;
+  /** The parks the station was in (AU-1961, VKFF-0195), hunted or park-to-park; none for most. */
+  parks?: string[];
   /** Who has confirmed it. */
   confirmed: readonly Source[];
 }
@@ -361,6 +363,37 @@ export function awardDefs(entities: readonly { dxcc: number; name: string; prefi
       workedOnly: true,
     },
     {
+      id: "potahunter",
+      name: "POTA parks hunted",
+      sponsor: "POTA",
+      rulesUrl: "https://docs.pota.app/docs/awards.html",
+      unitName: "park",
+      unitsName: "parks",
+      unitOf: (c) => (c.parks ?? []).filter((p) => !isWwffRef(p)),
+      nameOf: (id) => id,
+      bands: [...HF_6, "2m"],
+      byMode: false,
+      levels: () => [10, 25, 50, 100, 200, 300, 400, 500, 750, 1000],
+      sources: [],
+      workedOnly: true,
+    },
+    {
+      id: "wwffhunter",
+      name: "WWFF references hunted",
+      sponsor: "WWFF",
+      rulesUrl: "https://wwff.co/awards/",
+      unitName: "reference",
+      unitsName: "references",
+      unitOf: (c) => (c.parks ?? []).filter(isWwffRef),
+      nameOf: (id) => id,
+      bands: [...HF_6, "2m"],
+      byMode: false,
+      // VKFF's first hunter award is at 10; WWFF's at 44.
+      levels: () => [10, 44, 100, 200, 300, 400, 500, 1000],
+      sources: [],
+      workedOnly: true,
+    },
+    {
       id: "vucc",
       name: "VUCC",
       sponsor: "ARRL",
@@ -394,6 +427,9 @@ export function awardDefs(entities: readonly { dxcc: number; name: string; prefi
     },
   ];
 }
+
+/** A WWFF reference (VKFF-0195, KFF-1234): its prefix ends in FF. The rest are POTA parks. */
+const isWwffRef = (ref: string) => /^[A-Z0-9]{1,2}FF-/.test(ref);
 
 /** The units to list: the award's own, or for an open-ended one, those in the tally, in order. */
 export function unitsOf(def: AwardDef, tallies: Map<string, UnitTally>): Unit[] {

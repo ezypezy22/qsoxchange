@@ -179,6 +179,8 @@ pub struct QsoInput {
     /// For awards: the station's state or province and IOTA reference (from a QRZ.com lookup), kept if they're valid.
     pub state: String,
     pub iota: String,
+    /// The other station's park(s), from a park spot clicked (a hunter's log): kept in its ADIF fields.
+    pub park: String,
     /// Logged while running (calling CQ), not searching and pouncing: it isn't spotted on the
     /// SDR's band display, where it would only pile up on your own frequency.
     pub run: bool,

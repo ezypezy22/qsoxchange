@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
+  import TwinHint from "./TwinHint.svelte";
   import { parkRefs, sentHint, sentNumberProblem } from "$lib/exchange";
   import { codeMatches, isLocator, isRover, numberMeaning, pad, type Bonus, type ContestDef, type LogSetup } from "$lib/api";
 
@@ -387,6 +388,9 @@
             />
           {/if}
         </label>
+        {#if contest.number_rules === "pota"}
+          <TwinHint value={setup.sent_number} onadd={(r) => (setup.sent_number = [...parkRefs(setup.sent_number), r].join(", "))} />
+        {/if}
         {#if list}
           {#if contest.number_list_error}
             <p class="hint warn">{contest.number_list_error}. Until then, codes can't be checked.</p>

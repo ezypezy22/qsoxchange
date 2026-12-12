@@ -80,11 +80,16 @@ pub fn distance_km_limited(a: &str, b: &str, max_chars: Option<usize>) -> Option
 pub fn distance_km(a: &str, b: &str) -> Option<f64> {
     let (lat1, lon1) = center(a)?;
     let (lat2, lon2) = center(b)?;
+    Some(distance_between(lat1, lon1, lat2, lon2))
+}
+
+/// Great-circle distance between two positions, in degrees north and east.
+pub fn distance_between(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
     let dp = (lat2 - lat1).to_radians();
     let dl = (lon2 - lon1).to_radians();
     let h = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-    Some(2.0 * EARTH_RADIUS_KM * h.sqrt().asin())
+    2.0 * EARTH_RADIUS_KM * h.sqrt().asin()
 }
 
 #[cfg(test)]

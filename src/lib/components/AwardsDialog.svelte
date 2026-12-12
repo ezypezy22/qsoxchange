@@ -3,6 +3,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Modal from "./Modal.svelte";
   import { api, errorText, modeClass, type DxccEntity, type QsoRow } from "$lib/api";
+  import { PARK_REF, parkRefs } from "$lib/exchange";
   import { wpxPrefix } from "$lib/callsign";
   import {
     awardDefs,
@@ -24,10 +25,13 @@
 
   let {
     qsos,
+    potaLog = false,
     onclose,
     ondxcc,
   }: {
     qsos: QsoRow[];
+    /** A park activation's log: its exchange is the other station's park. */
+    potaLog?: boolean;
     onclose: () => void;
     /** Open the DXCC window, for the Challenge, 5-Band DXCC and the countries over time. */
     ondxcc?: () => void;
@@ -138,6 +142,8 @@
         grid: r.rcvd_locator,
         state: r.state ?? "",
         iota: r.iota ?? "",
+        // Hunted parks, and in a park log the park-to-park ones (its exchange).
+        parks: parkRefs(r.park || (potaLog ? r.rcvd_exch : "")).filter((p) => PARK_REF.test(p)),
         confirmed: confirmations(r),
       }))),
   );

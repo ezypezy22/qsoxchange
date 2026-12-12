@@ -26,6 +26,7 @@
     type CheckResult,
     type ChatConfig,
     type ClusterStatus,
+    type ParkSpot,
     type DateRange,
     type HeardReport,
     type HeardStatus,
@@ -39,6 +40,7 @@
   import PopOutButton from "./PopOutButton.svelte";
   import ActivationPanel from "./ActivationPanel.svelte";
   import ParkCard from "./ParkCard.svelte";
+  import ParkSpots from "./ParkSpots.svelte";
   import ChatPanel from "./ChatPanel.svelte";
   import RotatorPanel from "./RotatorPanel.svelte";
   import { rotator, watchRotator } from "$lib/rotator.svelte";
@@ -82,6 +84,7 @@
     onrotator,
     radioKhz = null,
     onpark,
+    onparkspot,
     shown = $bindable(0),
     collapsed = false,
   }: {
@@ -140,6 +143,9 @@
     radioKhz?: number | null;
     /** A park activation: move to other parks. */
     onpark?: (parks: string) => void;
+    /** A park spot clicked: tune to it and fill in its call and park. */
+    onparkspot?: (spot: ParkSpot) => void;
+
     /** How many tiles the column is showing: none in Minimal leaves no column at all. */
     shown?: number;
     /** Out of sight altogether (Minimal, with nothing to show), but still there, so Chat stays connected. */
@@ -224,6 +230,7 @@
   type TileId =
     | "pota"
     | "park"
+    | "parkspots"
     | "dxcc"
     | "bands"
     | "info"
@@ -238,7 +245,7 @@
     | "rotator"
     | "previous";
   /** The order they come in until they're moved: general logs' tiles and contest logs' in one list. */
-  const DEFAULT_ORDER: TileId[] = ["pota", "park", "dxcc", "bands", "info", "conditions", "map", "rotator", "score", "time", "contestBands", "cluster", "dxped", "chat", "previous"];
+  const DEFAULT_ORDER: TileId[] = ["pota", "park", "parkspots", "dxcc", "bands", "info", "conditions", "map", "rotator", "score", "time", "contestBands", "cluster", "dxped", "chat", "previous"];
 
   function savedOrder(): TileId[] {
     try {
@@ -256,6 +263,7 @@
   const TILE_NAMES: Record<TileId, string> = {
     pota: "Park activation",
     park: "Park",
+    parkspots: "Park spots",
     dxcc: "DXCC countries",
     bands: "By band",
     info: "Contest info",
@@ -305,6 +313,9 @@
 
   /** A park activation log: the Park activation and Park tiles (see ActivationPanel and ParkCard). */
   let pota = $derived(view.contest.number_rules === "pota");
+  /** The parks worked in this log (park-to-park, or hunted), to mark a spot's park NEW. */
+  let parksWorked = $derived(new Set(view.qsos.flatMap((q) => parkRefs(q.park || (pota ? q.rcvd_exch : "")))));
+  const parkWorked = (reference: string) => parksWorked.has(reference);
 
   /** Whether a tile belongs here, for this log, hidden or not. */
   function available(t: TileId): boolean {
@@ -312,6 +323,8 @@
       case "pota":
       case "park":
         return !!pota && !only;
+      case "parkspots":
+        return !!onparkspot && !only;
       case "dxcc":
         return general && shows("dxcc");
       case "bands":
@@ -458,6 +471,8 @@
 {#snippet tile(id: TileId)}
   {#if id === "pota" && pota}
     <ActivationPanel {view} {radioKhz} {onpark} />
+  {:else if id === "parkspots" && onparkspot}
+    <ParkSpots {band} worked={parkWorked} onwork={onparkspot} />
   {:else if id === "park" && pota}
     <ParkCard references={parkRefs(view.setup.sent_number)} />
   {:else if id === "dxcc"}

@@ -154,3 +154,12 @@ test("Any award counted for one year, or one continent", () => {
   assert.deepEqual(keys({ cont: "NA" }), ["291"]);
   assert.deepEqual(keys({ year: 2025, cont: "OC" }), ["150"]);
 });
+
+test("POTA and WWFF parks hunted: worked is enough, each program its own", () => {
+  const pota = award("potahunter");
+  const wwff = award("wwffhunter");
+  const contacts = [qso("VK2AAA", { parks: ["AU-1961", "VKFF-0195"] }), qso("VK3BBB", { parks: ["AU-0001"] }), qso("VK4CCC")];
+  assert.deepEqual([...tally(pota, contacts, { mode: "all", sources: [] }).keys()].sort(), ["AU-0001", "AU-1961"]);
+  assert.deepEqual([...tally(wwff, contacts, { mode: "all", sources: [] }).keys()], ["VKFF-0195"]);
+  assert.deepEqual(progress(pota, tally(pota, contacts, { mode: "all", sources: [] }), "all"), { worked: 2, confirmed: 2, next: 10, reached: null });
+});

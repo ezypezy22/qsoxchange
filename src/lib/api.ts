@@ -248,6 +248,8 @@ export type QsoRow = Qso &
     /** For awards: the station's US state or Canadian province, and IOTA reference, where the contact has them. */
     state?: string;
     iota?: string;
+    /** The other station's park(s), POTA's and WWFF's, where the contact has them (a hunter's). */
+    park?: string;
     /** eQSL says the station that sent its eQSL is Authenticity Guaranteed. */
     eqsl_ag?: boolean;
   };
@@ -442,12 +444,15 @@ export interface QsoInput {
   /** For awards: the station's state or province and IOTA reference, from a QRZ.com lookup. */
   state?: string;
   iota?: string;
+  /** The other station's park(s), from a park spot clicked: kept for hunting awards. */
+  park?: string;
 }
 
-/** A contact's state and IOTA reference as typed in the edit window: blank clears one. */
+/** A contact's state, IOTA reference and park(s) as typed in the edit window: blank clears one. */
 export interface PlaceEdit {
   state: string;
   iota: string;
+  park: string;
 }
 
 /** Whether a country has been worked before (on a band, in a mode class). */
@@ -773,6 +778,21 @@ export interface ParkMap {
   tiles: { col: number; row: number; png: string }[];
   x: number;
   y: number;
+}
+
+/** An activator on the air now, from POTA's or ParksnPeaks' spots. */
+export interface ParkSpot {
+  activator: string;
+  reference: string;
+  program: "POTA" | "WWFF" | "SOTA";
+  park_name: string;
+  freq_khz: number;
+  mode: string;
+  /** UTC, ISO 8601. */
+  time: string;
+  spotter: string;
+  comments: string;
+  source: string;
 }
 
 /** A POTA upload file written: its name, park, UTC day (YYYY-MM-DD) and how many contacts. */
@@ -1237,6 +1257,10 @@ export const api = {
   parkPrepare: (references: string[]) =>
     invoke<{ reference: string; info: ParkInfo | null; error: string | null }[]>("park_prepare", { references }),
   parkMap: (reference: string) => invoke<ParkMap | null>("park_map", { reference }),
+  /** The same park in the other program (a POTA park's VKFF reference, or the other way), for a two-fer. */
+  parkTwins: (reference: string) => invoke<ParkInfo[]>("park_twins", { reference }),
+  /** The activators on the air now (POTA's and ParksnPeaks' spots), newest first. */
+  parkSpots: () => invoke<ParkSpot[]>("park_spots"),
   /** Spot yourself for each reference (POTA's to POTA, WWFF's to ParksnPeaks): a sentence for each, ✗ for a failure. */
   parkSpot: (spots: { activator: string; reference: string; freq_khz: number; mode: string; comment: string }[]) =>
     invoke<string[]>("park_spot", { spots }),
