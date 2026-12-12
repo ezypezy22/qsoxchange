@@ -9,6 +9,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+## [26.12.26] - 2026-12-12
+
 ### Added
 
 - **Park activations: POTA, and WWFF / VKFF.** A new log type, **Park activation (POTA, WWFF / VKFF)**: a general log (name and QTH lookups, DXCC, awards and the online logbooks work as usual) with your park's references in the log setup (a POTA park such as `AU-1961`, several for an n-fer, and a WWFF reference such as `VKFF-0195`, one at a time), and a **Park** box on the entry line for the other station's on a park-to-park contact. References are tidied as they're logged (`au1961` becomes `AU-1961`), and one that isn't a park is flagged. Each station counts once per band and mode (CW, phone or data) on each UTC day. A **Park activation** panel shows each POTA park's contacts on the UTC day against the ten an activation needs (sessions on the same day add up), each WWFF reference's in the whole log against its total (10 for VKFF, 44 for WWFF elsewhere, built up over activations), the contacts in the last hour and the park-to-park ones. **Log › Park upload files…** writes the files the programs take, without dupes: for pota.app, one for each POTA park and UTC day (`CALL@PARK-YYYYMMDD.adi`, the park in MY_SIG_INFO); for the WWFF (VKFF) log manager, one for each reference (`CALL@REF YYYYMMDD.adi`, MY_SIG WWFF). Exported ADIF carries the references (POTA in MY_SIG and SIG, WWFF in MY_WWFF_REF and WWFF_REF), and importing reads the other station's. A park log opens in its own **POTA** view (under View) with only what an activation needs: the entry line, the activation's progress, Worked before and the log; opening another log goes back to the view you had.
