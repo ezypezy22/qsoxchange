@@ -2717,6 +2717,15 @@
     color: var(--bg);
     font-weight: 700;
   }
+  /* Its own hover: the general one is dark, which hid the dark text. */
+  .update:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 85%, white);
+    border-color: var(--accent);
+    color: var(--bg);
+  }
+  .update:disabled {
+    opacity: 0.75;
+  }
   .theme-toggle {
     display: flex;
     align-items: center;

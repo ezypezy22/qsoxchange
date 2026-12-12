@@ -947,6 +947,8 @@ export interface ChatMessage {
   text: string;
   /** Unix time, milliseconds. */
   time: number;
+  /** A private message's other station (`room` is then "@"). */
+  to?: string;
 }
 
 export interface Settings {

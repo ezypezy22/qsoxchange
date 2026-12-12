@@ -66,6 +66,26 @@ Pass them to Docker with `-e`, e.g. `-e QSOX_CHAT_MAX_PER_IP=3`.
   fill the server, or make it send the history over and over.
 - A connection that doesn't answer for 75 seconds is dropped, so a station that vanished
   gives its place back.
+- Status changes and room requests (making, locking, inviting, deleting): 10 in 30 seconds
+  from each connection. Each station may have 3 rooms of its own, and the chat 40 in all;
+  a locked room up to 50 members.
+
+## Rooms and private messages
+
+Besides the four rooms everyone has, stations can make rooms of their own (from
+QSOXchange 26.12.27 on): **open**, which everyone sees, or **locked**, which only the
+owner and the stations they invite see. The owner can lock or unlock it, invite and
+remove members, and delete it; so can an operator (`QSOX_CHAT_ADMINS`). Stations' rooms
+are kept in `rooms.json` in the data folder; what's said in them is kept in
+`history.json` with the rest, so you, the operator, can read a locked room's messages
+there.
+
+**Private messages** between two stations go only to the two of them, and are kept in
+memory only (the last 50 between each pair), never written to disk. A station on an
+older QSOXchange can't take them: the sender is told so.
+
+Older QSOXchanges carry on as before: they see the four rooms and any open ones from
+when they connected, and never see locked rooms or private messages.
 
 ## Callsigns
 
@@ -184,17 +204,30 @@ JSON text frames over a WebSocket at `/ws`.
 
 From the station:
 
-- `{"type":"hello","call":"VK2YI","key":"…"}` first, within 10 seconds; `key` is the one the
-  server gave this callsign, left out the first time.
+- `{"type":"hello","call":"VK2YI","key":"…","v":2}` first, within 10 seconds; `key` is the one the
+  server gave this callsign, left out the first time; `v` 2 says it knows private messages,
+  stations' rooms and statuses.
 - `{"type":"say","room":"dx","text":"3B9KW 21025 CW"}`: up to 500 characters,
-  at most 5 messages in 10 seconds.
+  at most 5 messages in 10 seconds. With `"to":"VK3IK"` (and no room) it's a private message.
+- `{"type":"status","status":"away"}`: `online`, `away` or `busy`.
+- `{"type":"create_room","name":"Club net","locked":true}`, `{"type":"lock_room","room":"r1","locked":false}`,
+  `{"type":"invite","room":"r1","call":"VK3IK"}`, `{"type":"remove_member","room":"r1","call":"VK3IK"}`
+  (yourself, to leave) and `{"type":"delete_room","room":"r1"}`.
 
 From the server:
 
-- `welcome`: `you` (the callsign), `rooms` (`id`, `name`), `history` (recent
-  messages) and `online` (callsigns), and `key` when this sign-in registered the callsign.
+- `welcome`: `you` (the callsign), `rooms` (`id`, `name`, and for a station's room `owner`,
+  `locked` and `members`), `history` (recent messages this station may see), `online`
+  (callsigns), `presence` (each one's status), `version` (2), and `key` when this sign-in
+  registered the callsign.
 - `pending`: `you`, and `key` when this sign-in registered it: waiting for approval; the
   connection then closes.
-- `message`: `id`, `room`, `call`, `text`, `time` (Unix milliseconds).
+- `message`: `id`, `room`, `call`, `text`, `time` (Unix milliseconds); a private one has
+  `room` `@` and `to`.
 - `online`: `calls`, whenever someone connects or leaves.
-- `error`: `code` (`taken`, `blocked`, `full`, `unavailable`, `callsign` or `slow`) and `text`.
+- `presence`: `calls`, each one's status, whenever one changes (to version 2 stations).
+- `rooms`: the rooms this station can see, when they change; `room_history`: `room` and
+  `history`, for a room it can newly see (it was invited to a locked one).
+- `notice`: `text`, what a room request did or why it couldn't.
+- `error`: `code` (`taken`, `blocked`, `full`, `unavailable`, `callsign`, `slow`, or `refused`
+  for something said that couldn't go) and `text`.

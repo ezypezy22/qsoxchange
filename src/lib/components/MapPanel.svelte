@@ -82,12 +82,15 @@
   const KEY = "qsoxchange.map";
   type Layers = { spots: boolean; qsos: boolean; heard: boolean; log: boolean; night: boolean; ambient: boolean; toMe: boolean; dxcc: boolean; aurora: boolean };
   const DEFAULT_LAYERS: Layers = { spots: true, qsos: true, heard: true, log: false, night: true, ambient: true, toMe: true, dxcc: false, aurora: false };
-  /** What the land and sea look like: dots, NASA's Blue Marble (with the Black Marble's city lights by night), or the lights alone. */
-  type Look = "dots" | "satellite" | "lights";
+  /** What the land and sea look like: dots, NASA's Blue Marble (with the Black Marble's city lights by night), the
+   * lights alone, or Esri's imagery or street map (fetched from Esri, so they need the internet). */
+  type Look = "dots" | "satellite" | "lights" | "esri" | "esristreet";
   const LOOKS: { id: Look; name: string; title: string }[] = [
     { id: "dots", name: "Dots", title: "The land as dots: the clearest under spots and arcs" },
-    { id: "satellite", name: "Satellite", title: "NASA's Blue Marble: the Earth from space. With Night on, the night side shows the city lights" },
+    { id: "satellite", name: "Satellite", title: "NASA's Blue Marble: the Earth from space. With Greyline on, the night side shows the city lights" },
     { id: "lights", name: "City lights", title: "NASA's Black Marble: the Earth at night, its city lights" },
+    { id: "esri", name: "Esri imagery", title: "Esri's World Imagery: satellite and aerial photos of the world (needs the internet)" },
+    { id: "esristreet", name: "Esri streets", title: "Esri's World Street Map: countries, roads and places (needs the internet)" },
   ];
   function loadSaved(): { layers: Layers; proj: Proj; look: Look } {
     try {
@@ -264,8 +267,52 @@
 
   type Picture = { w: number; h: number; px: Uint8ClampedArray };
   const PICTURES = { day: "maps/blue-marble.jpg", night: "maps/black-marble.jpg" } as const;
-  const pictures: Partial<Record<keyof typeof PICTURES, Picture>> = {};
-  const loading = new Set<keyof typeof PICTURES>();
+  /** Esri's maps, as Web Mercator tiles, made into a flat world like NASA's. */
+  const ESRI = {
+    esri: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile",
+    esristreet: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile",
+  } as const;
+  type PictureId = keyof typeof PICTURES | keyof typeof ESRI;
+  const pictures: Partial<Record<PictureId, Picture>> = {};
+  const loading = new Set<PictureId>();
+
+  /** Esri's world at zoom 3 (8 × 8 tiles, 2048 pixels across), turned from Web Mercator into a flat map of the world
+   * (latitude straight down the picture), as `paintPicture` samples. Beyond 85° (where Mercator stops) the edge
+   * row is repeated. */
+  function loadEsri(which: keyof typeof ESRI) {
+    if (pictures[which] || loading.has(which)) return;
+    loading.add(which);
+    const Z = 3;
+    const N = 1 << Z;
+    const S = 256 * N;
+    const merc = document.createElement("canvas");
+    merc.width = merc.height = S;
+    const mg = merc.getContext("2d")!;
+    const tiles: Promise<void>[] = [];
+    for (let x = 0; x < N; x++)
+      for (let y = 0; y < N; y++) {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.src = `${ESRI[which]}/${Z}/${y}/${x}`;
+        tiles.push(img.decode().then(() => mg.drawImage(img, x * 256, y * 256)));
+      }
+    Promise.all(tiles)
+      .then(() => {
+        const flat = document.createElement("canvas");
+        flat.width = S;
+        flat.height = S / 2;
+        const fg = flat.getContext("2d", { willReadFrequently: true })!;
+        for (let v = 0; v < flat.height; v++) {
+          const lat = Math.min(85.05, Math.max(-85.05, 90 - ((v + 0.5) / flat.height) * 180)) * D2R;
+          const y = ((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2) * S;
+          fg.drawImage(merc, 0, Math.min(S - 1, Math.max(0, Math.floor(y))), S, 1, 0, v, S, 1);
+        }
+        pictures[which] = { w: flat.width, h: flat.height, px: fg.getImageData(0, 0, flat.width, flat.height).data };
+        picturesVersion++;
+      })
+      .catch(() => (lookProblem = "Couldn't fetch Esri's map: is there an internet connection?"))
+      .finally(() => loading.delete(which));
+  }
   /** Bumped as each picture arrives, so the map is drawn again with it. */
   let picturesVersion = $state(0);
   let lookProblem = $state("");
@@ -292,14 +339,17 @@
   $effect(() => {
     if (look === "satellite") loadPicture("day");
     if (look === "lights" || (look === "satellite" && layers.night)) loadPicture("night");
+    if (look === "esri" || look === "esristreet") loadEsri(look);
   });
 
   /** The picture under every few pixels of the map, whatever its projection, for `paintBase`. By day the Blue
-   * Marble; with Night on, the Black Marble's lights on the night side, the two blended across the gray line. */
+   * Marble (or Esri's map); with Greyline on, the Black Marble's lights on the night side (or Esri's darkened), the two
+   * blended across the gray line. */
   let pictureCanvas: HTMLCanvasElement | null = null;
   function paintPicture(g: CanvasRenderingContext2D, sn: { dec: number; lon: number }) {
-    const day = look === "satellite" ? pictures.day : undefined;
-    const night = look === "lights" || layers.night ? pictures.night : undefined;
+    const day = look === "satellite" ? pictures.day : look === "esri" || look === "esristreet" ? pictures[look] : undefined;
+    // City lights on the night side with NASA's picture; Esri's maps are shaded instead.
+    const night = look === "lights" || (layers.night && look === "satellite") ? pictures.night : undefined;
     if (!day && !night) return;
     // Every other pixel: the pictures are no sharper than that until the map is well zoomed in, and it keeps dragging smooth.
     const step = W * H > 200_000 ? 2 : 1;
@@ -1680,7 +1730,7 @@
     <button class:on={layers.log} aria-pressed={layers.log} onclick={() => toggle("log")} title="Every contact in this log, as a dot in its band's colour: at its grid square if it has one, else the middle of its country">Log</button>
     {#if general}<button class:on={layers.dxcc} aria-pressed={layers.dxcc} onclick={() => toggle("dxcc")} title="Colour the land by DXCC entity: confirmed (LoTW or card), worked, or not worked yet. Pick a band below to see it for one band">DXCC</button>{/if}
     <button class:on={layers.aurora} aria-pressed={layers.aurora} onclick={() => toggle("aurora")} title="The aurora: NOAA's live OVATION forecast of where it can be seen. Paths through it, over the poles, fade and flutter">Aurora</button>
-    <button class:on={layers.night} aria-pressed={layers.night} onclick={() => toggle("night")} title="Shade the night side of the world, with the gray line (dawn and dusk) and the sun where it's overhead">Night</button>
+    <button class:on={layers.night} aria-pressed={layers.night} onclick={() => toggle("night")} title="Shade the night side of the world, with the greyline (dawn and dusk) and the sun where it's overhead">Greyline</button>
     <button class:on={layers.ambient} aria-pressed={layers.ambient} onclick={() => toggle("ambient")} title="Between new spots, fly recent ones again so the map keeps moving">Ambient</button>
     <button class:on={layers.toMe && !!home} aria-pressed={layers.toMe} onclick={() => toggle("toMe")} title={layers.toMe ? "Spot arcs run from the DX to your station. Click to draw them from the spotter to the DX instead" : "Spot arcs run from the spotter to the DX. Click to draw them from the DX to your station"}>{layers.toMe ? "To me" : "Spotter"}</button>
     <button class="heardchart" onclick={() => (heardOpen = true)} title="Where you're heard: the stations hearing you by beam heading and distance, from the Reverse Beacon Network and PSK Reporter">◔ Heard chart</button>
@@ -1698,6 +1748,12 @@
       ondblclick={resetView}
       aria-label="World map: arcs from spotted stations to yours, and from your station to each contact. Drag to move, Ctrl or Cmd and the wheel to zoom, double-click to reset, Alt-click to turn the rotator there."
     ></canvas>
+    {#if look === "esri" || look === "esristreet"}
+      <!-- Esri asks for its maps' sources to be credited. -->
+      <div class="credit">
+        {look === "esri" ? "Esri, Maxar, Earthstar Geographics, and the GIS User Community" : "Esri, HERE, Garmin, USGS, NGA, OpenStreetMap contributors"}
+      </div>
+    {/if}
     {#if layers.aurora}
       <div class="aurorakey" title={auroraNote || "NOAA SWPC's OVATION aurora forecast, the chance of seeing it, fetched every ten minutes"}>
         <i></i>{auroraNote ? "Aurora: not available" : auroraFor ? `Aurora · NOAA forecast ${auroraFor.slice(11, 16)}Z` : "Aurora: fetching…"}
@@ -1994,6 +2050,15 @@
   :global(:root[data-theme="light"]) section {
     --dxcc-worked: #86b6ef;
     --dxcc-confirmed: #1c5cab;
+  }
+  .credit {
+    position: absolute;
+    right: 6px;
+    bottom: 4px;
+    font-size: 0.62rem;
+    color: #fff;
+    text-shadow: 0 0 3px #000;
+    pointer-events: none;
   }
   .aurorakey {
     position: absolute;

@@ -27,7 +27,9 @@
     hidden?: boolean;
   } = $props();
 
-  type Room = { id: string; name: string };
+  /** A room: the chat's own, or one a station made (open, or locked to its members). */
+  type Room = { id: string; name: string; owner?: string; locked?: boolean; members?: string[] };
+  type Presence = "online" | "away" | "busy";
   const KEEP = 500;
   const ROOM_KEY = "qsoxchange.chat.room";
   const POPUPS_KEY = "qsoxchange.chat.popups";
@@ -35,6 +37,115 @@
   let rooms = $state<Room[]>([]);
   let messages = $state<ChatMessage[]>([]);
   let online = $state<string[]>([]);
+  /** Each station online and its status; and whether the server knows private messages, rooms and statuses. */
+  let presence = $state<Record<string, string>>({});
+  let serverV2 = $state(false);
+
+  // Private messages: a conversation's tab is "@" and the other station's call.
+  /** Conversations opened, beside those with messages already. */
+  let dmOpen = $state<string[]>([]);
+  const dmWith = (m: ChatMessage) => (m.call === me ? m.to : m.call) ?? "";
+  /** Where a message belongs: its room, or its private conversation. */
+  const keyOf = (m: ChatMessage) => (m.room === "@" ? `@${dmWith(m)}` : m.room);
+  let dms = $derived([...new Set([...dmOpen, ...messages.filter((m) => m.room === "@").map(dmWith)])].filter(Boolean));
+  /** A room's or conversation's name, for notices. */
+  const placeOf = (m: ChatMessage) => (m.room === "@" ? `private from ${m.call}` : `${rooms.find((r) => r.id === m.room)?.name ?? m.room} chat`);
+  function openDm(call: string) {
+    if (!call || call === me) return;
+    if (!dmOpen.includes(call)) dmOpen = [...dmOpen, call];
+    pick(`@${call}`);
+    tick().then(() => input?.focus());
+  }
+
+  // Who's online, in a column beside the messages: shown in the chat's own window, a click away in the side panel.
+  const USERS_KEY = "qsoxchange.chat.users";
+  let showUsers = $state(
+    untrack(() => {
+      try {
+        const saved = localStorage.getItem(USERS_KEY);
+        return saved == null ? !onpopout : saved === "1";
+      } catch {
+        return !onpopout;
+      }
+    }),
+  );
+  function toggleUsers() {
+    showUsers = !showUsers;
+    try {
+      localStorage.setItem(USERS_KEY, showUsers ? "1" : "0");
+    } catch {
+      // Not kept: it lasts until QSOXchange closes.
+    }
+  }
+
+  // Your status: chosen, or Away by itself after ten minutes away from QSOXchange (and back on return).
+  const STATUS_KEY = "qsoxchange.chat.status";
+  let myStatus = $state<Presence>(
+    untrack(() => {
+      try {
+        const s = localStorage.getItem(STATUS_KEY);
+        return s === "away" || s === "busy" ? s : "online";
+      } catch {
+        return "online";
+      }
+    }),
+  );
+  let autoAway = $state(false);
+  function sendStatus() {
+    if (serverV2 && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "status", status: autoAway ? "away" : myStatus }));
+  }
+  function chooseStatus(s: Presence) {
+    myStatus = s;
+    autoAway = false;
+    try {
+      localStorage.setItem(STATUS_KEY, s);
+    } catch {
+      // Not kept.
+    }
+    sendStatus();
+  }
+  $effect(() => {
+    let lastActive = Date.now();
+    const active = () => {
+      lastActive = Date.now();
+      if (autoAway) {
+        autoAway = false;
+        sendStatus();
+      }
+    };
+    const check = setInterval(() => {
+      if (!autoAway && myStatus === "online" && !document.hasFocus() && Date.now() - lastActive > 10 * 60_000) {
+        autoAway = true;
+        sendStatus();
+      }
+    }, 60_000);
+    window.addEventListener("focus", active);
+    window.addEventListener("keydown", active);
+    window.addEventListener("pointerdown", active);
+    return () => {
+      clearInterval(check);
+      window.removeEventListener("focus", active);
+      window.removeEventListener("keydown", active);
+      window.removeEventListener("pointerdown", active);
+    };
+  });
+
+  // Rooms stations make: open or locked, and managed by whoever made them.
+  let creating = $state(false);
+  let newRoomName = $state("");
+  let newRoomLocked = $state(true);
+  let inviteCall = $state("");
+  let deleteArmed = $state(false);
+  function roomRequest(msg: Record<string, unknown>) {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+  }
+  function createRoom(e: SubmitEvent) {
+    e.preventDefault();
+    if (newRoomName.trim().length < 2) return;
+    roomRequest({ type: "create_room", name: newRoomName.trim(), locked: newRoomLocked });
+    creating = false;
+    newRoomName = "";
+  }
   let me = $state("");
   /** `pending`: registered, waiting for the server's operator to approve the callsign. */
   let status = $state<"off" | "connecting" | "on" | "pending" | "error">("off");
@@ -140,9 +251,9 @@
     popups = popups.filter((p) => p.id !== id);
   }
   function popUp(msg: ChatMessage) {
-    const where = rooms.find((r) => r.id === msg.room)?.name ?? msg.room;
+    const where = placeOf(msg);
     const text = withEmoji(msg.text.length > 160 ? `${msg.text.slice(0, 160)}…` : msg.text);
-    popups = [...popups, { id: msg.id, call: msg.call, where, roomId: msg.room, text }];
+    popups = [...popups, { id: msg.id, call: msg.call, where, roomId: keyOf(msg), text }];
     popupTimers.set(msg.id, setTimeout(() => dismiss(msg.id), POPUP_MS));
     // The oldest goes when a burst would pile them up.
     while (popups.length > POPUP_MOST) dismiss(popups[0].id);
@@ -159,7 +270,7 @@
     // Hidden is "not now": no notifications, pop-ups or bouncing for it until it's shown again.
     if (hidden || msg.call.toUpperCase() === me.toUpperCase()) return;
     const front = document.hasFocus();
-    if (front && inSight && msg.room === room) return;
+    if (front && inSight && keyOf(msg) === room) return;
     if (front && popupsOn && !popups.some((p) => p.id === msg.id)) popUp(msg);
     if (!front && config.ping !== false && Date.now() - pingedAt >= NOTIFY_GAP_MS) {
       pingedAt = Date.now();
@@ -172,9 +283,9 @@
     try {
       allowed ??= (await isPermissionGranted()) || (await requestPermission()) === "granted";
       if (!allowed) return;
-      const where = rooms.find((r) => r.id === msg.room)?.name ?? msg.room;
+      const where = placeOf(msg);
       const text = withEmoji(msg.text.length > 200 ? `${msg.text.slice(0, 200)}…` : msg.text);
-      sendNotification({ title: `${msg.call} in ${where} chat`, body: text });
+      sendNotification({ title: msg.room === "@" ? `Private message from ${msg.call}` : `${msg.call} in ${where}`, body: text });
     } catch {
       // No notifications here: the unread counts still show.
     }
@@ -279,7 +390,8 @@
         return;
       }
       socket = ws;
-      ws.onopen = () => ws.send(JSON.stringify({ type: "hello", call: station, ...(key ? { key } : {}) }));
+      // v 2: this QSOXchange knows private messages, stations' rooms and statuses.
+      ws.onopen = () => ws.send(JSON.stringify({ type: "hello", call: station, v: 2, ...(key ? { key } : {}) }));
       ws.onmessage = (e) => {
         let m: { type: string; [k: string]: unknown };
         try {
@@ -305,14 +417,18 @@
           rooms = m.rooms as Room[];
           messages = (m.history as ChatMessage[]).slice(-KEEP);
           online = m.online as string[];
-          if (!rooms.some((r) => r.id === room)) room = rooms[0]?.id ?? "general";
+          serverV2 = Number(m.version ?? 0) >= 2;
+          presence = (m.presence as Record<string, string>) ?? {};
+          if (!room.startsWith("@") && !rooms.some((r) => r.id === room)) room = rooms[0]?.id ?? "general";
+          if (myStatus !== "online" || autoAway) sendStatus();
           scrollDown();
         } else if (m.type === "message") {
           const msg = m as unknown as ChatMessage;
           // One posted as we joined can be in the history already as well as arriving live.
           if (messages.some((x) => x.id === msg.id)) return;
           messages = [...messages.slice(-(KEEP - 1)), msg];
-          if (msg.room !== room) unread[msg.room] = (unread[msg.room] ?? 0) + 1;
+          const key = keyOf(msg);
+          if (key !== room) unread[key] = (unread[key] ?? 0) + 1;
           else scrollDown();
           notifyOf(msg);
         } else if (m.type === "stations") {
@@ -324,6 +440,20 @@
           admin("list");
         } else if (m.type === "online") {
           online = m.calls as string[];
+        } else if (m.type === "presence") {
+          presence = m.calls as Record<string, string>;
+        } else if (m.type === "rooms") {
+          rooms = m.rooms as Room[];
+          if (!room.startsWith("@") && !rooms.some((r) => r.id === room)) room = "general";
+        } else if (m.type === "room_history") {
+          // A room just opened to us (a locked one we were invited to): what's been said in it.
+          const known = new Set(messages.map((x) => x.id));
+          messages = [...messages, ...(m.history as ChatMessage[]).filter((x) => !known.has(x.id))].sort((a, b) => a.id - b.id).slice(-KEEP);
+        } else if (m.type === "notice") {
+          notePost(m.text as string, false);
+        } else if (m.type === "error" && m.code === "refused") {
+          // Something said that couldn't go (a private message to someone gone, say): the chat carries on.
+          notePost(m.text as string);
         } else if (m.type === "error") {
           error = m.text as string;
           api.noteChat(false, `${server} said: ${error}`);
@@ -362,15 +492,17 @@
     e.preventDefault();
     const text = draft.trim();
     if (!text || socket?.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: "say", room, text }));
+    socket.send(JSON.stringify(room.startsWith("@") ? { type: "say", to: room.slice(1), text } : { type: "say", room, text }));
     draft = "";
   }
 
   /** Why a spot posted from elsewhere couldn't be sent, shown for a few seconds. */
   let postNote = $state("");
+  let postNoteBad = $state(true);
   let postNoteTimer: ReturnType<typeof setTimeout> | undefined;
-  function notePost(text: string) {
+  function notePost(text: string, bad = true) {
     postNote = text;
+    postNoteBad = bad;
     clearTimeout(postNoteTimer);
     postNoteTimer = setTimeout(() => (postNote = ""), 6000);
   }
@@ -392,7 +524,10 @@
     };
   });
 
-  let shown = $derived(messages.filter((m) => m.room === room));
+  let shown = $derived(messages.filter((m) => keyOf(m) === room));
+  /** The room open, and whether it's one you can manage (yours, or any station's room for an operator). */
+  let current = $derived(rooms.find((r) => r.id === room));
+  let mine = $derived(!!current?.owner && (current.owner === me || isAdmin));
   const hm = (t: number) => new Date(t).toISOString().slice(11, 16);
 </script>
 
@@ -401,7 +536,22 @@
     <h3>Chat</h3>
     <span class="dot" class:on={status === "on"} title={status === "on" ? `Connected as ${me}` : error}></span>
     {#if status === "on"}
-      <span class="count" title={online.join(", ")}>{online.length} online</span>
+      <button class="count" class:on={showUsers} onclick={toggleUsers} title="{showUsers ? 'Hide' : 'Show'} who's online: {online.join(', ')}"
+        >{online.length} online</button
+      >
+      {#if serverV2}
+        <select
+          class="mystatus {autoAway ? 'away' : myStatus}"
+          value={myStatus}
+          onchange={(e) => chooseStatus(e.currentTarget.value as Presence)}
+          title="Your status, as others see it beside your call. Away by itself after ten minutes away from QSOXchange."
+          aria-label="Your status"
+        >
+          <option value="online">● Online</option>
+          <option value="away">● Away</option>
+          <option value="busy">● Busy</option>
+        </select>
+      {/if}
     {/if}
     {#if status === "on"}
       <button
@@ -438,7 +588,7 @@
   {:else if status !== "on"}
     <p class="muted" class:bad={status === "error"}>{error || "Connecting…"}</p>
   {/if}
-  {#if postNote}<p class="postnote">{postNote}</p>{/if}
+  {#if postNote}<p class="postnote" class:ok={!postNoteBad}>{postNote}</p>{/if}
 
   {#if adminOpen && isAdmin && status === "on"}
     <div class="admin">
@@ -483,10 +633,92 @@
           onclick={() => pick(r.id)}
           title={r.id !== room && unread[r.id] ? `${unread[r.id]} new in ${r.name}` : r.name}
         >
-          {r.name}{#if unread[r.id]}<i>{unread[r.id]}</i>{/if}
+          {#if r.locked}🔒 {/if}{r.name}{#if unread[r.id]}<i>{unread[r.id]}</i>{/if}
         </button>
       {/each}
+      {#each dms as c (c)}
+        {@const k = `@${c}`}
+        <button
+          role="tab"
+          class="dmtab"
+          aria-selected={k === room}
+          class:on={k === room}
+          class:unread={k !== room && !!unread[k]}
+          onclick={() => pick(k)}
+          title="Private messages with {c}: only the two of you see them"
+        >
+          ✉ {c}{#if unread[k]}<i>{unread[k]}</i>{/if}
+        </button>
+      {/each}
+      {#if serverV2}
+        <button class="newroom" onclick={() => (creating = !creating)} title="Make a room of your own: open to everyone, or locked to the stations you invite">+ Room</button>
+      {/if}
     </div>
+    {#if creating}
+      <form class="roomform" onsubmit={createRoom}>
+        <input bind:value={newRoomName} placeholder="Room name, e.g. Club net" maxlength="30" aria-label="Room name" />
+        <label class="check" title="Only the stations you invite see a locked room and what's said in it"
+          ><input type="checkbox" bind:checked={newRoomLocked} /> Locked</label
+        >
+        <button type="submit" disabled={newRoomName.trim().length < 2}>Make it</button>
+        <button type="button" onclick={() => (creating = false)}>Cancel</button>
+      </form>
+    {/if}
+    {#if current?.owner}
+      <div class="roombar">
+        <span class="muted">{current.locked ? "🔒 Locked" : "Open"} · {current.owner}'s room</span>
+        {#if mine}
+          <button
+            onclick={() => roomRequest({ type: "lock_room", room: current!.id, locked: !current!.locked })}
+            title={current.locked ? "Let everyone see it" : "Only its members (the stations you invite) see it"}
+            >{current.locked ? "Unlock" : "Lock"}</button
+          >
+          {#if current.locked}
+            <select bind:value={inviteCall} aria-label="Invite who">
+              <option value="">Invite…</option>
+              {#each online.filter((c) => !current!.members?.includes(c)) as c (c)}<option value={c}>{c}</option>{/each}
+            </select>
+            <button
+              disabled={!inviteCall}
+              onclick={() => {
+                roomRequest({ type: "invite", room: current!.id, call: inviteCall });
+                inviteCall = "";
+              }}>Invite</button
+            >
+          {/if}
+          <button
+            class:arm={deleteArmed}
+            onclick={() => {
+              if (!deleteArmed) {
+                deleteArmed = true;
+                setTimeout(() => (deleteArmed = false), 4000);
+              } else {
+                deleteArmed = false;
+                roomRequest({ type: "delete_room", room: current!.id });
+              }
+            }}
+            title="Delete the room and what's been said in it">{deleteArmed ? "Sure?" : "Delete"}</button
+          >
+        {:else if current.locked}
+          <button onclick={() => roomRequest({ type: "remove_member", room: current!.id, call: me })} title="Leave this room">Leave</button>
+        {/if}
+        {#if current.locked && current.members?.length}
+          <span class="members">
+            {#each current.members as c (c)}
+              <span class="member mono"
+                >{c}{#if mine && c !== current.owner}<button
+                    class="x"
+                    onclick={() => roomRequest({ type: "remove_member", room: current!.id, call: c })}
+                    title="Take {c} out of the room"
+                    aria-label="Remove {c}">✕</button
+                  >{/if}</span
+              >
+            {/each}
+          </span>
+        {/if}
+      </div>
+    {/if}
+    <div class="body">
     <ul bind:this={list} aria-live="polite">
       {#each shown as m (m.id)}
         <li>
@@ -500,9 +732,25 @@
           <span class="text">{withEmoji(m.text)}</span>
         </li>
       {:else}
-        <li class="muted">Nothing said here yet.</li>
+        <li class="muted">{room.startsWith("@") ? `Nothing said with ${room.slice(1)} yet: only the two of you see what's said here.` : "Nothing said here yet."}</li>
       {/each}
     </ul>
+    {#if showUsers}
+      <aside class="users" aria-label="Online">
+        {#each online as c (c)}
+          {@const st = presence[c] ?? "online"}
+          <button
+            class="user"
+            onclick={() => openDm(c)}
+            disabled={c === me || !serverV2}
+            title={c === me ? `You (${st})` : serverV2 ? `${c}: ${st}. Click for a private message` : `${c} is online`}
+          >
+            <span class="pres {st}" aria-label={st}></span><span class="mono">{c}</span>
+          </button>
+        {/each}
+      </aside>
+    {/if}
+    </div>
     {#if picking}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="pickveil" onclick={() => (picking = false)}></div>
@@ -517,7 +765,7 @@
         bind:this={input}
         bind:value={draft}
         maxlength="500"
-        placeholder="Message {rooms.find((r) => r.id === room)?.name ?? ''}"
+        placeholder={room.startsWith("@") ? `Private message to ${room.slice(1)}` : `Message ${rooms.find((r) => r.id === room)?.name ?? ""}`}
         aria-label="Message"
         disabled={status !== "on"}
       />
@@ -709,6 +957,134 @@
   }
   form button {
     font-size: 0.8rem;
+  }
+  .count {
+    font-size: 0.72rem;
+    padding: 1px 6px;
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--muted);
+  }
+  .count.on {
+    color: var(--accent);
+  }
+  .mystatus {
+    font-size: 0.72rem;
+    padding: 0 4px;
+  }
+  .mystatus.online {
+    color: var(--ok);
+  }
+  .mystatus.away {
+    color: var(--warn);
+  }
+  .mystatus.busy {
+    color: var(--bad);
+  }
+  .dmtab {
+    font-style: italic;
+  }
+  .newroom {
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  .roomform,
+  .roombar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+  }
+  .roomform input:not([type="checkbox"]) {
+    flex: 1;
+    min-width: 8em;
+  }
+  .roomform .check {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .roombar button,
+  .roombar select,
+  .roomform button {
+    font-size: 0.72rem;
+    padding: 1px 8px;
+  }
+  .roombar .arm {
+    border-color: var(--bad);
+    color: var(--bad);
+  }
+  .members {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .member {
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--panel-2);
+  }
+  .member .x {
+    all: unset;
+    cursor: pointer;
+    margin-left: 3px;
+    color: var(--muted);
+  }
+  /* The messages, and who's online beside them. */
+  .body {
+    display: flex;
+    gap: 6px;
+    flex: 1;
+    min-height: 0;
+  }
+  .body ul {
+    flex: 1;
+    min-width: 0;
+  }
+  .users {
+    flex: 0 0 auto;
+    width: 8.5em;
+    overflow: auto;
+    border-left: 1px solid var(--border);
+    padding-left: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .user {
+    all: unset;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 3px;
+    border-radius: 3px;
+    font-size: 0.78rem;
+    cursor: pointer;
+  }
+  .user:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .user:disabled {
+    cursor: default;
+  }
+  /* Online green, away amber, busy red. */
+  .pres {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--ok);
+  }
+  .pres.away {
+    background: var(--warn);
+  }
+  .pres.busy {
+    background: var(--bad);
+  }
+  .postnote.ok {
+    color: var(--muted);
   }
   .postnote {
     margin: 0;

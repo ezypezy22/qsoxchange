@@ -9,6 +9,21 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **Chat: who's online, with their status.** A column beside the messages lists who's online, each with a dot: green online, amber away, red busy. Click the "N online" count to show or hide it (it shows by itself in the chat's own window). Choose your own status beside it; you go Away by yourself after ten minutes away from QSOXchange, and back on your return.
+- **Chat: private messages.** Click someone in the list for a private conversation, in its own ✉ tab: only the two of you see it, and the server doesn't keep it on disk.
+- **Chat: rooms of your own.** **+ Room** makes a room, open to everyone or locked to the stations you invite. Its owner can lock and unlock it, invite and remove members, and delete it; a member can leave. These need the chat server's update too (the QSOXchange server will have it); with an older server the chat works as before.
+- **Esri maps.** The world map can show **Esri imagery** (satellite and aerial photos) or **Esri streets** behind the spots, with the greyline over them. They're fetched from Esri, so they need the internet.
+
+### Changed
+
+- **Night is now Greyline** on the world map.
+
+### Fixed
+
+- **The Update button stays readable when the mouse is over it**: it went dark, hiding its words.
+
 ## [26.12.26] - 2026-12-12
 
 ### Added
