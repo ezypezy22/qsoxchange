@@ -172,7 +172,10 @@ impl Rcu {
             .timeout(Duration::from_millis(100))
             .open()
             .map_err(|e| format!("UltraBeam controller on {name}: {e}"))?;
-        Ok(Rcu { port, name: name.into(), seq: 0, decoder: Decoder::default() })
+        // A different start each time: the controller ignores a move with the same number as the last one it did
+        // (taking it for a retry), and the last session's last move could have had the first number of this one.
+        let seq = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) as u8 & 0x7F;
+        Ok(Rcu { port, name: name.into(), seq, decoder: Decoder::default() })
     }
 
     /// Send a command and wait for its answer; tried a few times. A command that moves the antenna is

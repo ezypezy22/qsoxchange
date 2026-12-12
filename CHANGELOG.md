@@ -25,6 +25,10 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 - **The exchange box shows six characters**: ARRL 10 Meter's "state" and longer codes were cut off.
 - **Closing QSOXchange closes every window at once.** A popped-out chat or panel stayed up while the last backup ran.
+- **Antenna: Retract stays retracted.** With "follow the radio" on, an UltraBeam went straight back out after retracting; now it stays in until you tune it, turn it or calibrate.
+- **Antenna: no automatic move while the keyer is sending** a CW or voice message: it waits until the message ends.
+- **Antenna: an UltraBeam move is never taken for a repeat.** Each connection starts its command numbers somewhere new, so the first move after connecting isn't skipped.
+- **Antenna: a tune the controller doesn't take is tried again**, up to three times, rather than left until the radio moves.
 
 ## [26.12.29] - 2026-12-12
 

@@ -24,6 +24,8 @@ const POLL_MOVING: Duration = Duration::from_millis(400);
 /// The radio must stay on a frequency this long before the antenna follows it, so tuning across a band
 /// doesn't drive the motors back and forth.
 const SETTLE: Duration = Duration::from_millis(1500);
+/// How many times following the radio tries one frequency when the controller doesn't take it.
+const FOLLOW_TRIES: u8 = 3;
 
 /// The directions an antenna can be set to. A SteppIR vertical's ¾ wave is one too.
 pub const NORMAL: u8 = 0;
@@ -124,6 +126,12 @@ fn open(cfg: &AntennaConfig) -> Result<Box<dyn Controller>, String> {
     }
 }
 
+/// Which command was carried out, once it's been used up.
+enum CmdKind {
+    Retract,
+    Other,
+}
+
 enum Command {
     /// Go to a frequency (kHz), in a direction (or the one it's in).
     Tune(u32, Option<u8>),
@@ -146,13 +154,14 @@ fn update(app: &AppHandle, shared: &Mutex<AntennaStatus>, f: impl FnOnce(&mut An
     publish(app, shared, status);
 }
 
-/// The radio's frequency being followed: since when it's been there, and whether it's been sent (or
-/// refused), so it's sent once until the radio moves.
+/// The radio's frequency being followed: since when it's been there (or since the last try), whether it's been
+/// sent, so it's sent once until the radio moves, and how many tries the controller has refused.
 #[derive(Default)]
 struct Follow {
     khz: u32,
     since: Option<Instant>,
     sent: bool,
+    failed: u8,
 }
 
 /// Talk to the controller until the connection is closed (the sender dropped). Runs on its own thread:
@@ -175,6 +184,8 @@ fn run(
                 // Commands asked for while it wasn't connected are out of date now.
                 while inbox.try_recv().is_ok() {}
                 let mut follow = Follow::default();
+                // Retracted from here: it stays in, the radio not followed, until it's tuned, turned or calibrated.
+                let mut parked = false;
                 loop {
                     let wait = if shared.guard().moving { POLL_MOVING } else { POLL };
                     match inbox.recv_timeout(wait) {
@@ -182,6 +193,10 @@ fn run(
                             update(&app, &shared, |s| s.error = None);
                             let now = shared.guard().clone();
                             let dir_now = now.direction.unwrap_or(NORMAL);
+                            let cmd_kind = match cmd {
+                                Command::Retract => CmdKind::Retract,
+                                _ => CmdKind::Other,
+                            };
                             let result = match cmd {
                                 Command::Tune(khz, dir) => ctl.tune(khz, dir.unwrap_or(dir_now), &now),
                                 Command::Direction(dir) => {
@@ -195,8 +210,9 @@ fn run(
                                 Command::Retract => ctl.retract(),
                                 Command::Calibrate => ctl.calibrate(),
                             };
-                            if let Err(e) = result {
-                                update(&app, &shared, |s| s.error = Some(e));
+                            match result {
+                                Ok(()) => parked = matches!(cmd_kind, CmdKind::Retract),
+                                Err(e) => update(&app, &shared, |s| s.error = Some(e)),
                             }
                         }
                         Err(RecvTimeoutError::Disconnected) => return,
@@ -219,8 +235,14 @@ fn run(
                         s.busy_setup = report.busy_setup;
                         s.tracking = report.tracking;
                     });
-                    // Not while it's busy or set aside: retracted on purpose, it stays in until it's tuned.
-                    let ready = !report.moving && !report.off && !report.busy_setup && report.tracking != Some(false);
+                    // Not while it's busy or set aside: retracted on purpose, it stays in until it's tuned. And not while
+                    // this station is sending a keyer message: elements shouldn't move under RF.
+                    let ready = !parked
+                        && !report.moving
+                        && !report.off
+                        && !report.busy_setup
+                        && report.tracking != Some(false)
+                        && app.state::<AppState>().keyer.status().playing.is_none();
                     if cfg.follow && ready {
                         follow_radio(&app, &shared, ctl.as_mut(), &rig, &cfg, &report, &mut follow);
                     }
@@ -257,28 +279,49 @@ fn follow_radio(
     report: &Report,
     follow: &mut Follow,
 ) {
-    let Some(khz) = radio_khz(rig) else {
-        *follow = Follow::default();
+    let Some(khz) = follow.wants(radio_khz(rig), report, cfg.step_khz, Instant::now()) else {
         return;
     };
-    if khz != follow.khz {
-        *follow = Follow { khz, since: Some(Instant::now()), sent: false };
-        return;
-    }
-    if !follow.since.is_some_and(|t| t.elapsed() >= SETTLE) {
-        return;
-    }
-    let in_range = report
-        .range_mhz
-        .is_none_or(|(lo, hi)| khz >= u32::from(lo) * 1000 && khz <= u32::from(hi) * 1000 + 999);
-    let far = report.freq_khz == 0 || khz.abs_diff(report.freq_khz) >= cfg.step_khz.max(1);
-    if !in_range || !far || follow.sent {
-        return;
-    }
-    follow.sent = true;
     let now = shared.guard().clone();
     let result = ctl.tune(khz, report.direction, &now);
+    follow.tried(result.is_ok(), Instant::now());
     update(app, shared, |s| s.error = result.err());
+}
+
+impl Follow {
+    /// The frequency to tune the antenna to now, if any: the radio's (`radio`, kHz; None when it isn't connected),
+    /// once it has stayed there a moment, when it's within the antenna's range and far enough from where it's tuned,
+    /// and not already sent.
+    fn wants(&mut self, radio: Option<u32>, report: &Report, step_khz: u32, now: Instant) -> Option<u32> {
+        let Some(khz) = radio else {
+            *self = Follow::default();
+            return None;
+        };
+        if khz != self.khz {
+            *self = Follow { khz, since: Some(now), ..Default::default() };
+            return None;
+        }
+        if self.sent || !self.since.is_some_and(|t| now.duration_since(t) >= SETTLE) {
+            return None;
+        }
+        let in_range = report
+            .range_mhz
+            .is_none_or(|(lo, hi)| khz >= u32::from(lo) * 1000 && khz <= u32::from(hi) * 1000 + 999);
+        let far = report.freq_khz == 0 || khz.abs_diff(report.freq_khz) >= step_khz.max(1);
+        (in_range && far).then_some(khz)
+    }
+
+    /// How sending it went: done until the radio moves; or, not taken (no answer, say), tried again after another
+    /// settle, a few times, then left until the radio moves.
+    fn tried(&mut self, ok: bool, now: Instant) {
+        if ok {
+            self.sent = true;
+        } else {
+            self.failed += 1;
+            self.sent = self.failed >= FOLLOW_TRIES;
+            self.since = Some(now);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -355,6 +398,42 @@ impl Antenna {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tuned(khz: u32) -> Report {
+        Report { freq_khz: khz, range_mhz: Some((6, 54)), ..Default::default() }
+    }
+
+    #[test]
+    fn follows_the_radio_once_it_settles_and_retries_a_few_times() {
+        let t0 = Instant::now();
+        let later = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut f = Follow::default();
+        // First seen: wait for it to settle.
+        assert_eq!(f.wants(Some(14_200), &tuned(14_000), 25, t0), None);
+        assert_eq!(f.wants(Some(14_200), &tuned(14_000), 25, later(1000)), None);
+        assert_eq!(f.wants(Some(14_200), &tuned(14_000), 25, later(1600)), Some(14_200));
+        // Not taken: tried again after another settle, three times in all, then left.
+        f.tried(false, later(1600));
+        assert_eq!(f.wants(Some(14_200), &tuned(14_000), 25, later(2000)), None);
+        assert_eq!(f.wants(Some(14_200), &tuned(14_000), 25, later(3200)), Some(14_200));
+        f.tried(false, later(3200));
+        assert_eq!(f.wants(Some(14_200), &tuned(14_000), 25, later(4800)), Some(14_200));
+        f.tried(false, later(4800));
+        assert_eq!(f.wants(Some(14_200), &tuned(14_000), 25, later(9000)), None);
+        // The radio moves: a fresh start. Taken: sent once.
+        assert_eq!(f.wants(Some(21_200), &tuned(14_000), 25, later(9000)), None);
+        assert_eq!(f.wants(Some(21_200), &tuned(14_000), 25, later(10_600)), Some(21_200));
+        f.tried(true, later(10_600));
+        assert_eq!(f.wants(Some(21_200), &tuned(14_000), 25, later(12_000)), None);
+        // Close to where it's tuned, out of its range, or no radio: nothing.
+        let mut f = Follow::default();
+        f.wants(Some(14_210), &tuned(14_200), 25, t0);
+        assert_eq!(f.wants(Some(14_210), &tuned(14_200), 25, later(2000)), None);
+        let mut f = Follow::default();
+        f.wants(Some(3_550), &tuned(14_200), 25, t0);
+        assert_eq!(f.wants(Some(3_550), &tuned(14_200), 25, later(2000)), None);
+        assert_eq!(Follow::default().wants(None, &tuned(14_200), 25, t0), None);
+    }
 
     #[test]
     fn settings_read_back() {
