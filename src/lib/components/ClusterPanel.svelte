@@ -64,11 +64,11 @@
   });
   let frameText = $derived(minutes < 60 ? `${minutes} minutes` : minutes === 60 ? "hour" : `${minutes / 60} hours`);
 
-  type Filter = "country" | "band" | "dxped";
+  type Filter = "country" | "band" | "dxped" | "all";
   function savedFilter(): Filter {
     try {
       const f = localStorage.getItem(FILTER_KEY);
-      return f === "band" || f === "dxped" ? f : "country";
+      return f === "band" || f === "dxped" || f === "all" ? f : "country";
     } catch {
       return "country";
     }
@@ -117,9 +117,9 @@
       const s = spots[i];
       if (now - new Date(s.time).getTime() > minutes * 60_000) continue;
       const n = need(s);
-      // DXpedition spots always show, worked or not.
+      // DXpedition spots always show, worked or not; All shows every spot, the needed ones marked.
       const wanted =
-        !!s.dxpedition || (filter !== "dxped" && (n === "country" || (filter === "band" && n === "band")));
+        filter === "all" || !!s.dxpedition || (filter !== "dxped" && (n === "country" || (filter === "band" && n === "band")));
       if (query ? !matches(s) : !wanted) continue;
       const key = `${s.call}|${s.band}`;
       if (seen.has(key)) continue;
@@ -212,6 +212,7 @@
       <option value="country">New countries</option>
       <option value="band">New countries and bands</option>
       <option value="dxped">DXpeditions only</option>
+      <option value="all">All spots</option>
     </select>
     <select bind:value={minutes} aria-label="How far back to show spots">
       {#each FRAMES as m (m)}

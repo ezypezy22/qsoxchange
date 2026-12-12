@@ -20,6 +20,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   - **New UTC day in …**: when POTA's count starts again, in amber for the last two hours.
   - When each POTA park reached ten, a bar graph of the last hour's pace, the time on air, the contacts by band and mode, and the park-to-park ones.
   - Sunrise and sunset at the park, worked out offline from its position (or the log's grid square).
+- **All spots in the DX cluster.** **All spots** in the cluster panel's list shows every spot, not just the needed ones, with new countries, new bands and DXpeditions still marked.
 - **Park spots.** A **Park spots** panel lists the activators on the air now, from POTA and ParksnPeaks (VKFF), newest first, refreshed each minute, with "my band only" and POTA/WWFF filters. Click one to tune to it and fill in its call, and its park: in a park log's Park box, or, in any other log, a park chip that's logged with the contact. A park you haven't worked is marked NEW. It's in the POTA view, and can be shown in any other.
 - **Hunting parks.** A contact's **Park** (POTA, WWFF or both) can be set in its edit window, and is kept in its ADIF fields (POTA_REF, WWFF_REF, SIG and SIG_INFO), so it goes out in exports and to the online logs. Awards has **POTA parks hunted** and **WWFF references hunted**, counting the parks worked (and park-to-park contacts in park logs).
 - **Two-fers.** Type a POTA park and QSOXchange offers the same park's VKFF reference (or the other way round), matched by name or position from the park lists, offline: in the log setup, Now at, and the Park box. VKFF's list (from ParksnPeaks) is downloaded weekly beside POTA's, so VKFF parks are named offline too.
@@ -38,6 +39,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Fixed
 
+- **PstRotator that turns but doesn't say where it points.** QSOXchange now reads PstRotator's answer in either of the forms it sends it, and when none comes back, the Rotator tile shows the heading last sent (marked *sent*) rather than nothing, and says which UDP port on this computer PstRotator answers to, to allow in the firewall.
 - **"No update for this computer" said plainly.** On a Mac, when the newest release had only a download and no automatic update, About showed the updater's error about "fallback platforms"; it now says to get the new version from the releases page.
 - **Reconnecting the antenna controller** no longer fails for a few seconds with the port busy: the new connection waits for the old one to let go of it.
 - **The logs window is wider**, so long log names fit and the rename and delete buttons on the right are in view.

@@ -149,8 +149,11 @@
     </svg>
     <div class="side">
       <div class="readout" class:dim={status.azimuth == null}>
-        {status.azimuth != null ? degText(status.azimuth) : "---°"}
-        {#if status.azimuth != null}<small>{compass(status.azimuth)}</small>{/if}
+        <!-- Not told where it points (PstRotator not answering): the heading last sent, marked so. -->
+        {status.azimuth != null ? degText(status.azimuth) : status.target != null ? degText(status.target) : "---°"}
+        {#if status.azimuth != null}<small>{compass(status.azimuth)}</small>{:else if status.target != null}<small
+            title="Where it was last sent: the rotator isn't saying where it points">sent</small
+          >{/if}
       </div>
       {#if status.target != null}
         <p class="muted">→ {degText(status.target)} {compass(status.target)}</p>

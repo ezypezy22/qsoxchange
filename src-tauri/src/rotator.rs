@@ -348,9 +348,14 @@ impl PstRotator {
     }
 }
 
-/// The azimuth in PstRotator's answer, `AZ:123`.
+/// The azimuth in PstRotator's answer: `AZ:123`, or (as some versions send it) `<PST><AZIMUTH>123</AZIMUTH></PST>`.
 fn pst_azimuth(text: &str) -> Option<f64> {
-    text.trim().strip_prefix("AZ:")?.trim().parse::<f64>().ok().map(normalize)
+    let t = text.trim();
+    let value = match t.strip_prefix("AZ:") {
+        Some(v) => v,
+        None => t.split_once("<AZIMUTH>")?.1.split_once("</AZIMUTH>")?.0,
+    };
+    value.trim().parse::<f64>().ok().map(normalize)
 }
 
 // ── The connection ──────────────────────────────────────────────────────────
@@ -502,9 +507,12 @@ async fn run(
                             s.azimuth = None;
                             s.raw_azimuth = None;
                             s.error = Some(format!(
-                                "PstRotator isn't answering on {}:{}: check it's running, with Setup › UDP Control on",
+                                "Headings go to PstRotator at {}:{}, but it isn't saying where it points. It answers to UDP port \
+                                 {} on this computer: allow that port (or QSOXchange) in this computer's firewall, and check \
+                                 PstRotator's Setup › UDP Control is on.",
                                 cfg.host.trim(),
-                                cfg.port
+                                cfg.port,
+                                cfg.port.saturating_add(1)
                             ));
                         }),
                         Err(e) => break e,
@@ -626,6 +634,8 @@ mod tests {
         assert_eq!(pst_azimuth("AZ:123\r"), Some(123.0));
         assert_eq!(pst_azimuth("AZ:-10"), Some(350.0));
         assert_eq!(pst_azimuth("EL:10"), None);
+        assert_eq!(pst_azimuth("<PST><AZIMUTH>275.5</AZIMUTH></PST>"), Some(275.5));
+        assert_eq!(pst_azimuth("<PST><ELEVATION>10</ELEVATION></PST>"), None);
     }
 
     #[test]
