@@ -1869,7 +1869,7 @@
     <main style:grid-template-columns={noSide ? "minmax(0, 1fr)" : `minmax(0, 1fr) 8px ${sideWidth}px`}>
       <div class="left" class:moving={!!leftDragging} bind:this={leftColumn}>
         {#each leftOrder as b (b)}
-          {#if b !== "spectrum" || (viewMode.mode === "advanced" && view.contest.general && entryBand in PLANS)}
+          {#if b !== "spectrum" || (viewMode.mode === "advanced" && entryBand in PLANS)}
             <div class="block {b}" class:dragged={leftDragging === b} data-block={b}>
               <button
                 class="grip"

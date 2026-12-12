@@ -331,13 +331,16 @@
       case "pota":
       case "park":
         return !!pota && !only;
+      // Hunting parks belongs to everyday logging and activations, not a contest.
       case "parkspots":
-        return !!onparkspot && !only;
+        return !!onparkspot && !only && (general || pota);
       case "dxcc":
         return general && shows("dxcc");
       case "bands":
         return general && dx.bands.length > 0 && shows("bands");
+      // Spots are for search and pounce in a contest too.
       case "cluster":
+        return shows(t);
       case "dxped":
         return general && shows(t);
       case "info":

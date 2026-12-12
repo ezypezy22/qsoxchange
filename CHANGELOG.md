@@ -24,6 +24,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ### Fixed
 
 - **The exchange box shows six characters**: ARRL 10 Meter's "state" and longer codes were cut off.
+- **Contest logs have the DX cluster, and the band spectrum with its spots** (in the Advanced view): they were only in general logs. Park spots are only in general and park logs now, not contests.
 - **Closing QSOXchange closes every window at once.** A popped-out chat or panel stayed up while the last backup ran.
 - **Antenna: Retract stays retracted.** With "follow the radio" on, an UltraBeam went straight back out after retracting; now it stays in until you tune it, turn it or calibrate.
 - **Antenna: no automatic move while the keyer is sending** a CW or voice message: it waits until the message ends.
