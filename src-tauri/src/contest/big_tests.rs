@@ -1216,3 +1216,40 @@ fn wwff_references_and_upload_files_beside_pota() {
     let all = crate::export::adif::render(&d, &s, &qsos[..1], &Cty::default(), "test");
     assert!(all.contains("<MY_SIG:4>POTA") && all.contains("<MY_WWFF_REF:9>VKFF-0123") && all.contains("<WWFF_REF:9>VKFF-0456"), "{all}");
 }
+
+#[test]
+fn ww_digi_scores_distance_and_grid_fields() {
+    let d = def("ww-digi");
+    let s = setup("ww-digi", "VK2YI", "");
+    let grid = |id, minute, call: &str, band: &str, rcvd: &str| {
+        let mut q = qso(id, minute, call, band, "DG", "", "");
+        // Your own locator in full: the contest uses its grid square, QF56.
+        q.sent_locator = "QF56od".into();
+        q.rcvd_locator = rcvd.into();
+        q
+    };
+    let q = [
+        grid(1, 1, "VK3ABC", "20m", "QF22"), // Melbourne, about 700 km: 1 point
+        grid(2, 2, "JA1ABC", "20m", "PM95"), // Tokyo, about 7800 km: 3 points
+        grid(3, 3, "W1AW", "20m", "FN31"),   // New England, about 16,000 km: 6 points
+        grid(4, 4, "JA2XYZ", "20m", "PM84"), // another square in field PM: no new multiplier
+        grid(5, 5, "JA1ABC", "40m", "PM95"), // another band: not a dupe, and PM again on 40 m
+        grid(6, 6, "JA1ABC", "20m", "PM95"), // FT4 or FT8, the same band: a dupe
+    ];
+    let e = run(&d, &s, &q);
+    let expect = |rcvd: &str| 1.0 + (crate::geo::distance_km("QF56", rcvd).unwrap() / 3000.0).floor();
+    assert_eq!(expect("QF22"), 1.0);
+    assert_eq!(expect("PM95"), 3.0);
+    assert_eq!(expect("FN31"), 6.0);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [1.0, 3.0, 6.0, expect("PM84"), 3.0, 0.0]);
+    assert!(e.results.iter().take(5).all(|r| r.invalid.is_none()), "a 4-character grid square is enough");
+    assert!(e.results[5].dupe);
+    assert!(e.results[1].new_mult && !e.results[3].new_mult && e.results[4].new_mult);
+    // 20 m: QF, PM and FN; 40 m: PM. Four in all.
+    assert_eq!(e.score.groups[0].mults, 4);
+    assert_eq!(e.score.total, (1.0 + 3.0 + 6.0 + expect("PM84") + 3.0) * 4.0);
+    // The Cabrillo line has the grid squares, 4 characters each.
+    let line = squeeze(&cabrillo::qso_line(&d, "VK2YI", &q[1]));
+    assert!(line.ends_with("VK2YI QF56 JA1ABC PM95"), "{line}");
+}

@@ -47,15 +47,82 @@
   const dmWith = (m: ChatMessage) => (m.call === me ? m.to : m.call) ?? "";
   /** Where a message belongs: its room, or its private conversation. */
   const keyOf = (m: ChatMessage) => (m.room === "@" ? `@${dmWith(m)}` : m.room);
-  let dms = $derived([...new Set([...dmOpen, ...messages.filter((m) => m.room === "@").map(dmWith)])].filter(Boolean));
+  /** Conversations closed, and the time of their last message then: one comes back when the station writes again. */
+  const CLOSED_KEY = "qsoxchange.chat.closed";
+  let dmClosed = $state<Record<string, number>>(stored(CLOSED_KEY, {}));
+  let dms = $derived(
+    [...new Set([...dmOpen, ...messages.filter((m) => m.room === "@" && m.time > (dmClosed[dmWith(m)] ?? -1)).map(dmWith)])].filter(Boolean),
+  );
+  /** Open rooms of other stations' that you've closed: kept off your tabs, and back from + Room. */
+  const HIDDEN_KEY = "qsoxchange.chat.hidden";
+  let hiddenRooms = $state<string[]>(stored(HIDDEN_KEY, []));
+  let tabs = $derived(rooms.filter((r) => !hiddenRooms.includes(r.id)));
+  function stored<T>(key: string, empty: T): T {
+    try {
+      return JSON.parse(localStorage.getItem(key) ?? "") ?? empty;
+    } catch {
+      return empty;
+    }
+  }
+  function remember(key: string, value: unknown) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Not stored: it lasts until the app closes.
+    }
+  }
   /** A room's or conversation's name, for notices. */
   const placeOf = (m: ChatMessage) => (m.room === "@" ? `private from ${m.call}` : `${rooms.find((r) => r.id === m.room)?.name ?? m.room} chat`);
   function openDm(call: string) {
     if (!call || call === me) return;
+    if (dmClosed[call] !== undefined) {
+      delete dmClosed[call];
+      remember(CLOSED_KEY, dmClosed);
+    }
     if (!dmOpen.includes(call)) dmOpen = [...dmOpen, call];
     pick(`@${call}`);
     tick().then(() => input?.focus());
   }
+  /** Close a private conversation: its tab goes until the station writes again (or you click them). */
+  function closeDm(call: string) {
+    dmOpen = dmOpen.filter((c) => c !== call);
+    const last = messages.filter((m) => m.room === "@" && dmWith(m) === call).at(-1)?.time;
+    dmClosed[call] = last ?? Date.now();
+    remember(CLOSED_KEY, dmClosed);
+    if (room === `@${call}`) pick("general");
+  }
+  /** A room's tab closed: your own is deleted (after a second click), a locked one left, an open one hidden. */
+  let closeArmed = $state("");
+  function closeRoom(r: Room) {
+    if (r.owner === me) {
+      if (closeArmed !== r.id) {
+        closeArmed = r.id;
+        setTimeout(() => closeArmed === r.id && (closeArmed = ""), 4000);
+        return;
+      }
+      closeArmed = "";
+      roomRequest({ type: "delete_room", room: r.id });
+    } else if (r.locked) roomRequest({ type: "remove_member", room: r.id, call: me });
+    else {
+      hiddenRooms = [...hiddenRooms, r.id];
+      remember(HIDDEN_KEY, hiddenRooms);
+    }
+    if (room === r.id) pick("general");
+  }
+  function unhideRoom(id: string) {
+    hiddenRooms = hiddenRooms.filter((h) => h !== id);
+    remember(HIDDEN_KEY, hiddenRooms);
+    creating = false;
+    pick(id);
+  }
+  const closeTitle = (r: Room) =>
+    r.owner === me
+      ? closeArmed === r.id
+        ? "Click again to delete the room for everyone"
+        : "Delete your room (asks first)"
+      : r.locked
+        ? "Leave the room (its owner can invite you back)"
+        : "Close the room's tab (+ Room brings it back)";
 
   // Who's online, in a column beside the messages: shown in the chat's own window, a click away in the side panel.
   const USERS_KEY = "qsoxchange.chat.users";
@@ -624,7 +691,7 @@
     </div>
   {:else if rooms.length}
     <div class="rooms" role="tablist" aria-label="Chat rooms">
-      {#each rooms as r (r.id)}
+      {#each tabs as r (r.id)}
         <button
           role="tab"
           aria-selected={r.id === room}
@@ -634,6 +701,12 @@
           title={r.id !== room && unread[r.id] ? `${unread[r.id]} new in ${r.name}` : r.name}
         >
           {#if r.locked}🔒 {/if}{r.name}{#if unread[r.id]}<i>{unread[r.id]}</i>{/if}
+          {#if r.owner}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <span class="close" class:arm={closeArmed === r.id} title={closeTitle(r)} onclick={(e) => (e.stopPropagation(), closeRoom(r))}
+              >{closeArmed === r.id ? "Delete?" : "×"}</span
+            >
+          {/if}
         </button>
       {/each}
       {#each dms as c (c)}
@@ -648,6 +721,8 @@
           title="Private messages with {c}: only the two of you see them"
         >
           ✉ {c}{#if unread[k]}<i>{unread[k]}</i>{/if}
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <span class="close" title="Close the conversation (it comes back when {c} writes)" onclick={(e) => (e.stopPropagation(), closeDm(c))}>×</span>
         </button>
       {/each}
       {#if serverV2}
@@ -662,6 +737,9 @@
         >
         <button type="submit" disabled={newRoomName.trim().length < 2}>Make it</button>
         <button type="button" onclick={() => (creating = false)}>Cancel</button>
+        {#each rooms.filter((r) => hiddenRooms.includes(r.id)) as r (r.id)}
+          <button type="button" onclick={() => unhideRoom(r.id)} title="Show {r.name} on your tabs again">↺ {r.name}</button>
+        {/each}
       </form>
     {/if}
     {#if current?.owner}
@@ -748,6 +826,13 @@
             <span class="pres {st}" aria-label={st}></span><span class="mono">{c}</span>
           </button>
         {/each}
+        {#if status === "on" && !serverV2}
+          <p class="oldserver">
+            {isAdmin
+              ? "Your chat server is an older version: update it for private messages, your own rooms and away/busy."
+              : "This chat server is an older version: private messages, your own rooms and away/busy come when its operator updates it."}
+          </p>
+        {/if}
       </aside>
     {/if}
     </div>
@@ -901,6 +986,21 @@
       background: color-mix(in srgb, var(--accent) 35%, transparent);
     }
   }
+  .rooms .close {
+    margin-left: 4px;
+    padding: 0 3px;
+    border-radius: 2px;
+    opacity: 0.55;
+  }
+  .rooms .close:hover {
+    opacity: 1;
+    background: color-mix(in srgb, var(--fg) 15%, transparent);
+  }
+  .rooms .close.arm {
+    opacity: 1;
+    color: var(--bad);
+    font-weight: 700;
+  }
   .rooms i {
     margin-left: 4px;
     padding: 0 4px;
@@ -1042,6 +1142,12 @@
   .body ul {
     flex: 1;
     min-width: 0;
+  }
+  .oldserver {
+    margin: 8px 4px 0;
+    font-size: 0.72rem;
+    line-height: 1.3;
+    color: var(--muted);
   }
   .users {
     flex: 0 0 auto;

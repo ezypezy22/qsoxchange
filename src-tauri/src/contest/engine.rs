@@ -214,11 +214,12 @@ fn exchange_warning(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places
         }
     }
     if def.has_field(ExchField::Locator) && !def.generic {
-        if q.rcvd_locator.len() < 6 || !geo::is_valid(&q.rcvd_locator) {
-            problems.push("received locator must be at least 6 characters".to_string());
+        let n = def.locator_chars();
+        if q.rcvd_locator.len() < n || !geo::is_valid(&q.rcvd_locator) {
+            problems.push(format!("received locator must be at least {n} characters"));
         }
-        if q.sent_locator.len() < 6 || !geo::is_valid(&q.sent_locator) {
-            problems.push("own locator must be at least 6 characters".to_string());
+        if q.sent_locator.len() < n || !geo::is_valid(&q.sent_locator) {
+            problems.push(format!("own locator must be at least {n} characters"));
         }
     }
     // A YU or YT station sends its county, so it has to be set in the log setup.
@@ -464,7 +465,8 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             taper_bands,
             max_locator_chars,
         } => {
-            if q.rcvd_locator.len() < 6 || q.sent_locator.len() < 6 {
+            let n = def.locator_chars();
+            if q.rcvd_locator.len() < n || q.sent_locator.len() < n {
                 return (0.0, None);
             }
             let Some(d) = geo::distance_km_limited(&q.sent_locator, &q.rcvd_locator, *max_locator_chars)
@@ -658,6 +660,13 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
                 return None;
             }
             rules::prefecture(&q.rcvd_exch)?
+        }
+        MultKind::GridField => {
+            let loc = q.rcvd_locator.trim();
+            if loc.len() < 4 || !geo::is_valid(loc) {
+                return None;
+            }
+            loc[..2].to_ascii_uppercase()
         }
         MultKind::Section => {
             let section = rules::parse_sweepstakes(&q.rcvd_exch)?.section;

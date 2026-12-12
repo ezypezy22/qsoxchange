@@ -50,7 +50,12 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
             ExchField::Rst => format!("{rst:<3}"),
             ExchField::Serial => num(nr),
             ExchField::Number => number_text(number),
-            ExchField::Locator => format!("{:<6}", locator.to_ascii_uppercase()),
+            // Cut to what the exchange takes where that's shorter (a grid square in WW Digi).
+            ExchField::Locator => {
+                let n = def.locator_chars();
+                let loc: String = if n < 6 { locator.chars().take(n).collect() } else { locator.to_string() };
+                format!("{:<6}", loc.to_ascii_uppercase())
+            }
             ExchField::Text => format!("{:<6}", number),
         })
         .collect::<Vec<_>>()

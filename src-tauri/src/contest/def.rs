@@ -474,6 +474,8 @@ pub enum MultKind {
     Iota,
     /// A Serbian county in a YUDX exchange.
     County,
+    /// The grid field (the locator's first two letters, such as QF) received, as in WW Digi.
+    GridField,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -574,6 +576,15 @@ impl ContestDef {
 
     pub fn has_field(&self, f: ExchField) -> bool {
         self.exchange.contains(&f)
+    }
+
+    /// How many characters of a locator the exchange takes: 6, or fewer where the contest measures between
+    /// shorter ones (4 in WW Digi, a grid square). Longer locators are cut to this.
+    pub fn locator_chars(&self) -> usize {
+        match &self.scoring.points {
+            Points::Distance { max_locator_chars: Some(n), .. } => (*n).min(6),
+            _ => 6,
+        }
     }
 
     /// A Parks on the Air log: the parks are the `number` field, sent and received.
@@ -702,6 +713,9 @@ impl ContestDef {
             );
             if needs_number && !self.has_field(ExchField::Number) {
                 return Err(format!("{}: this kind of multiplier needs a number in the exchange", self.id));
+            }
+            if m.kind == MultKind::GridField && !self.has_field(ExchField::Locator) {
+                return Err(format!("{}: grid field multipliers need a locator in the exchange", self.id));
             }
             if m.kind == MultKind::State
                 && !matches!(self.number_rules, NumberRules::ArrlDx | NumberRules::Cq160 | NumberRules::Arrl10)
