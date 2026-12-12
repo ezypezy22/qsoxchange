@@ -62,6 +62,9 @@ pub struct KeyerConfig {
     pub sp: Vec<Message>,
     /// The CW messages, sent in CW instead of the recordings.
     pub cw: CwConfig,
+    /// ESM, "Enter sends messages" (Ctrl+M), as in N1MM+: on or off in CW and in phone, each on its own.
+    pub esm_cw: bool,
+    pub esm_phone: bool,
 }
 
 impl Default for KeyerConfig {
@@ -80,6 +83,8 @@ impl Default for KeyerConfig {
                 "CQ", "S&P exch", "", "My call", "His call", "My call", "Rpt exch", "Agn?", "", "", "", "",
             ]),
             cw: CwConfig::default(),
+            esm_cw: false,
+            esm_phone: false,
         }
     }
 }

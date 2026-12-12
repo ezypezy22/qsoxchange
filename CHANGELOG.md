@@ -9,6 +9,11 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **ESM, Enter sends messages, as in N1MM+.** Ctrl+M (or ESM on the keyer bar) turns it on, in CW and phone apart. In Run, Enter sends CQ with no call, then his call and the exchange (F5 + F2), AGN? (F8) while what came back is missing, and TU (F3) and logs; in S&P, your call (F4) until the exchange is in, then the exchange (F2) and logs. The key Enter sends next is lit blue, and the Log button when it logs. A call corrected after the exchange went is sent with the TU.
+- **Insert (or ;) sends his call and the exchange, ' sends TU and logs**, and Alt+Enter logs without sending (with ESM) or sends TU and logs (without), as in N1MM+.
+
 ### Changed
 
 - **About is a button of its own again**, after View. More ▾ only shows in a window too narrow for every button.

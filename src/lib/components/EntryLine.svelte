@@ -3,6 +3,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { namedMode, spotMode } from "$lib/bandplan";
   import KeyerBar from "./KeyerBar.svelte";
+  import { esmAction, type EsmAction } from "$lib/esm";
   import LevelMeter from "./LevelMeter.svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
   import {
@@ -116,6 +117,10 @@
   let callInput: HTMLInputElement | undefined = $state();
   /** Run or S&P, from the keyer bar: Run contacts aren't spotted on the SDR. None without the keyer bar. */
   let keySet = $state<KeySet | null>(null);
+  let keyerBar: KeyerBar | undefined = $state();
+  /** For ESM: our exchange (F2) has gone out for the contact on the line, and the call it went to. */
+  let exchSent = $state(false);
+  let sentCall = "";
   let nrInput: HTMLInputElement | undefined = $state();
   let exchInput: HTMLInputElement | undefined = $state();
   let sentExchInput: HTMLInputElement | undefined = $state();
@@ -415,7 +420,8 @@
       ? "Space moves between call and report fields · Tab also reaches name, comment and the Log button"
       : defaultRst
         ? "Space goes from the call to what's received, past the reports (59 / 599 already in) · Tab stops at every field and the Log button"
-        : "Space or Tab moves between fields · Tab also reaches the Log button") + " · Enter logs · Esc clears · Alt+arrows change band and mode",
+        : "Space or Tab moves between fields · Tab also reaches the Log button") + " · Enter logs · Esc clears · Alt+arrows change band and mode" +
+      (general ? "" : " · Ctrl+M: ESM, Enter sends the next message, as in N1MM+ · Insert or ; sends his call and the exchange (F5 + F2) · ' sends TU and logs · Alt+Enter logs without sending (with ESM)"),
   );
 
   function openQrzPage() {
@@ -499,6 +505,8 @@
 
   export function clear() {
     huntPark = null;
+    exchSent = false;
+    sentCall = "";
     call = "";
     scp = null;
     rcvdRst = defaultRst;
@@ -564,8 +572,96 @@
     return list[(i + dir + list.length) % list.length];
   }
 
+  // ---- ESM, Enter sends messages (Ctrl+M on the keyer bar), as in N1MM+: see lib/esm.ts. ----
+  let cwMode = $derived(modeClass(mode) === "CW");
+  let phoneMode = $derived(modeClass(mode) === "PH");
+  /** ESM is on for the mode in use, in a contest log with the keyer bar. */
+  let esmOn = $derived(!general && !!keyer && (cwMode ? !!keyer.esm_cw : phoneMode ? !!keyer.esm_phone : false));
+  // The call cleared: a new contact, the exchange not sent to it.
+  $effect(() => {
+    if (!callKey) untrack(() => ((exchSent = false), (sentCall = "")));
+  });
+  /** The boxes for what comes back: the exchange fields after the call, without the reports when they hold the
+   * usual one. */
+  let exchFields = $derived.by(() => {
+    void [hasNr, hasExch, hasText, hasLoc, nrInput, exchInput, sentExchInput, locInput];
+    return spaceOrder().filter((x) => x !== callInput && x !== sentExchInput);
+  });
+  /** What came back is all there, and the contest doesn't call it invalid. */
+  let exchValid = $derived(
+    exchFields.length > 0 &&
+      [hasNr ? rcvdNr : null, hasExch || hasText ? rcvdExch : null, hasLoc ? rcvdLoc : null].every((v) => v == null || !!v.trim()) &&
+      !rstProblem &&
+      !check?.result.invalid,
+  );
+  let esmNext = $derived<EsmAction | null>(
+    esmOn && keySet
+      ? esmAction({ set: keySet, callEmpty: !callKey, exchValid, exchSent, callChanged: exchSent && !!sentCall && sentCall !== callKey })
+      : null,
+  );
+
+  /** The keyer bar says a key went out: F2 with a call on the line is the exchange sent. */
+  function keySent(_set: KeySet, key: number) {
+    if (key === 1 && callKey) {
+      exchSent = true;
+      sentCall = callKey;
+    }
+  }
+
+  function focusExchange() {
+    const next = exchFields.find((x) => !x.value.trim()) ?? exchFields[0];
+    next?.focus();
+    next?.select();
+  }
+
+  async function esmEnter() {
+    const a = esmNext;
+    if (!a || !keyerBar) return submit();
+    await keyerBar.sendKeys(a.set, a.keys, a.callFirst);
+    if (a.sendsExch && callKey) {
+      exchSent = true;
+      sentCall = callKey;
+    }
+    if (a.focus === "exchange") focusExchange();
+    else if (a.focus === "call") callInput?.focus();
+    if (a.log) await submit();
+  }
+
+  /** Insert (or ;): his call and the exchange, F5 + F2, as in N1MM+, ESM on or not. */
+  async function sendCallAndExch() {
+    if (!keyerBar || !keySet || !callKey) return;
+    await keyerBar.sendKeys(keySet, [4, 1]);
+    exchSent = true;
+    sentCall = callKey;
+    focusExchange();
+  }
+
+  /** ' : the TU (F3, with a corrected call first) and log, as in N1MM+. */
+  async function tuAndLog() {
+    if (!callKey) return;
+    if (keyerBar && keySet) await keyerBar.sendKeys(keySet, [2], exchSent && !!sentCall && sentCall !== callKey);
+    await submit();
+  }
+
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === "Enter") {
+    const inField = fieldOrder().includes(e.target as HTMLInputElement);
+    const keyed = !general && !!keyer && (cwMode || phoneMode);
+    if (e.key === "Enter" && e.altKey) {
+      // Alt+Enter: with ESM, log without sending; without it, the TU and log (N1MM+).
+      e.preventDefault();
+      if (esmOn) submit();
+      else if (keyed) tuAndLog();
+      else submit();
+    } else if (e.key === "Enter" && esmOn && e.target !== logButton) {
+      e.preventDefault();
+      esmEnter();
+    } else if (keyed && inField && (e.key === "Insert" || e.key === ";")) {
+      e.preventDefault();
+      sendCallAndExch();
+    } else if (keyed && inField && e.key === "'") {
+      e.preventDefault();
+      tuAndLog();
+    } else if (e.key === "Enter") {
       e.preventDefault();
       submit();
     } else if (e.key === "Escape") {
@@ -826,7 +922,7 @@
         <input bind:this={commentInput} bind:value={comment} data-text="1" autocomplete="off" />
       </label>
     {/if}
-    <button class="primary log" bind:this={logButton} onclick={submit} disabled={busy || !call.trim()}>Log ⏎</button>
+    <button class="primary log" class:esm={!!esmNext?.log && !!call.trim()} bind:this={logButton} onclick={submit} disabled={busy || !call.trim()}>Log ⏎</button>
   </div>
 
   <div class="status">
@@ -943,6 +1039,9 @@
       tools={entryTools}
       bind:activity={keyerState}
       bind:keySet
+      bind:this={keyerBar}
+      esm={esmNext}
+      onsent={keySent}
     />
   {:else}
     <div class="funcs" role="group" aria-label="Entry functions">{@render entryTools()}</div>
@@ -994,6 +1093,11 @@
 </div>
 
 <style>
+  /* ESM: the next Enter logs, lit blue as the keys it sends are. */
+  .log.esm {
+    box-shadow: 0 0 10px 2px color-mix(in srgb, var(--cfm) 65%, transparent);
+    border-color: var(--cfm);
+  }
   .huntpark {
     color: var(--ok);
     font-weight: 600;

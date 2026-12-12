@@ -680,6 +680,9 @@ export interface KeyerConfig {
   sp: KeyerMessage[];
   /** The CW messages, sent in CW instead of the recordings. */
   cw: CwConfig;
+  /** ESM, "Enter sends messages" (Ctrl+M), as in N1MM+: on or off in CW and in phone, each on its own. */
+  esm_cw?: boolean;
+  esm_phone?: boolean;
 }
 
 /** A CW keyer message: its label and its text, with macros (see `expandCw`). */

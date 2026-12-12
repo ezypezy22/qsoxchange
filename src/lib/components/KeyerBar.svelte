@@ -28,6 +28,8 @@
     tools,
     activity = $bindable(null),
     keySet = $bindable(null),
+    esm = null,
+    onsent,
   }: {
     config: KeyerConfig;
     /** Voice messages only play in phone modes. */
@@ -51,7 +53,45 @@
     activity?: { kind: "rec" | "tx" | "repeat" | "note"; text: string } | null;
     /** Run or S&P, as the keyer has it now, for the entry line to log with. */
     keySet?: KeySet | null;
+    /** ESM: the keys Enter sends next, lit on the bar (none when ESM is off). */
+    esm?: { set: KeySet; keys: number[] } | null;
+    /** A message key went out (by its F-key, a click or ESM), for the entry line to know the exchange has gone. */
+    onsent?: (set: KeySet, key: number) => void;
   } = $props();
+
+  /** ESM in the mode the bar is in: CW and phone are switched on and off apart, as in N1MM+. */
+  let esmOn = $derived(cw ? !!config.esm_cw : phone ? !!config.esm_phone : false);
+  /** Ctrl+M and the ESM button. */
+  function toggleEsm() {
+    if (!cw && !phone) {
+      note = "ESM sends the F-key messages, in CW and phone";
+      return;
+    }
+    const key = cw ? "esm_cw" : "esm_phone";
+    onchange({ ...config, [key]: !config[key] });
+    note = `ESM ${config[key] ? "off" : "on"} in ${cw ? "CW" : "phone"}: Enter ${config[key] ? "logs" : "sends the next message"}`;
+  }
+
+  /** Voice messages waiting their turn (ESM's F5 + F2 on phone): a voice message stops the one playing, so the next
+   * starts when the last says it's finished. */
+  let pendingVoice: { which: KeySet; key: number }[] = [];
+
+  /** Send `keys` one after another, as ESM does: CW queues them itself; on phone, those not recorded are passed over
+   * (you say them). `callFirst` puts the call before the first, in CW: a corrected call with the TU. */
+  export async function sendKeys(which: KeySet, keys: number[], callFirst = false) {
+    if (keys[0] === 0) set = "run";
+    if (repeat && !(which === "run" && keys.length === 1 && keys[0] === 0)) stopRepeat();
+    if (cw) {
+      for (const [i, key] of keys.entries()) await sendCw(which, key, i === 0 && callFirst);
+      if (!keys.length && callFirst) await sendText(untrack(() => macros.call));
+      return;
+    }
+    if (!phone) return;
+    const list = which === "run" ? config.run : config.sp;
+    const ready = keys.filter((k) => list[k]?.file);
+    pendingVoice = ready.slice(1).map((key) => ({ which, key }));
+    if (ready.length) await playVoice(which, ready[0]);
+  }
 
   let set = $state<KeySet>("run");
   $effect(() => {
@@ -135,6 +175,11 @@
         note = e.payload.error;
         stopRepeat();
       }
+      // ESM's next voice message, once the last one has finished.
+      if (e.payload.finished && pendingVoice.length) {
+        const next = pendingVoice.shift()!;
+        playVoice(next.which, next.key);
+      }
       // The CQ ended by itself: send it again after the pause.
       if (repeat && e.payload.finished && e.payload.finished.endsWith(cqFile) && cqFile) {
         clearTimeout(repeatTimer);
@@ -172,24 +217,44 @@
       note = "The F-keys send in phone modes (recordings) and CW (typed messages)";
       return;
     }
+    pendingVoice = [];
+    await playVoice(which, key);
+  }
+
+  async function playVoice(which: KeySet, key: number) {
     const msg = (which === "run" ? config.run : config.sp)[key];
     note = "";
     try {
       await api.keyerPlay(msg?.file ?? "");
+      onsent?.(which, key);
     } catch (e) {
       note = errorText(e);
     }
   }
 
-  async function sendCw(which: KeySet, key: number) {
+  async function sendCw(which: KeySet, key: number, callFirst = false) {
     const msg = (which === "run" ? config.cw.run : config.cw.sp)[key];
     if (!msg?.text.trim()) {
-      note = `F${key + 1} has no CW message: type one on the Keyer tab of Settings`;
+      // ESM passes over a key with no message (F8 left empty, say) rather than stopping.
+      if (!callFirst) note = `F${key + 1} has no CW message: type one on the Keyer tab of Settings`;
+      else await sendText(untrack(() => macros.call));
       return;
     }
     note = "";
+    const m = untrack(() => macros);
     try {
-      await api.keyerSendCw(cwKeyId(which, key), expandCw(msg.text, untrack(() => macros), config.cw));
+      await api.keyerSendCw(cwKeyId(which, key), (callFirst ? `${m.call} ` : "") + expandCw(msg.text, m, config.cw));
+      onsent?.(which, key);
+    } catch (e) {
+      note = errorText(e);
+    }
+  }
+
+  /** Some CW of its own, not a key's message (a corrected call). */
+  async function sendText(text: string) {
+    if (!text.trim()) return;
+    try {
+      await api.keyerSendCw("cw-text", text);
     } catch (e) {
       note = errorText(e);
     }
@@ -228,6 +293,7 @@
 
   async function stopAll() {
     stopRepeat();
+    pendingVoice = [];
     try {
       await api.keyerStop();
     } catch (e) {
@@ -276,6 +342,10 @@
       e.preventDefault();
       repeatInput?.focus();
       repeatInput?.select();
+    } else if (e.ctrlKey && !e.altKey && !e.metaKey && e.code === "KeyM") {
+      // Ctrl+M, as in N1MM+ (Ctrl, not ⌘, on a Mac too: ⌘M minimises the window).
+      e.preventDefault();
+      toggleEsm();
     } else if (e.altKey && e.code === "KeyU") {
       e.preventDefault();
       if (set === "run") set = "sp";
@@ -306,6 +376,7 @@
         class:playing={!!status.playing && m.ready && status.playing.endsWith(m.id)}
         class:recording={!cw && !!status.recording && status.recording.endsWith(recordingName(set, i))}
         class:empty={!m.ready}
+        class:esm={!!esm && esm.set === set && esm.keys.includes(i)}
         onclick={() => (i === 0 ? ((set = "run"), play("run", 0)) : play(set, i))}
         oncontextmenu={(e) => {
           if (!onsettings) return;
@@ -326,6 +397,13 @@
       </button>
     {/each}
   </div>
+  <button
+    class="esmbtn"
+    class:on={esmOn}
+    onclick={toggleEsm}
+    title="ESM, Enter sends messages (Ctrl+M), as in N1MM+: Enter sends the message the contact needs next, lit on its key, and logs at the end. On or off in CW and phone apart."
+    tabindex="-1">ESM</button
+  >
   <button
     class="repeat"
     class:on={repeat}
@@ -461,6 +539,13 @@
     border-color: var(--bad);
     animation: glow 1.2s ease-in-out infinite;
   }
+  /* What Enter sends next, in ESM: lit blue, as N1MM+'s buttons are. */
+  .key.esm {
+    --key: var(--cfm);
+    background: color-mix(in srgb, var(--cfm) 30%, var(--panel));
+    border-color: var(--cfm);
+    box-shadow: 0 0 8px 1px color-mix(in srgb, var(--cfm) 55%, transparent);
+  }
   .key.recording {
     --key: var(--bad);
     border-color: var(--bad);
@@ -491,6 +576,18 @@
     border-color: var(--key);
     color: var(--fg);
     box-shadow: 0 0 10px 2px color-mix(in srgb, var(--key) 60%, transparent);
+  }
+  .esmbtn {
+    flex: none;
+    align-self: center;
+    border-radius: 10px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .esmbtn.on {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--cfm) 28%, var(--panel));
+    border-color: var(--cfm);
   }
   .repeat {
     flex: none;
