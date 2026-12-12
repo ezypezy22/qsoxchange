@@ -18,11 +18,14 @@
     status,
     onconnect,
     onclose,
+    inline = false,
   }: {
     initial: RigConfig;
     status: RigStatus;
     onconnect: (config: RigConfig) => void;
     onclose: () => void;
+    /** Shown as a tab of Settings, not a window of its own. */
+    inline?: boolean;
   } = $props();
 
   let config = $state<RigConfig>(untrack(() => $state.snapshot(initial)) as RigConfig);
@@ -105,7 +108,7 @@
   const isMac = navigator.userAgent.includes("Mac");
 </script>
 
-<Modal title="Radio control" {onclose}>
+<Modal title="Radio control" {onclose} {inline}>
   <div class="form">
     <label>
       Connect via
@@ -275,7 +278,7 @@
   </div>
 
   {#snippet footer()}
-    <button onclick={onclose}>Close</button>
+    {#if !inline}<button onclick={onclose}>Close</button>{/if}
     <button class="primary" onclick={() => onconnect($state.snapshot(config) as RigConfig)}>
       {config.kind === "none" ? "Disconnect" : "Connect"}
     </button>

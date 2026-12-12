@@ -48,6 +48,7 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    diag::STARTED.get_or_init(std::time::Instant::now);
     let builder = tauri::Builder::default();
     // Must come first: a second launch (e.g. double-clicking a log while
     // QSOXchange is open) hands its arguments here and exits.
@@ -155,6 +156,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_contests,
+            commands::startup_mark,
             commands::get_settings,
             commands::save_settings,
             commands::database_status,

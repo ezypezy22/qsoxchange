@@ -8,6 +8,7 @@
     footer,
     wide = false,
     huge = false,
+    inline = false,
   }: {
     title: string;
     onclose: () => void;
@@ -16,9 +17,13 @@
     wide?: boolean;
     /** Nearly the whole window: for a picture (the log time-lapse). */
     huge?: boolean;
+    /** Shown in place, inside another window (a tab of Settings): no frame, title or backdrop, and Escape is left to
+     * the window it's in. */
+    inline?: boolean;
   } = $props();
 
   function onkeydown(e: KeyboardEvent) {
+    if (inline) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -29,22 +34,39 @@
 
 <svelte:window {onkeydown} />
 
-<div class="backdrop">
-  <div class="modal" class:wide class:huge role="dialog" aria-modal="true" aria-label={title}>
-    <header>
-      <h2>{title}</h2>
-      <button class="icon" onclick={onclose} aria-label="Close">×</button>
-    </header>
-    <div class="body">
-      {@render children()}
-    </div>
+{#if inline}
+  <div class="inline" role="group" aria-label={title}>
+    {@render children()}
     {#if footer}
       <footer>{@render footer()}</footer>
     {/if}
   </div>
-</div>
+{:else}
+  <div class="backdrop">
+    <div class="modal" class:wide class:huge role="dialog" aria-modal="true" aria-label={title}>
+      <header>
+        <h2>{title}</h2>
+        <button class="icon" onclick={onclose} aria-label="Close">×</button>
+      </header>
+      <div class="body">
+        {@render children()}
+      </div>
+      {#if footer}
+        <footer>{@render footer()}</footer>
+      {/if}
+    </div>
+  </div>
+{/if}
 
 <style>
+  .inline footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
   .backdrop {
     position: fixed;
     inset: 0;

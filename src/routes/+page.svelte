@@ -81,40 +81,22 @@
   import { emit } from "@tauri-apps/api/event";
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
   import type { SettingsSection } from "$lib/components/LookupSettings.svelte";
-  import MoveDialog from "$lib/components/MoveDialog.svelte";
   import NewOneBanner, { MILESTONES, type Celebration } from "$lib/components/NewOneBanner.svelte";
-  import TimelapseDialog from "$lib/components/TimelapseDialog.svelte";
-  import YearReviewDialog from "$lib/components/YearReviewDialog.svelte";
-  import DxccAwardDialog from "$lib/components/DxccAwardDialog.svelte";
-  import AwardsDialog from "$lib/components/AwardsDialog.svelte";
-  import BandOpeningsDialog from "$lib/components/BandOpeningsDialog.svelte";
   import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import RotatorDialog from "$lib/components/RotatorDialog.svelte";
   import AntennaDialog from "$lib/components/AntennaDialog.svelte";
   import { rotator, stopRotator, togglePath, turnToCall, watchRotator } from "$lib/rotator.svelte";
-  import KeyerDialog from "$lib/components/KeyerDialog.svelte";
-  import EditQsoDialog from "$lib/components/EditQsoDialog.svelte";
-  import SpotDialog from "$lib/components/SpotDialog.svelte";
-  import CabrilloDialog from "$lib/components/CabrilloDialog.svelte";
-  import AboutDialog from "$lib/components/AboutDialog.svelte";
-  import WelcomeWizard from "$lib/components/WelcomeWizard.svelte";
   import { setHue, setTheme, theme } from "$lib/theme.svelte";
-  import AdifDialog from "$lib/components/AdifDialog.svelte";
   import Brand from "$lib/components/Brand.svelte";
   import WindowControls from "$lib/components/WindowControls.svelte";
   import Clock from "$lib/components/Clock.svelte";
   import LogChooser from "$lib/components/LogChooser.svelte";
   import Modal from "$lib/components/Modal.svelte";
-  import StationLookupDialog from "$lib/components/StationLookupDialog.svelte";
-  import QtcDialog from "$lib/components/QtcDialog.svelte";
-  import ShareDialog from "$lib/components/ShareDialog.svelte";
-  import JoinDialog from "$lib/components/JoinDialog.svelte";
   import { handlers as remoteHandlers, leave as leaveRemote, remote } from "$lib/remote.svelte";
   import { isMyCall } from "$lib/contestinfo";
   import { spotAllowed } from "$lib/spotfilter";
   import { checkForUpdate, reviewUpdate, updates } from "$lib/updates.svelte";
-  import ReleaseNotesDialog from "$lib/components/ReleaseNotesDialog.svelte";
 
   /** The operator's database and the logs in it: the start screen and the chooser show these. */
   let database = $state<DatabaseState | null>(null);
@@ -162,8 +144,6 @@
   let setupDialog = $state<{ log: { initial: LogSetup; isNew: boolean } | null; tab?: "log" | SettingsSection } | null>(null);
   let moveDialog = $state(false);
   let rigDialog = $state(false);
-  let rotatorDialog = $state(false);
-  let antennaDialog = $state(false);
   let keyerDialog = $state(false);
   let aboutDialog = $state(false);
   /** The first-launch setup guide (or run again from About). */
@@ -500,6 +480,20 @@
         .catch(() => {});
   });
 
+  // The title bar moves the window from anywhere that isn't a control: its words, the readouts and the gaps
+  // between, not only the elements marked for it (Tauri drags only by the very element pressed). Double-click
+  // maximises, as a title bar does.
+  const NOT_FOR_DRAGGING = "button, a, input, select, textarea, label, [role=menuitem], [role=tab], [contenteditable], .clock, .hue";
+  function dragTitleBar(e: MouseEvent) {
+    if (e.button !== 0 || (e.target as HTMLElement).closest(NOT_FOR_DRAGGING)) return;
+    e.preventDefault();
+    getCurrentWindow().startDragging().catch(() => {});
+  }
+  function maximiseTitleBar(e: MouseEvent) {
+    if ((e.target as HTMLElement).closest(NOT_FOR_DRAGGING)) return;
+    getCurrentWindow().toggleMaximize().catch(() => {});
+  }
+
   /** Edit the most recent contact. */
   function editLast() {
     const last = view?.qsos.at(-1);
@@ -549,7 +543,8 @@
   /** The chat window's size when it first opens. */
   const CHAT_SIZE = { width: 440, height: 620 };
 
-  async function popOut(id: PanelId) {
+  /** `behind`: opened by QSOXchange itself (the chat at start), without taking the keyboard from the log. */
+  async function popOut(id: PanelId, behind = false) {
     const label = `panel-${id}`;
     const open = await WebviewWindow.getByLabel(label);
     if (open) return open.setFocus();
@@ -558,6 +553,7 @@
       title: `QSOXchange · ${PANEL_TITLES[id]}`,
       width: id === "map" ? 900 : id === "chat" ? CHAT_SIZE.width : id === "cluster" || id === "dxped" ? 380 : 320,
       height: id === "bands" ? 420 : id === "map" ? 420 : id === "chat" ? CHAT_SIZE.height : 560,
+      focus: !behind,
     });
     // The chat comes back at the size it was last; one stretched taller than most of the screen goes back to its own.
     if (id === "chat")
@@ -707,6 +703,7 @@
       view = null;
       say(why, true);
     };
+    api.startupMark("page running");
     (async () => {
       try {
         // All asked for at once: none waits on another.
@@ -748,8 +745,10 @@
           const last = database?.path ? database.logs[0] : undefined;
           if (last) await openLogById(last.id);
         }
-        // The chat in its own window, as Settings › Chat asks.
-        if (settings.welcome_done && settings.chat.enabled && settings.chat.pop_out !== false) popOut("chat");
+        api.startupMark(view ? `log shown (${view.qsos.length} contacts)` : "ready");
+        // The chat in its own window, as Settings › Chat asks: once this window is up, so the two
+        // don't start at once.
+        if (settings.welcome_done && settings.chat.enabled && settings.chat.pop_out !== false) setTimeout(() => popOut("chat", true), 1500);
         refocus();
       } catch (e) {
         say(errorText(e), true);
@@ -1564,8 +1563,7 @@
     try {
       await api.rotatorConnect(config);
       if (settings) settings.rotator = config;
-      rotatorDialog = false;
-      refocus();
+      say("Rotator connected");
     } catch (e) {
       say(errorText(e), true);
     }
@@ -1592,8 +1590,11 @@
     try {
       await api.rigConnect(config);
       if (settings) settings.rig = config;
-      rigDialog = false;
-      refocus();
+      // From the setup guide's own window: closed. From Settings: it stays open, on the Radio tab.
+      if (rigDialog) {
+        rigDialog = false;
+        refocus();
+      } else say("Radio connected");
     } catch (e) {
       say(errorText(e), true);
     }
@@ -1745,16 +1746,17 @@
 
 <div class="app">
   <!-- The window has no frame: the header is its title bar, dragged by any part that isn't a control. -->
-  <header data-tauri-drag-region class:minimal={viewMode.mode === "minimal"}>
-    <div class="title" data-tauri-drag-region>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <header class:minimal={viewMode.mode === "minimal"} onmousedown={dragTitleBar} ondblclick={maximiseTitleBar}>
+    <div class="title">
       <Brand />
-      {#if version}<span class="version" data-tauri-drag-region>v{version}</span>{/if}
+      {#if version}<span class="version">v{version}</span>{/if}
       {#if view}
         <span class="contest" title="The log's name in your database: {view.name}">{view.name}</span>
         <span class="mono call" title="The log: {view.name}">{view.setup.station.callsign}</span>
       {/if}
     </div>
-    <nav data-tauri-drag-region aria-label="Menu" bind:this={navEl}>
+    <nav aria-label="Menu" bind:this={navEl}>
       <button class="menubtn" class:open={menuOpen === "log"} onclick={(e) => toggleMenu("log", e)} aria-haspopup="menu" aria-expanded={menuOpen === "log"} title="New, open, import, export and share logs"
         >Log{shareState ? ` · ${shareState}` : ""} ▾</button
       >
@@ -1793,8 +1795,8 @@
             : `Update to ${updates.available.version}`}</button
         >
       {/if}
-      <!-- The strip's free room: a place to drag the window by (Tauri drags only by the element pressed itself). -->
-      <div class="navspace" data-tauri-drag-region></div>
+      <!-- The strip's free room: pushes the readouts to the right (the whole title bar drags the window). -->
+      <div class="navspace"></div>
       {#if showNotice || (notice && !dxTick)}
         <span class="notice" class:error={noticeIsError} title={notice}>{notice}</span>
       {:else if dxTick}
@@ -2005,7 +2007,7 @@
           burst={mapBurst}
           onopenings={() => (openingsOpen = true)}
           entryCall={typedCall}
-          onrotator={() => (rotatorDialog = true)}
+          onrotator={() => openSettings("rotator")}
           onparkspot={(s) =>
             entry?.workSpot(
               {
@@ -2101,56 +2103,64 @@
 </div>
 
 {#if shareDialog}
-  <ShareDialog
-    onclose={() => {
-      shareDialog = false;
-      api.shareStatus().then((s) => (sharedOperators = s.operators)).catch(() => {});
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/ShareDialog.svelte") then { default: ShareDialog }}
+    <ShareDialog
+      onclose={() => {
+        shareDialog = false;
+        api.shareStatus().then((s) => (sharedOperators = s.operators)).catch(() => {});
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 {#if joinDialog}
-  <JoinDialog
-    myCall={settings?.station.callsign ?? ""}
-    onjoined={joinedShared}
-    onclose={() => {
-      joinDialog = false;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/JoinDialog.svelte") then { default: JoinDialog }}
+    <JoinDialog
+      myCall={settings?.station.callsign ?? ""}
+      onjoined={joinedShared}
+      onclose={() => {
+        joinDialog = false;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 {#if qtcDialog && view}
-  <QtcDialog
-    defaultTo={[...view.qsos].reverse().find((r) => !r.qtc)?.call ?? ""}
-    bands={view.contest.bands}
-    modes={view.contest.modes}
-    band={rig.connected && rig.band && view.contest.bands.includes(rig.band) ? rig.band : (view.qsos.at(-1)?.band ?? view.contest.bands[0])}
-    mode={view.contest.modes[0]}
-    freqKhz={rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null}
-    onsent={(change) => {
-      if (view) setView(applyChange(view, change), change);
-    }}
-    onclose={() => {
-      qtcDialog = false;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/QtcDialog.svelte") then { default: QtcDialog }}
+    <QtcDialog
+      defaultTo={[...view.qsos].reverse().find((r) => !r.qtc)?.call ?? ""}
+      bands={view.contest.bands}
+      modes={view.contest.modes}
+      band={rig.connected && rig.band && view.contest.bands.includes(rig.band) ? rig.band : (view.qsos.at(-1)?.band ?? view.contest.bands[0])}
+      mode={view.contest.modes[0]}
+      freqKhz={rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null}
+      onsent={(change) => {
+        if (view) setView(applyChange(view, change), change);
+      }}
+      onclose={() => {
+        qtcDialog = false;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 {#if lookupSpot}
-  <StationLookupDialog
-    spot={lookupSpot}
-    myLocator={view?.setup.station.locator || settings?.station.locator || ""}
-    myCall={view?.setup.station.callsign || settings?.station.callsign || ""}
-    qrzEnabled={!!settings?.qrz.enabled}
-    onwork={(sp) => entry?.workSpot(sp)}
-    onclose={() => {
-      lookupSpot = null;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/StationLookupDialog.svelte") then { default: StationLookupDialog }}
+    <StationLookupDialog
+      spot={lookupSpot}
+      myLocator={view?.setup.station.locator || settings?.station.locator || ""}
+      myCall={view?.setup.station.callsign || settings?.station.callsign || ""}
+      qrzEnabled={!!settings?.qrz.enabled}
+      onwork={(sp) => entry?.workSpot(sp)}
+      onclose={() => {
+        lookupSpot = null;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 {#if chooserDialog && database?.path}
@@ -2177,15 +2187,17 @@
 {/if}
 
 {#if moveDialog && view}
-  <MoveDialog
-    contest={view.contest}
-    current={view.setup.sent_number}
-    onsave={moveTo}
-    onclose={() => {
-      moveDialog = false;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/MoveDialog.svelte") then { default: MoveDialog }}
+    <MoveDialog
+      contest={view.contest}
+      current={view.setup.sent_number}
+      onsave={moveTo}
+      onclose={() => {
+        moveDialog = false;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 {#if setupDialog && settings}
@@ -2194,6 +2206,7 @@
     log={setupDialog.log}
     tab={setupDialog.tab}
     {settings}
+    device={deviceTab}
     onsave={saveSetupDialog}
     onlogchange={setView}
     onctychange={async () => {
@@ -2213,50 +2226,73 @@
 {/if}
 
 {#if aboutDialog}
-  <AboutDialog
-    {version}
-    checkUpdates={settings?.check_updates ?? true}
-    oncheckupdates={settings ? saveCheckUpdates : undefined}
-    openDatabase={opensDatabaseAtStart()}
-    onopendatabase={settings ? saveOpenDatabase : undefined}
-    onsetup={settings
-      ? () => {
-          aboutDialog = false;
-          welcomeWizard = true;
-        }
-      : undefined}
-    onresetlayout={() => {
-      aboutDialog = false;
-      resetLayout();
-    }}
-    onclose={() => {
-      aboutDialog = false;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/AboutDialog.svelte") then { default: AboutDialog }}
+    <AboutDialog
+      {version}
+      checkUpdates={settings?.check_updates ?? true}
+      oncheckupdates={settings ? saveCheckUpdates : undefined}
+      openDatabase={opensDatabaseAtStart()}
+      onopendatabase={settings ? saveOpenDatabase : undefined}
+      onsetup={settings
+        ? () => {
+            aboutDialog = false;
+            welcomeWizard = true;
+          }
+        : undefined}
+      onresetlayout={() => {
+        aboutDialog = false;
+        resetLayout();
+      }}
+      onclose={() => {
+        aboutDialog = false;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
+<!-- Settings' Radio, Rotator and Antenna tabs: the same panes as their windows, each with its own Connect. -->
+{#snippet deviceTab(which: "radio" | "rotator" | "antenna")}
+  {#if settings && which === "radio"}
+    <RigDialog inline initial={settings.rig} status={rig} onconnect={connectRig} onclose={() => (setupDialog = null)} />
+  {:else if settings && which === "rotator"}
+    <RotatorDialog inline initial={settings.rotator} status={rotator.status} onconnect={connectRotator} onclose={() => (setupDialog = null)} />
+  {:else if settings && which === "antenna"}
+    <AntennaDialog
+      inline
+      initial={settings.antenna}
+      radioHz={rig.connected ? rig.freq_hz : null}
+      onconnect={connectAntenna}
+      onclose={() => (setupDialog = null)}
+    />
+  {/if}
+{/snippet}
+
 {#if welcomeWizard && settings}
-  <WelcomeWizard
-    {settings}
-    onfinish={finishWelcome}
-    onradio={() => (rigDialog = true)}
-  />
+  {#await import("$lib/components/WelcomeWizard.svelte") then { default: WelcomeWizard }}
+    <WelcomeWizard
+      {settings}
+      onfinish={finishWelcome}
+      onradio={() => (rigDialog = true)}
+    />
+  {/await}
 {/if}
 
 {#if keyerDialog && settings}
-  <KeyerDialog
-    initial={settings.keyer}
-    radioConnected={rig.connected}
-    tci={settings.rig.kind === "tci"}
-    mycall={myCall()}
-    cwFirst={entry?.inCw() ?? false}
-    onsave={saveKeyer}
-    onclose={() => {
-      keyerDialog = false;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/KeyerDialog.svelte") then { default: KeyerDialog }}
+    <KeyerDialog
+      initial={settings.keyer}
+      radioConnected={rig.connected}
+      tci={settings.rig.kind === "tci"}
+      mycall={myCall()}
+      cwFirst={entry?.inCw() ?? false}
+      onsave={saveKeyer}
+      onclose={() => {
+        keyerDialog = false;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 {#if rigDialog && settings}
@@ -2271,73 +2307,59 @@
   />
 {/if}
 
-{#if rotatorDialog && settings}
-  <RotatorDialog
-    initial={settings.rotator}
-    status={rotator.status}
-    onconnect={connectRotator}
-    onclose={() => {
-      rotatorDialog = false;
-      refocus();
-    }}
-  />
-{/if}
-
 {#if updates.reviewing}
-  <ReleaseNotesDialog />
-{/if}
-
-{#if antennaDialog && settings}
-  <AntennaDialog
-    initial={settings.antenna}
-    radioHz={rig.connected ? rig.freq_hz : null}
-    onconnect={connectAntenna}
-    onclose={() => {
-      antennaDialog = false;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/ReleaseNotesDialog.svelte") then { default: ReleaseNotesDialog }}
+    <ReleaseNotesDialog />
+  {/await}
 {/if}
 
 {#if spotBox}
-  <SpotDialog
-    call={spotBox.call}
-    freqKhz={spotBox.freq}
-    comment={spotBox.comment}
-    quick={spotBox.quick}
-    worked={spotBox.worked ?? null}
-    connected={clusterStatus.connected}
-    onsent={(line) => {
-      spotBox = null;
-      say(`Spotted: ${line}`);
-      refocus();
-    }}
-    onclose={() => {
-      spotBox = null;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/SpotDialog.svelte") then { default: SpotDialog }}
+    <SpotDialog
+      call={spotBox.call}
+      freqKhz={spotBox.freq}
+      comment={spotBox.comment}
+      quick={spotBox.quick}
+      worked={spotBox.worked ?? null}
+      connected={clusterStatus.connected}
+      onsent={(line) => {
+        spotBox = null;
+        say(`Spotted: ${line}`);
+        refocus();
+      }}
+      onclose={() => {
+        spotBox = null;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 {#if editRow && view}
-  <EditQsoDialog
-    row={editRow}
-    contest={view.contest}
-    qrzEnabled={!!settings?.qrz.enabled}
-    onsave={saveQso}
-    ondelete={deleteQso}
-    onclose={() => {
-      editRow = null;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/EditQsoDialog.svelte") then { default: EditQsoDialog }}
+    <EditQsoDialog
+      row={editRow}
+      contest={view.contest}
+      qrzEnabled={!!settings?.qrz.enabled}
+      onsave={saveQso}
+      ondelete={deleteQso}
+      onclose={() => {
+        editRow = null;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 {#if yearOpen && view}
-  <YearReviewDialog qsos={view.qsos} locator={view.setup.station.locator} call={view.setup.station.callsign} onclose={() => (yearOpen = false)} />
+  {#await import("$lib/components/YearReviewDialog.svelte") then { default: YearReviewDialog }}
+    <YearReviewDialog qsos={view.qsos} locator={view.setup.station.locator} call={view.setup.station.callsign} onclose={() => (yearOpen = false)} />
+  {/await}
 {/if}
 {#if timelapseOpen && view}
-  <TimelapseDialog qsos={view.qsos} locator={view.setup.station.locator} call={view.setup.station.callsign} onclose={() => (timelapseOpen = false)} />
+  {#await import("$lib/components/TimelapseDialog.svelte") then { default: TimelapseDialog }}
+    <TimelapseDialog qsos={view.qsos} locator={view.setup.station.locator} call={view.setup.station.callsign} onclose={() => (timelapseOpen = false)} />
+  {/await}
 {/if}
 {#if celebration}
   {#key celebration}
@@ -2401,9 +2423,9 @@
     {:else if menuOpen === "settings"}
       <button role="menuitem" onclick={() => menuDo(openSetup)} disabled={!settings} title="Log setup, QRZ.com, Club Log, confirmations, DX cluster, country file and Super Check Partial">Settings…</button>
       <hr />
-      <button role="menuitem" onclick={() => menuDo(() => (rigDialog = true))} title="Hamlib, FLRig, TCI or FlexRadio; and sharing the radio with WSJT-X or JTDX">Radio…</button>
-      <button role="menuitem" onclick={() => menuDo(() => (rotatorDialog = true))} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
-      <button role="menuitem" onclick={() => menuDo(() => (antennaDialog = true))} disabled={!settings} title="An UltraBeam or SteppIR antenna: follow the radio, direction (normal, 180°, both ways) and retract">Antenna…</button>
+      <button role="menuitem" onclick={() => menuDo(() => openSettings("radio"))} disabled={!settings} title="Hamlib, FLRig, TCI or FlexRadio; and sharing the radio with WSJT-X or JTDX">Radio…</button>
+      <button role="menuitem" onclick={() => menuDo(() => openSettings("rotator"))} disabled={!settings} title="Turn the antenna: Hamlib, rotctld or PstRotator">Rotator…</button>
+      <button role="menuitem" onclick={() => menuDo(() => openSettings("antenna"))} disabled={!settings} title="An UltraBeam or SteppIR antenna: follow the radio, direction (normal, 180°, both ways) and retract">Antenna…</button>
     {:else if menuOpen === "log"}
       <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
       <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>
@@ -2481,57 +2503,67 @@
   </Modal>
 {/if}
 {#if openingsOpen && view}
-  <BandOpeningsDialog qsos={view.qsos} onclose={() => (openingsOpen = false)} />
+  {#await import("$lib/components/BandOpeningsDialog.svelte") then { default: BandOpeningsDialog }}
+    <BandOpeningsDialog qsos={view.qsos} onclose={() => (openingsOpen = false)} />
+  {/await}
 {/if}
 {#if awardsOpen && view}
-  <AwardsDialog
-    qsos={view.qsos}
-    myCall={view.setup.station.callsign}
-    potaLog={view.contest.number_rules === "pota"}
-    onclose={() => (awardsOpen = false)}
-    ondxcc={() => {
-      awardsOpen = false;
-      awardOpen = true;
-    }}
-  />
+  {#await import("$lib/components/AwardsDialog.svelte") then { default: AwardsDialog }}
+    <AwardsDialog
+      qsos={view.qsos}
+      myCall={view.setup.station.callsign}
+      potaLog={view.contest.number_rules === "pota"}
+      onclose={() => (awardsOpen = false)}
+      ondxcc={() => {
+        awardsOpen = false;
+        awardOpen = true;
+      }}
+    />
+  {/await}
 {/if}
 {#if awardOpen && view}
-  <DxccAwardDialog qsos={view.qsos} onclose={() => (awardOpen = false)} />
+  {#await import("$lib/components/DxccAwardDialog.svelte") then { default: DxccAwardDialog }}
+    <DxccAwardDialog qsos={view.qsos} onclose={() => (awardOpen = false)} />
+  {/await}
 {/if}
 {#if adifDialog && view}
-  <AdifDialog
-    kind={adifDialog.kind}
-    file={adifDialog.file}
-    {general}
-    rows={view.qsos}
-    initial={adifDialog.kind === "export" && general ? range : { from: "", to: "" }}
-    onimport={importAdif}
-    onexport={exportAdif}
-    onclose={() => {
-      adifDialog = null;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/AdifDialog.svelte") then { default: AdifDialog }}
+    <AdifDialog
+      kind={adifDialog.kind}
+      file={adifDialog.file}
+      {general}
+      rows={view.qsos}
+      initial={adifDialog.kind === "export" && general ? range : { from: "", to: "" }}
+      onimport={importAdif}
+      onexport={exportAdif}
+      onclose={() => {
+        adifDialog = null;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 {#if cabrillo != null}
-  <CabrilloDialog
-    text={cabrillo}
-    findings={cabrilloFindings}
-    onsave={saveCabrillo}
-    onedit={(n, call) => {
-      // The check counts contacts in log order, as the log view lists them.
-      const rows = view?.qsos ?? [];
-      const row = rows[n - 1]?.call.toUpperCase() === call ? rows[n - 1] : rows.find((r) => r.call.toUpperCase() === call);
-      if (!row) return;
-      cabrillo = null;
-      editRow = row;
-    }}
-    onclose={() => {
-      cabrillo = null;
-      refocus();
-    }}
-  />
+  {#await import("$lib/components/CabrilloDialog.svelte") then { default: CabrilloDialog }}
+    <CabrilloDialog
+      text={cabrillo}
+      findings={cabrilloFindings}
+      onsave={saveCabrillo}
+      onedit={(n, call) => {
+        // The check counts contacts in log order, as the log view lists them.
+        const rows = view?.qsos ?? [];
+        const row = rows[n - 1]?.call.toUpperCase() === call ? rows[n - 1] : rows.find((r) => r.call.toUpperCase() === call);
+        if (!row) return;
+        cabrillo = null;
+        editRow = row;
+      }}
+      onclose={() => {
+        cabrillo = null;
+        refocus();
+      }}
+    />
+  {/await}
 {/if}
 
 <style>

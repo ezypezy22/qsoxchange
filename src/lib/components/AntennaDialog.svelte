@@ -18,12 +18,15 @@
     radioHz,
     onconnect,
     onclose,
+    inline = false,
   }: {
     initial: AntennaConfig;
     /** The radio's frequency, when it's connected: for Tune to the radio. */
     radioHz: number | null;
     onconnect: (config: AntennaConfig) => void;
     onclose: () => void;
+    /** Shown as a tab of Settings, not a window of its own. */
+    inline?: boolean;
   } = $props();
 
   let config = $state<AntennaConfig>(untrack(() => $state.snapshot(initial)) as AntennaConfig);
@@ -114,7 +117,7 @@
   const mhz = (khz: number) => (khz / 1000).toFixed(3);
 </script>
 
-<Modal title="Antenna control" {onclose}>
+<Modal title="Antenna control" {onclose} {inline}>
   <div class="form">
     <label>
       Controller
@@ -270,7 +273,7 @@
   </div>
 
   {#snippet footer()}
-    <button onclick={onclose}>Close</button>
+    {#if !inline}<button onclick={onclose}>Close</button>{/if}
     <button class="primary" onclick={() => onconnect($state.snapshot(config) as AntennaConfig)} disabled={config.kind !== "none" && !config.serial_port.trim()}>
       {config.kind === "none" ? "Disconnect" : "Connect"}
     </button>

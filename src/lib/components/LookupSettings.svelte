@@ -1,5 +1,25 @@
 <script lang="ts" module>
-  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat" | "wsjtx" | "backup" | "lotw" | "eqsl" | "pnp" | "connections";
+  export type SettingsSection =
+    | "radio"
+    | "rotator"
+    | "antenna"
+    | "country"
+    | "scp"
+    | "lists"
+    | "qrz"
+    | "clublog"
+    | "confirm"
+    | "cluster"
+    | "chat"
+    | "wsjtx"
+    | "backup"
+    | "lotw"
+    | "eqsl"
+    | "pnp"
+    | "connections";
+  /** The tabs for the station's equipment: drawn by the Settings window's caller (they connect as well as save). */
+  export type DeviceTab = "radio" | "rotator" | "antenna";
+  export const isDevice = (s: string): s is DeviceTab => s === "radio" || s === "rotator" || s === "antenna";
   /** The online services, together under one tab. */
   export type Integration = "qrz" | "clublog" | "lotw" | "eqsl" | "pnp";
   export const INTEGRATIONS: [Integration, string][] = [
@@ -13,6 +33,9 @@
   /** The Settings window's tabs, after Log setup: the integrations share one. */
   export type SettingsTab = Exclude<SettingsSection, Integration> | "integrations";
   export const SECTIONS: [SettingsTab, string][] = [
+    ["radio", "Radio"],
+    ["rotator", "Rotator"],
+    ["antenna", "Antenna"],
     ["integrations", "Integrations"],
     ["confirm", "Confirmations"],
     ["cluster", "DX cluster"],

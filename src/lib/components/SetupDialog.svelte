@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import Modal from "./Modal.svelte";
   import LogSetupForm from "./LogSetupForm.svelte";
   import LookupSettings, {
     INTEGRATIONS,
     SECTIONS,
+    isDevice,
     isIntegration,
+    type DeviceTab,
     type Integration,
     type SettingsSection,
     type SettingsTab,
@@ -35,6 +37,7 @@
     onlogchange,
     onctychange,
     oncodeschange,
+    device,
     onclose,
   }: {
     contests: ContestDef[];
@@ -47,6 +50,8 @@
     onlogchange: (view: LogView) => void;
     onctychange?: () => void;
     oncodeschange?: () => void;
+    /** The Radio, Rotator and Antenna tabs, each with its own Connect. */
+    device?: Snippet<[DeviceTab]>;
     onclose: () => void;
   } = $props();
 
@@ -155,7 +160,10 @@
       </div>
     {/if}
     {#if hasLookups}
-      <div hidden={tab === "log"}>
+      {#if isDevice(tab)}
+        {@render device?.(tab)}
+      {/if}
+      <div hidden={tab === "log" || isDevice(tab)}>
         {#if tab === "integrations"}
           <div class="subtabs" role="tablist" aria-label="Integrations">
             {#each INTEGRATIONS as [id, label] (id)}

@@ -10,7 +10,15 @@ use std::time::Instant;
 
 /// QSOXchange's own settings folder on this computer, if it has one.
 fn real_config() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var("APPDATA").ok()?).join("com.qsoxchange.app");
+    let home = || std::env::var("HOME").ok().map(PathBuf::from);
+    let base = if cfg!(windows) {
+        PathBuf::from(std::env::var("APPDATA").ok()?)
+    } else if cfg!(target_os = "macos") {
+        home()?.join("Library/Application Support")
+    } else {
+        std::env::var("XDG_CONFIG_HOME").ok().map(PathBuf::from).or_else(|| Some(home()?.join(".config")))?
+    };
+    let dir = base.join("com.qsoxchange.app");
     dir.join("cty.csv").is_file().then_some(dir)
 }
 

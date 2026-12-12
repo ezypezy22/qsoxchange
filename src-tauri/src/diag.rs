@@ -17,6 +17,8 @@ pub const CRASH_FILE: &str = "crash.log";
 const LOG_MAX: u64 = 1024 * 1024;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
+/// When QSOXchange started, for the start-up's timings in the diagnostics.
+pub static STARTED: OnceLock<std::time::Instant> = OnceLock::new();
 
 /// Keep QSOXchange's messages in `config_dir`'s log file, and record a crash there before it
 /// takes the app down. Called once, early at startup.

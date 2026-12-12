@@ -703,8 +703,8 @@ pub(crate) fn time_view_parts(state: &AppState) {
     let r = rows(log, &cty, &log.eval.as_ref().unwrap().results);
     t("making the rows", s);
     let s = std::time::Instant::now();
-    let _ = serde_json::value::to_raw_value(&r).unwrap();
-    t("writing them out", s);
+    let json = serde_json::value::to_raw_value(&r).unwrap();
+    t(&format!("writing them out ({:.1} MB)", json.get().len() as f64 / 1e6), s);
 }
 
 fn view(log: &mut OpenLog, cty: &Cty) -> LogView {
@@ -2669,6 +2669,14 @@ pub async fn serial_ports() -> Vec<SerialPort> {
 #[tauri::command]
 pub fn app_version() -> &'static str {
     VERSION
+}
+
+/// How far start-up had got, and when: kept in the diagnostics, to see what makes a start slow.
+#[tauri::command]
+pub fn startup_mark(what: String) {
+    if let Some(t) = crate::diag::STARTED.get() {
+        eprintln!("start-up: {} after {} ms", what.chars().take(60).collect::<String>(), t.elapsed().as_millis());
+    }
 }
 
 fn scp_status_of(state: &AppState) -> ScpStatus {

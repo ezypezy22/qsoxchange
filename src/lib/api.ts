@@ -1340,6 +1340,8 @@ export const api = {
   /** Home the elements and send them back out, to put the controller back in step (SteppIR). */
   antennaCalibrate: () => invoke<void>("antenna_calibrate"),
   appVersion: () => invoke<string>("app_version"),
+  /** Note in the diagnostics how far start-up has got. */
+  startupMark: (what: string) => invoke<void>("startup_mark", { what }).catch(() => {}),
   scpStatus: () => invoke<ScpStatus>("scp_status"),
   scpDownload: () => invoke<ScpStatus>("scp_download"),
   scpImport: (path: string) => invoke<ScpStatus>("scp_import", { path }),
