@@ -32,6 +32,7 @@ mod modes;
 mod open_file;
 mod qrz;
 mod rig;
+mod parks;
 mod rotator;
 mod antenna;
 mod scp;
@@ -190,6 +191,13 @@ pub fn run() {
             commands::diagnostics_save,
             commands::connection_log_note,
             commands::export_cabrillo,
+            commands::export_pota,
+            commands::park_lookup,
+            commands::park_prepare,
+            commands::park_map,
+            commands::park_spot,
+            commands::pota_list_status,
+            commands::pota_list_download,
             commands::export_adif,
             commands::import_adif,
             commands::export_score_sheet,

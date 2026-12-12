@@ -6,6 +6,7 @@
   import { wpxPrefix } from "$lib/callsign";
   import {
     awardDefs,
+    byTime,
     cellOf,
     claims,
     claimsCsv,
@@ -120,9 +121,9 @@
     return out;
   };
 
-  /** The log's contacts as the awards see them. */
+  /** The log's contacts as the awards see them, in time order: sorted once here, not again for each award. */
   let contacts = $derived<AwardContact[]>(
-    qsos
+    byTime(qsos
       .filter((r) => !r.qtc)
       .map((r) => ({
         call: r.call,
@@ -138,7 +139,7 @@
         state: r.state ?? "",
         iota: r.iota ?? "",
         confirmed: confirmations(r),
-      })),
+      }))),
   );
 
   /** The years in the log, newest first, and this year. */
@@ -147,7 +148,7 @@
   );
 
   function busiestBand(d: AwardDef): string {
-    const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year: yearFor(d), cont });
+    const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year: yearFor(d), cont, sorted: true });
     let best = d.bands[0];
     let most = -1;
     for (const b of d.bands) {
@@ -164,7 +165,7 @@
   /** Each award's summary for the list down the side: mixed, on its best band for a per-band one. */
   let summaries = $derived(
     defs.map((d) => {
-      const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year: yearFor(d), cont });
+      const t = tally(d, contacts, { mode: "all", sources: sourcesFor(d), year: yearFor(d), cont, sorted: true });
       if (!d.perBand) return { d, p: progress(d, t, "all"), band: "" };
       const best = d.bands
         .map((b) => ({ b, p: progress(d, t, "all", b) }))
@@ -173,9 +174,9 @@
     }),
   );
 
-  let tallies = $derived(def ? tally(def, contacts, { mode, specific, sources, year: shownYear, cont }) : new Map());
+  let tallies = $derived(def ? tally(def, contacts, { mode, specific, sources, year: shownYear, cont, sorted: true }) : new Map());
   let modeTallies = $derived(
-    def?.byMode ? new Map(MODE_KEYS.map((m) => [m.key, progress(def, tally(def, contacts, { mode: m.key, sources, year: shownYear, cont }), m.key)])) : new Map(),
+    def?.byMode ? new Map(MODE_KEYS.map((m) => [m.key, progress(def, tally(def, contacts, { mode: m.key, sources, year: shownYear, cont, sorted: true }), m.key)])) : new Map(),
   );
   let bandProgress = $derived(def ? new Map(def.bands.map((b) => [b, progress(def, tallies, mode, b)])) : new Map());
   let shown = $derived(def ? progress(def, tallies, mode, def.perBand ? band : "") : null);

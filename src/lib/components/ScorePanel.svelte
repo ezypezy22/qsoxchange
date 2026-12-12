@@ -37,10 +37,13 @@
   import ClusterPanel from "./ClusterPanel.svelte";
   import DxpeditionPanel from "./DxpeditionPanel.svelte";
   import PopOutButton from "./PopOutButton.svelte";
+  import ActivationPanel from "./ActivationPanel.svelte";
+  import ParkCard from "./ParkCard.svelte";
   import ChatPanel from "./ChatPanel.svelte";
   import RotatorPanel from "./RotatorPanel.svelte";
   import { rotator, watchRotator } from "$lib/rotator.svelte";
   import { hiddenKey, viewMode, VIEW_PRESET_HIDDEN, type ViewMode } from "$lib/viewmode.svelte";
+  import { isWwff, parkRefs } from "$lib/exchange";
   import ConditionsPanel from "./ConditionsPanel.svelte";
   import InfoPanel from "./InfoPanel.svelte";
   import MapPanel from "./MapPanel.svelte";
@@ -77,6 +80,8 @@
     alertSpotted = true,
     entryCall = "",
     onrotator,
+    radioKhz = null,
+    onpark,
     shown = $bindable(0),
     collapsed = false,
   }: {
@@ -131,6 +136,10 @@
     entryCall?: string;
     /** Open the rotator settings, from its tile. */
     onrotator?: () => void;
+    /** The radio's frequency, when it's connected (for a park activation's spot). */
+    radioKhz?: number | null;
+    /** A park activation: move to other parks. */
+    onpark?: (parks: string) => void;
     /** How many tiles the column is showing: none in Minimal leaves no column at all. */
     shown?: number;
     /** Out of sight altogether (Minimal, with nothing to show), but still there, so Chat stays connected. */
@@ -213,6 +222,8 @@
 
   // ---- The tiles' order: dragged by their titles, kept on this computer. ----
   type TileId =
+    | "pota"
+    | "park"
     | "dxcc"
     | "bands"
     | "info"
@@ -227,7 +238,7 @@
     | "rotator"
     | "previous";
   /** The order they come in until they're moved: general logs' tiles and contest logs' in one list. */
-  const DEFAULT_ORDER: TileId[] = ["dxcc", "bands", "info", "conditions", "map", "rotator", "score", "time", "contestBands", "cluster", "dxped", "chat", "previous"];
+  const DEFAULT_ORDER: TileId[] = ["pota", "park", "dxcc", "bands", "info", "conditions", "map", "rotator", "score", "time", "contestBands", "cluster", "dxped", "chat", "previous"];
 
   function savedOrder(): TileId[] {
     try {
@@ -243,6 +254,8 @@
 
   /** What each tile is called, to say which is hidden and to bring it back. */
   const TILE_NAMES: Record<TileId, string> = {
+    pota: "Park activation",
+    park: "Park",
     dxcc: "DXCC countries",
     bands: "By band",
     info: "Contest info",
@@ -290,9 +303,15 @@
   const hide = (id: TileId) => setOff([...off, id]);
   const restore = (id: TileId) => setOff(off.filter((t) => t !== id));
 
+  /** A park activation log: the Park activation and Park tiles (see ActivationPanel and ParkCard). */
+  let pota = $derived(view.contest.number_rules === "pota");
+
   /** Whether a tile belongs here, for this log, hidden or not. */
   function available(t: TileId): boolean {
     switch (t) {
+      case "pota":
+      case "park":
+        return !!pota && !only;
       case "dxcc":
         return general && shows("dxcc");
       case "bands":
@@ -437,7 +456,11 @@
 </script>
 
 {#snippet tile(id: TileId)}
-  {#if id === "dxcc"}
+  {#if id === "pota" && pota}
+    <ActivationPanel {view} {radioKhz} {onpark} />
+  {:else if id === "park" && pota}
+    <ParkCard references={parkRefs(view.setup.sent_number)} />
+  {:else if id === "dxcc"}
     <section>
       <div class="head"><h3>DXCC countries</h3>{#if pop("dxcc")}<PopOutButton onclick={pop("dxcc")!} />{/if}</div>
       <div class="total">{dx.all.worked.size}</div>

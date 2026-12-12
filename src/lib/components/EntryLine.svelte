@@ -32,6 +32,7 @@
     type ScpMatches,
     type Spot,
   } from "$lib/api";
+  import { PARK_REF, parkRefs } from "$lib/exchange";
   import Countdown from "./Countdown.svelte";
 
   let {
@@ -271,6 +272,24 @@
   let exchMeaning = $derived.by(() => {
     const code = rcvdExch.trim() || check?.known_exch || "";
     return hasExch && code ? numberMeaning(contest, code) : null;
+  });
+
+  // A park activation: the other station's park(s) as typed, named from what's kept offline (POTA's downloaded list,
+  // or parks looked up before).
+  let pota = $derived(contest.number_rules === "pota");
+  let theirParks = $state<{ reference: string; name: string }[]>([]);
+  $effect(() => {
+    const refs = pota ? parkRefs(rcvdExch).filter((r) => PARK_REF.test(r)) : [];
+    if (!refs.length) {
+      theirParks = [];
+      return;
+    }
+    let current = true;
+    api
+      .parkLookup(refs)
+      .then((infos) => current && (theirParks = refs.map((reference, i) => ({ reference, name: infos[i]?.name ?? "" }))))
+      .catch(() => {});
+    return () => (current = false);
   });
 
   let callKey = $derived(call.trim().toUpperCase());
@@ -721,7 +740,14 @@
       </label>
     {/if}
     {#if hasExch}
-      <label class="nr" class:coded class:wide={["sweepstakes", "field_day", "cwt"].includes(contest.number_rules)}>
+      <label
+        class="nr"
+        class:coded
+        class:wide={["sweepstakes", "field_day", "cwt", "pota"].includes(contest.number_rules)}
+        title={contest.number_rules === "pota"
+          ? "The other station's park, for a park-to-park contact: AU-1961 (POTA), VKFF-0195 (WWFF) or both, with a comma. Leave it empty for a hunter."
+          : undefined}
+      >
         {contest.number_label}
         <input
           class="mono"
@@ -782,6 +808,17 @@
       <span class="bad">{rstProblem}</span>
     {:else if general && call.trim() && check}
       {@const dx = check.dx}
+      {#if pota && check.result.dupe}
+        <!-- A park activation counts each station once per band and mode on a UTC day. -->
+        <span class="bad strong">DUPE</span>
+        {#if check.result.next_ok}<Countdown at={check.result.next_ok} mode="until" />{/if}
+      {/if}
+      {#if pota && theirParks.length}
+        <span class="country" title="The other station's park, for park-to-park">
+          {theirParks.map((p) => (p.name ? `${p.reference} ${p.name}` : p.reference)).join(" · ")}
+        </span>
+      {/if}
+      {#if pota && check.result.warning}<span class="warn">{check.result.warning}</span>{/if}
       {#if dx}
         {@const c = dx.country}
         <span class="country">{c.country}</span>
@@ -854,7 +891,14 @@
       config={keyer}
       phone={modeClass(mode) === "PH"}
       cw={modeClass(mode) === "CW"}
-      macros={{ mycall: setup.station.callsign.toUpperCase(), call: callKey, nr: check?.sent_nr ?? "", exch: sentText }}
+      macros={{
+        mycall: setup.station.callsign.toUpperCase(),
+        call: callKey,
+        nr: check?.sent_nr ?? "",
+        exch: sentText,
+        // AU-1961 goes out as AU 1961.
+        park: pota ? parkRefs(setup.sent_number).map((r) => r.replace("-", " ")).join(" ") : "",
+      }}
       call={callKey}
       freqHz={rig.connected ? rig.freq_hz : null}
       onchange={onkeyerchange}

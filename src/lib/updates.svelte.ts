@@ -21,7 +21,11 @@ export const updates = $state<{
 
 /** Show the new version's release notes, with Update now and Not now. */
 export function reviewUpdate() {
-  if (updates.available && !updates.installing) updates.reviewing = true;
+  if (!updates.available || updates.installing) return;
+  // Starting afresh: an earlier check's or install's message isn't about this.
+  updates.message = "";
+  updates.error = false;
+  updates.reviewing = true;
 }
 
 /** Look for a newer version. `quiet` (at startup) says nothing unless one is found. */
@@ -39,8 +43,15 @@ export async function checkForUpdate(quiet: boolean): Promise<Update | null> {
     return found;
   } catch (e) {
     if (!quiet) {
-      updates.message = `Couldn't look for updates: ${errorText(e)}`;
-      updates.error = true;
+      const why = errorText(e);
+      // The newest release has no update for this kind of computer yet (a Mac, when only its DMG was put up).
+      if (/platforms/i.test(why) && /were found|not found/i.test(why)) {
+        updates.message = "There's no automatic update for this computer yet: the releases page on GitHub has the newest version to download.";
+        updates.error = false;
+      } else {
+        updates.message = `Couldn't look for updates: ${why}`;
+        updates.error = true;
+      }
     }
     return null;
   } finally {
@@ -52,7 +63,6 @@ export async function checkForUpdate(quiet: boolean): Promise<Update | null> {
 export async function installUpdate(): Promise<void> {
   const update = updates.available;
   if (!update || updates.installing) return;
-  updates.reviewing = false;
   updates.installing = true;
   updates.progress = null;
   updates.message = `Downloading QSOXchange ${update.version}…`;

@@ -1,12 +1,13 @@
 <script lang="ts" module>
-  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat" | "wsjtx" | "backup" | "lotw" | "eqsl" | "connections";
+  export type SettingsSection = "country" | "scp" | "lists" | "qrz" | "clublog" | "confirm" | "cluster" | "chat" | "wsjtx" | "backup" | "lotw" | "eqsl" | "pnp" | "connections";
   /** The online services, together under one tab. */
-  export type Integration = "qrz" | "clublog" | "lotw" | "eqsl";
+  export type Integration = "qrz" | "clublog" | "lotw" | "eqsl" | "pnp";
   export const INTEGRATIONS: [Integration, string][] = [
     ["qrz", "QRZ.com"],
     ["clublog", "Club Log"],
     ["lotw", "LoTW"],
     ["eqsl", "eQSL"],
+    ["pnp", "ParksnPeaks"],
   ];
   export const isIntegration = (s: string): s is Integration => INTEGRATIONS.some(([id]) => id === s);
   /** The Settings window's tabs, after Log setup: the integrations share one. */
@@ -46,6 +47,7 @@
     backup = $bindable(),
     lotw = $bindable(),
     eqsl = $bindable(),
+    pnp = $bindable({ user_id: "", api_key: "" }),
     stationCall,
     logOpen,
     onlogchange,
@@ -62,6 +64,8 @@
     backup: BackupConfig;
     lotw: LotwConfig;
     eqsl: EqslConfig;
+    /** ParksnPeaks (not in the setup guide). */
+    pnp?: { user_id: string; api_key: string };
     /** Logs in to the cluster when no cluster callsign is set. */
     stationCall: string;
     /** Confirmations can only be fetched into an open log. */
@@ -825,6 +829,25 @@
       Authenticity Guaranteed; nothing is added to the log. eQSL confirmations don't count for ARRL awards (DXCC, WAS,
       VUCC); tick eQSL in Awards for the ones that take them. The password is kept in QSOXchange's settings on this
       computer, not in your logs.
+    </p>
+    {/if}
+    {#if section === "pnp"}
+    <h3>ParksnPeaks</h3>
+    <div class="row">
+      <label title="The callsign you log in to ParksnPeaks with">
+        User ID
+        <input class="mono" bind:value={pnp.user_id} oninput={() => (pnp.user_id = pnp.user_id.toUpperCase())} placeholder={stationCall} autocomplete="off" spellcheck="false" />
+      </label>
+      <label title="The API key from your ParksnPeaks profile (not your password)">
+        API key
+        <input class="mono" type="password" bind:value={pnp.api_key} autocomplete="off" spellcheck="false" />
+      </label>
+    </div>
+    <p class="hint">
+      For spotting yourself on <a href="https://parksnpeaks.org" onclick={(e) => link(e, "https://parksnpeaks.org")}>ParksnPeaks</a>
+      when activating a VKFF (WWFF) park: <b>Spot me</b> in a park log's activation panel. The API key is on your
+      ParksnPeaks profile page; it isn't your password. POTA parks are spotted to POTA, which needs nothing set up here.
+      The key is kept in QSOXchange's settings on this computer, not in your logs.
     </p>
     {/if}
     {#if section === "confirm"}

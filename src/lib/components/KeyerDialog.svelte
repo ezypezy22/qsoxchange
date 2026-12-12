@@ -54,7 +54,7 @@
 
   /** A CW message as it would go out: `!` and `{EXCH}` filled with examples. */
   function sample(text: string): string {
-    return expandCw(text, { mycall: mycall || "MYCALL", call: "DX1CALL", nr: "001", exch: "599 001" });
+    return expandCw(text, { mycall: mycall || "MYCALL", call: "DX1CALL", nr: "001", exch: "599 001", park: "AU 1961" });
   }
 
   function testCw(i: number) {
@@ -125,6 +125,34 @@
   function isActive(i: number, what: string | null) {
     return !!what && !!list[i].file && what.endsWith(fileName(list[i].file));
   }
+
+  // A park activation's CW: CQ POTA, the report, TU, and your park for a park-to-park contact. Asked twice, as it
+  // replaces Run's messages.
+  const POTA_CW: [string, string][] = [
+    ["CQ POTA", "CQ POTA DE * * K"],
+    ["Report", "! TU 5NN 5NN BK"],
+    ["TU", "TU 72 DE * POTA"],
+    ["My call", "*"],
+    ["His call", "!"],
+    ["Park", "P2P {PARK} {PARK}"],
+    ["QRZ?", "QRZ POTA DE *"],
+    ["Agn?", "AGN?"],
+    ["Call?", "CALL?"],
+    ["", ""],
+    ["", ""],
+    ["", ""],
+  ];
+  let potaArmed = $state(false);
+  function loadPota() {
+    if (!potaArmed) {
+      potaArmed = true;
+      setTimeout(() => (potaArmed = false), 4000);
+      return;
+    }
+    potaArmed = false;
+    config.cw.run = POTA_CW.map(([label, text]) => ({ label, text }));
+    tab = "run";
+  }
 </script>
 
 <Modal title="Keyer" {onclose} wide>
@@ -188,6 +216,13 @@
       <div class="tabs">
         <button class:on={tab === "run"} onclick={() => (tab = "run")}>Run</button>
         <button class:on={tab === "sp"} onclick={() => (tab = "sp")}>Search & Pounce</button>
+        <button
+          class="pota"
+          class:arm={potaArmed}
+          onclick={loadPota}
+          title="Put the messages a park activation uses in Run: CQ POTA, the report, TU, your park for park-to-park ({'{PARK}'})"
+          >{potaArmed ? "Replace Run's messages?" : "POTA messages"}</button
+        >
       </div>
       <div class="keys">
         {#each cwList as m, i (i)}
@@ -207,6 +242,7 @@
       <p class="hint">
         In messages, <code>*</code> is my call, <code>!</code> the call on the entry line, <code>#</code> the serial
         number and <code>{"{EXCH}"}</code> the exchange sent, as the entry line's Sent box shows it (599 goes out as 5NN).
+        In a park log, <code>{"{PARK}"}</code> is your park (AU-1961 goes out as AU 1961).
         F1 is CQ, as with voice; PgUp and PgDn change the speed in the log window. ▶ Send fills in DX1CALL and 001 for
         trying a message out.
       </p>
@@ -359,6 +395,13 @@
     margin: 0;
     font-size: 0.8rem;
     color: var(--muted);
+  }
+  .tabs .pota {
+    margin-left: auto;
+  }
+  .tabs .pota.arm {
+    border-color: var(--bad);
+    color: var(--bad);
   }
   .tabs {
     display: flex;

@@ -80,6 +80,8 @@ pub struct Settings {
     pub lotw: crate::lotw::LotwConfig,
     /// eQSL.cc.
     pub eqsl: crate::eqsl::EqslConfig,
+    /// ParksnPeaks, for spotting yourself on a WWFF (VKFF) activation.
+    pub pnp: crate::parks::PnpConfig,
     /// Look for a new version when QSOXchange starts.
     pub check_updates: CheckUpdates,
     /// The first-launch setup guide has been gone through (or skipped). False only for a

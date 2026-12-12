@@ -23,9 +23,14 @@
   } = $props();
 
   let el = $state<HTMLElement>();
+  /** Its size once drawn (it has two to four items): a guess until then. */
+  let size = $state({ w: 210, h: 120 });
+  $effect(() => {
+    if (el) size = { w: el.offsetWidth, h: el.offsetHeight };
+  });
   // Kept inside the window, whichever edge it was clicked near.
-  let left = $derived(Math.max(4, Math.min(x, (typeof window === "undefined" ? x : window.innerWidth) - 210)));
-  let top = $derived(Math.max(4, Math.min(y, (typeof window === "undefined" ? y : window.innerHeight) - 120)));
+  let left = $derived(Math.max(4, Math.min(x, (typeof window === "undefined" ? x : window.innerWidth) - size.w - 4)));
+  let top = $derived(Math.max(4, Math.min(y, (typeof window === "undefined" ? y : window.innerHeight) - size.h - 4)));
 
   $effect(() => {
     el?.querySelector<HTMLElement>("button")?.focus();

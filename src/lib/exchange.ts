@@ -14,7 +14,30 @@ export const sentHint: Record<string, string> = {
   cwt: "NAME 1234",
   iota: "Your IOTA ref, or empty",
   yudx: "Your county (YU/YT stations only)",
+  pota: "AU-1961, VKFF-0195",
 };
+
+/** Park references in their usual form, as they're logged: "vkff0195, au1961" gives ["VKFF-0195", "AU-1961"].
+ * One that isn't a reference is kept as typed (in capitals). */
+export function parkRefs(text: string): string[] {
+  const one = (s: string) => {
+    const t = s.replace(/\s+/g, "").toUpperCase();
+    const m = /^([A-Z0-9]{1,4}?)-?(\d{4,5})$/.exec(t);
+    return m && /[A-Z]/.test(m[1]) ? `${m[1]}-${m[2]}` : null;
+  };
+  const parts = text.split(/[,;/ ]+/).filter(Boolean);
+  const refs = parts.map((p) => one(p));
+  if (refs.every(Boolean)) return refs as string[];
+  // "VK 0123": a space inside one reference.
+  const whole = one(text);
+  return whole ? [whole] : parts.map((p) => p.toUpperCase());
+}
+
+/** A WWFF reference (VKFF-0195, KFF-1234): one whose prefix ends in FF. The rest are POTA parks. */
+export const isWwff = (ref: string) => /^[A-Z0-9]{1,2}FF-?\d/.test(ref.toUpperCase());
+
+/** A park reference, POTA's (US-1234) or WWFF's (VKFF-0195): a prefix of up to four letters and digits, and four or five digits. */
+export const PARK_REF = /^(?=[A-Z0-9]*[A-Z])[A-Z0-9]{1,4}-?\d{4,5}$/;
 
 /** What's wrong with the exchange you send, if anything. The full lists of states and
  * sections are checked on the received side; here only the shape is. */
@@ -51,6 +74,14 @@ export function sentNumberProblem(contest: ContestDef, value: string): string | 
       // Stations outside Serbia send a serial number, which is added for them: nothing to enter. A YU or YT
       // station sends its county, and is told on each contact if it hasn't set one.
       return v === "" || /^[A-Z]{2,3}$/.test(v) ? null : "Enter your county (like SBB) if you are a YU or YT station, otherwise leave it empty.";
+    case "pota": {
+      // POTA parks (several, for an n-fer) and a WWFF reference (one at a time), with commas between.
+      const parks = v.split(/[,;/ ]+/).filter(Boolean);
+      if (!parks.length || !parks.every((p) => PARK_REF.test(p)))
+        return "Enter the park you're activating: a POTA park like AU-1961, a WWFF reference like VKFF-0195, or both, with commas between.";
+      if (parks.filter(isWwff).length > 1) return "WWFF activates one reference at a time: keep one VKFF (or other WWFF) reference.";
+      return null;
+    }
     case "field_day":
       return /^\d{1,2}[A-G] [A-Z]{2,3}$/.test(v) ? null : "Enter your class and section, like 3A CT.";
     case "cwt":

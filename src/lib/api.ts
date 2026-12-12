@@ -708,6 +708,8 @@ export interface CwMacros {
   nr: string;
   /** The exchange sent, as the entry line shows it: `{EXCH}`. */
   exch: string;
+  /** In a park log, your park or parks as sent ("AU 1961"): `{PARK}`. */
+  park?: string;
 }
 
 /**
@@ -722,6 +724,7 @@ export function expandCw(text: string, m: CwMacros): string {
     .replace(/\{MYCALL\}/gi, () => m.mycall)
     .replace(/\{CALL\}/gi, () => m.call)
     .replace(/\{NR\}/gi, () => m.nr)
+    .replace(/\{PARK\}/gi, () => m.park ?? "")
     .replace(/[*!#]/g, (c) => (c === "*" ? m.mycall : c === "!" ? m.call : m.nr))
     .replace(/\s+/g, " ")
     .trim()
@@ -748,7 +751,38 @@ export interface KeyerInfo {
 }
 
 /** What the number field holds, for contests whose exchange has a fixed shape. */
-export type NumberRules = "plain" | "cq_zone" | "arrl_dx" | "sweepstakes" | "jidx" | "age" | "cq160" | "iaru" | "arrl10" | "field_day" | "cwt" | "iota" | "yudx";
+export type NumberRules = "plain" | "cq_zone" | "arrl_dx" | "sweepstakes" | "jidx" | "age" | "cq160" | "iaru" | "arrl10" | "field_day" | "cwt" | "iota" | "yudx" | "pota";
+
+/** A POTA park or WWFF reference: what and where it is. */
+export interface ParkInfo {
+  reference: string;
+  program: "POTA" | "WWFF";
+  name: string;
+  /** "National Park", where the program says. */
+  kind: string;
+  /** The state or region. */
+  location: string;
+  latitude: number | null;
+  longitude: number | null;
+  grid: string;
+  website: string;
+}
+
+/** The map kept for a park: OpenStreetMap tiles (base64 PNG) in a 3 × 3, and where the park is (0 to 1). */
+export interface ParkMap {
+  tiles: { col: number; row: number; png: string }[];
+  x: number;
+  y: number;
+}
+
+/** A POTA upload file written: its name, park, UTC day (YYYY-MM-DD) and how many contacts. */
+export interface PotaFile {
+  name: string;
+  program: "POTA" | "WWFF";
+  park: string;
+  day: string;
+  contacts: number;
+}
 
 export type KeySet = "run" | "sp";
 
@@ -909,6 +943,8 @@ export interface Settings {
   backup: BackupConfig;
   lotw: LotwConfig;
   eqsl: EqslConfig;
+  /** ParksnPeaks: your user ID (callsign) and API key, for spotting yourself on a VKFF activation. */
+  pnp: { user_id: string; api_key: string };
   /** Look for a new version when QSOXchange starts. */
   check_updates: boolean;
   /** The first-launch setup guide has been gone through or skipped. */
@@ -1193,6 +1229,19 @@ export const api = {
   /** Note what happened to the chat's connection, for Settings › Connections. */
   noteChat: (ok: boolean, text: string) => invoke<void>("connection_log_note", { service: "chat", ok, text }).catch(() => {}),
   exportCabrillo: (path: string) => invoke<void>("export_cabrillo", { path }),
+  /** Write the files POTA takes (one for each park and UTC day) into `folder`. */
+  exportPota: (folder: string) => invoke<PotaFile[]>("export_pota", { folder }),
+  /** What's known about each park reference, offline: looked up before, or in POTA's downloaded list. */
+  parkLookup: (references: string[]) => invoke<(ParkInfo | null)[]>("park_lookup", { references }),
+  /** Look the references up online and keep them, with their maps, for the field. */
+  parkPrepare: (references: string[]) =>
+    invoke<{ reference: string; info: ParkInfo | null; error: string | null }[]>("park_prepare", { references }),
+  parkMap: (reference: string) => invoke<ParkMap | null>("park_map", { reference }),
+  /** Spot yourself for each reference (POTA's to POTA, WWFF's to ParksnPeaks): a sentence for each, ✗ for a failure. */
+  parkSpot: (spots: { activator: string; reference: string; freq_khz: number; mode: string; comment: string }[]) =>
+    invoke<string[]>("park_spot", { spots }),
+  potaListStatus: () => invoke<{ count: number; updated: string | null }>("pota_list_status"),
+  potaListDownload: () => invoke<{ count: number; updated: string | null }>("pota_list_download"),
   /** Returns how many contacts were exported. */
   exportAdif: (path: string, from: string | null, to: string | null) =>
     invoke<number>("export_adif", { path, from, to }),

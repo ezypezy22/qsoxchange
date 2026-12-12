@@ -106,14 +106,20 @@ export interface TallyOptions {
   year?: number | null;
   /** Only the contacts with stations on this continent (NA, EU…), or every continent with "". */
   cont?: string;
+  /** The contacts are in time order already (see `byTime`), so they needn't be sorted again for each award. */
+  sorted?: boolean;
+}
+
+/** Contacts in time order, as `tally` takes them. Sort once and pass `sorted`, when tallying many awards. */
+export function byTime(contacts: readonly AwardContact[]): AwardContact[] {
+  return [...contacts].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
 }
 
 /** Each unit's best, from the contacts that match the mode. Contacts are taken in time order. */
 export function tally(def: AwardDef, contacts: readonly AwardContact[], opts: TallyOptions): Map<string, UnitTally> {
   const out = new Map<string, UnitTally>();
   const valid = def.units ? new Set(def.units.map((u) => u.id)) : null;
-  const sorted = [...contacts].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
-  for (const c of sorted) {
+  for (const c of opts.sorted ? contacts : byTime(contacts)) {
     if (opts.mode !== "all" && c.cls !== opts.mode) continue;
     if (opts.specific && c.mode.toUpperCase() !== opts.specific) continue;
     if (opts.year != null && Number(c.time.slice(0, 4)) !== opts.year) continue;

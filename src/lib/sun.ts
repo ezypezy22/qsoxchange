@@ -44,3 +44,21 @@ export function subsolarPoint(when: Date): { lat: number; lon: number } {
   const gmst = mod(280.46061837 + 360.98564736629 * n, 360);
   return { lat: deg(dec), lon: mod(deg(ra) - gmst + 180, 360) - 180 };
 }
+
+/** The next sunrise and sunset after `from` (within a day), seen from a place: when the sun's top edge crosses the
+ * horizon (-0.833°, with the air's bending). None for one that doesn't come, as in a polar day or night. */
+export function nextSunTimes(lat: number, lon: number, from: Date): { rise: Date | null; set: Date | null; up: boolean } {
+  const STEP = 2 * 60_000;
+  const horizon = -0.833;
+  const up = sunPosition(lat, lon, from).elevation > horizon;
+  let rise: Date | null = null;
+  let set: Date | null = null;
+  let was = up;
+  for (let t = from.getTime() + STEP; t <= from.getTime() + 86_400_000 && !(rise && set); t += STEP) {
+    const now = sunPosition(lat, lon, new Date(t)).elevation > horizon;
+    if (now && !was) rise ??= new Date(t);
+    if (!now && was) set ??= new Date(t);
+    was = now;
+  }
+  return { rise, set, up };
+}

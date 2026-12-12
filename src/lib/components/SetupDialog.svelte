@@ -23,6 +23,7 @@
     backup: BackupConfig;
     lotw: LotwConfig;
     eqsl: EqslConfig;
+    pnp: Settings["pnp"];
   };
 
   let {
@@ -85,6 +86,7 @@
   let backup = $state(untrack(() => $state.snapshot(settings.backup)) as BackupConfig);
   let lotw = $state(untrack(() => $state.snapshot(settings.lotw)) as LotwConfig);
   let eqsl = $state(untrack(() => $state.snapshot(settings.eqsl)) as EqslConfig);
+  let pnp = $state(untrack(() => $state.snapshot(settings.pnp ?? { user_id: "", api_key: "" })) as Settings["pnp"]);
 
   function save() {
     let setup: LogSetup | null = null;
@@ -111,6 +113,7 @@
             tqsl_path: lotw.tqsl_path.trim(),
           },
           eqsl: { ...($state.snapshot(eqsl) as EqslConfig), username: eqsl.username.trim().toUpperCase(), qth_nickname: eqsl.qth_nickname.trim() },
+          pnp: { user_id: pnp.user_id.trim().toUpperCase(), api_key: pnp.api_key.trim() },
         }
       : null;
     onsave(setup, lookups, logName.trim() || (setup ? suggestedName(setup) : ""));
@@ -120,6 +123,7 @@
     clublog: "Upload contacts to Club Log and fetch its LoTW matches",
     lotw: "Sign and upload contacts with TQSL, and fetch LoTW confirmations",
     eqsl: "Upload contacts to eQSL and fetch the eQSLs in your inbox",
+    pnp: "Spot yourself on ParksnPeaks when activating a VKFF (WWFF) park",
   };
 </script>
 
@@ -171,6 +175,7 @@
           bind:backup
           bind:lotw
           bind:eqsl
+          bind:pnp
           stationCall={settings.station.callsign}
           logOpen={hasLog}
           {onlogchange}

@@ -69,7 +69,9 @@
   import { PLANS } from "$lib/bandplan";
   import LogTable from "$lib/components/LogTable.svelte";
   import ScorePanel, { PANEL_TITLES, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
-  import { hiddenKey, setViewMode, viewMode, VIEW_MODES } from "$lib/viewmode.svelte";
+  import { parkRefs } from "$lib/exchange";
+  import { parkData } from "$lib/parks.svelte";
+  import { hiddenKey, setViewMode, viewForLog, viewMode, VIEW_MODES } from "$lib/viewmode.svelte";
   import { AUTO_FETCH_EVERY_MS, AUTO_FETCH_GAP_MS, autoFetch, lastFetched, noteFetched } from "$lib/autofetch.svelte";
   import { applyMinimal, enterMinimal, leaveMinimal, rememberMinimalSize } from "$lib/minimalwindow";
   import { currentMonitor, getCurrentWindow, LogicalSize, UserAttentionType } from "@tauri-apps/api/window";
@@ -475,11 +477,27 @@
   /** Show `v`. `change`, when it's all that changed (a contact logged, edited or deleted), goes to
    * popped-out windows in place of the whole log, which they'd otherwise fetch again each time. */
   function setView(v: LogView, change?: Changed) {
-    if (v.path !== view?.path) range = { from: "", to: "" };
+    if (v.path !== view?.path) {
+      range = { from: "", to: "" };
+      // A POTA log opens in the POTA view; another log leaves it.
+      viewForLog(v.contest.number_rules === "pota");
+    }
     view = v;
     logVersion++;
     if (popped.length) emit(LOG_CHANGED_EVENT, change ?? null);
   }
+
+  // A park log's references, looked up online and kept with their maps whenever it's opened or they change, so
+  // they're there in the field. Without a connection nothing happens: the Park tile says to refresh at home.
+  let parkRefsKey = $derived(view?.contest.number_rules === "pota" ? parkRefs(view.setup.sent_number).join(",") : "");
+  $effect(() => {
+    const refs = parkRefsKey;
+    if (refs)
+      api
+        .parkPrepare(refs.split(","))
+        .then((r) => r.some((x) => x.info) && parkData.version++)
+        .catch(() => {});
+  });
 
   /** Edit the most recent contact. */
   function editLast() {
@@ -801,6 +819,10 @@
     await Promise.all([
       update("country file", api.ctyStatus, api.ctyDownload),
       update("MASTER.SCP", api.scpStatus, api.scpDownload),
+      // POTA's list of parks (10 MB), so a park typed for park-to-park is named in the field: only for someone with a
+      // park log.
+      (database?.logs.some((l) => l.contest_id === "pota") || view?.contest.number_rules === "pota") &&
+        update("POTA park list", api.potaListStatus, api.potaListDownload),
     ]);
     // Code lists (e.g. the VK Shires list) change about once a year: only fetch missing ones.
     const lists = await api.codeLists().catch(() => []);
@@ -1006,7 +1028,7 @@
     try {
       setView(await api.updateSetup({ ...view.setup, sent_number: code }));
       moveDialog = false;
-      say(`Now sending ${code}`);
+      say(view?.contest.number_rules === "pota" ? `Now at ${code}: the next contacts are from there` : `Now sending ${code}`);
       refocus();
     } catch (e) {
       say(errorText(e), true);
@@ -1338,8 +1360,11 @@
   }
 
   // Fetching by itself (Settings › Confirmations): soon after a general log opens, unless that log was fetched into in
-  // the last half hour, then every six hours while it's open. Not into another computer's log.
-  let autoLog = $derived(view && view.contest.general && !joined && autoFetch.on ? view.path : null);
+  // the last half hour, then every six hours while it's open. Not into another computer's log, nor into a park
+  // activation's, which is usually out of reach of the internet (Fetch confirmations still works when asked).
+  let autoLog = $derived(
+    view && view.contest.general && view.contest.number_rules !== "pota" && !joined && autoFetch.on ? view.path : null,
+  );
   $effect(() => {
     const log = autoLog;
     if (!log) return;
@@ -1421,6 +1446,25 @@
     return result.summary;
   }
 
+  /** The files POTA takes, one for each park and UTC day, into a folder chosen here. */
+  async function exportPotaFiles() {
+    const folder = await open({ title: "Where to put the park upload files", directory: true, multiple: false });
+    if (typeof folder !== "string") return;
+    try {
+      const files = await api.exportPota(folder);
+      const list = files.map((f) => {
+        const needed = f.program === "WWFF" ? (f.park.startsWith("VKFF-") ? 10 : 44) : 10;
+        return `${f.name} (${f.contacts}${f.contacts < needed ? `, ${needed - f.contacts} short of ${needed}` : ""})`;
+      });
+      const where = [files.some((f) => f.program === "POTA") && "pota.app", files.some((f) => f.program === "WWFF") && "the WWFF (VKFF) log manager"]
+        .filter(Boolean)
+        .join(" and ");
+      say(`Wrote ${files.length === 1 ? "1 file" : `${files.length} files`} for ${where}: ${list.join(", ")}`);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
   async function exportScoreSheet() {
     if (!view) return;
     const path = await save({
@@ -1447,6 +1491,7 @@
         settings.chat = lookups.chat;
         settings.wsjtx = lookups.wsjtx;
         settings.backup = lookups.backup;
+        settings.pnp = lookups.pnp;
         settings.lotw = lookups.lotw;
         settings.eqsl = lookups.eqsl;
         await api.saveSettings($state.snapshot(settings) as Settings);
@@ -1960,6 +2005,8 @@
           onopenings={() => (openingsOpen = true)}
           entryCall={typedCall}
           onrotator={() => (rotatorDialog = true)}
+          radioKhz={rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null}
+          onpark={joined ? undefined : moveTo}
           bind:shown={sideShown}
           collapsed={noSide}
         />
@@ -2093,7 +2140,7 @@
 {/if}
 
 {#if chooserDialog && database?.path}
-  <Modal title="Your logs" onclose={() => ((chooserDialog = false), refocus())} wide>
+  <Modal title="Your logs" onclose={() => ((chooserDialog = false), refocus())} huge>
     <LogChooser
       logs={database.logs}
       {contests}
@@ -2330,7 +2377,7 @@
         </label>
       {/if}
     {:else if menuOpen === "view"}
-      {#each VIEW_MODES as m (m.id)}
+      {#each VIEW_MODES.filter((m) => m.id !== "pota" || view?.contest.number_rules === "pota") as m (m.id)}
         <button role="menuitemradio" aria-checked={viewMode.mode === m.id} onclick={() => menuDo(() => setViewMode(m.id))} title={m.title}>
           {viewMode.mode === m.id ? "● " : "○ "}{m.name}
         </button>
@@ -2362,6 +2409,15 @@
       <hr />
       <button role="menuitem" onclick={() => menuDo(chooseAdifImport)} disabled={!view || joined} title={joined ? "The host imports contacts" : "Add contacts from an ADIF file to this log"}>Import ADIF…</button>
       <button role="menuitem" onclick={() => menuDo(() => (adifDialog = { kind: "export" }))} disabled={!view || joined} title={joined ? "The host exports the log" : ""}>Export ADIF…</button>
+      {#if view?.contest.number_rules === "pota"}
+        <hr />
+        <button
+          role="menuitem"
+          onclick={() => menuDo(exportPotaFiles)}
+          disabled={joined}
+          title="The files the park programs take: for pota.app, one for each POTA park and UTC day (CALL@PARK-YYYYMMDD.adi); for the WWFF (VKFF) log manager, one for each reference (CALL@REF YYYYMMDD.adi)">Park upload files…</button
+        >
+      {/if}
       {#if !general}
         <hr />
         <button role="menuitem" onclick={() => menuDo(showCabrillo)} disabled={!view || joined} title={joined ? "The host makes the Cabrillo file" : ""}>Cabrillo…</button>

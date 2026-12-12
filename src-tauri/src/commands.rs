@@ -142,6 +142,8 @@ pub struct AppState {
     pub keyer: Keyer,
     /// Where voice keyer recordings are kept.
     pub voice_dir: PathBuf,
+    /// POTA parks and WWFF references looked up, their maps, and POTA's list of parks.
+    pub parks: crate::parks::Parks,
     pub scp: Mutex<Scp>,
     pub scp_path: PathBuf,
     pub cty: Mutex<Cty>,
@@ -187,6 +189,7 @@ impl AppState {
             antenna: Default::default(),
             keyer: Keyer::default(),
             voice_dir: config_dir.join("voice"),
+            parks: crate::parks::Parks::new(config_dir),
             scp: Mutex::new(Scp::load(&scp_path)),
             scp_path,
             cty: Mutex::new(Cty::load(&cty_path)),
@@ -686,6 +689,10 @@ fn next_sent_nr(log: &OpenLog, band: &str) -> String {
 /// A `number` field as stored: listed codes (e.g. shires) in capitals, anything else
 /// just trimmed, since general logs keep free text there.
 fn exch_code(def: &ContestDef, s: &str) -> String {
+    if def.is_pota() {
+        // Parks as US-1234, several (an n-fer) with commas; one that isn't a park is kept as typed, and flagged.
+        return contest::rules::park_refs(s).map(|r| r.join(",")).unwrap_or_else(|| s.trim().to_ascii_uppercase());
+    }
     if def.number_rules.is_structured() {
         // Capitals with single spaces, so "a  72 ct" and "A 72 CT" are the same.
         s.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_uppercase()
@@ -1445,7 +1452,7 @@ pub fn check_qso(state: State<AppState>, input: QsoInput) -> CmdResult<CheckResu
 }
 
 pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResult> {
-    with_log(state, |log| {
+    let mut checked = with_log(state, |log| {
         let mut draft = draft_qso(log, &input);
         let call = draft.call.clone();
         let known_locator = log
@@ -1520,7 +1527,16 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
             place,
             previous,
         })
-    })
+    })?;
+    // Not in this log: the name from any other log in the database, so regulars are named offline (out of reach
+    // of QRZ.com in a park). Looked up after the log is let go, and only for a full-looking call.
+    let call = callsign::normalize(&input.call);
+    if checked.known_name.is_none() && call.len() >= 3 && checked.dx.is_some() {
+        if let Some(db) = state.database.guard().as_ref() {
+            checked.known_name = db.known_name(&call).ok().flatten();
+        }
+    }
+    Ok(checked)
 }
 
 #[tauri::command(async)]
@@ -1559,6 +1575,9 @@ pub fn log_qso_inner(
             q.details.dxcc = state.cty.guard().lookup(&q.call).map(|c| c.dxcc);
         }
         q.id = log.store.insert(&q)?;
+        // A park activation is usually out of reach of the internet: nothing is sent as it's logged. Upload new
+        // contacts sends them all from home (each online log knows which it has).
+        let app = app.filter(|_| !log.def.is_pota());
         let clublog = state.settings.guard().clublog.clone();
         // Without an API key Club Log refuses every contact: don't try (Settings says why).
         if clublog.realtime && clublog.ready() && app.is_some() {
@@ -2012,6 +2031,114 @@ pub fn cabrillo_check(state: State<AppState>) -> CmdResult<Vec<cabrillo::Finding
 pub fn export_cabrillo(state: State<AppState>, path: String) -> CmdResult<()> {
     let text = cabrillo_text(state)?;
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
+}
+
+/// What's known about each park reference without going online (looked up before, or in POTA's list): one for
+/// each, None where nothing is.
+#[tauri::command(async)]
+pub fn park_lookup(state: State<AppState>, references: Vec<String>) -> Vec<Option<crate::parks::ParkInfo>> {
+    state.parks.lookup(&references)
+}
+
+/// One reference looked up online: what was found, or why not.
+#[derive(Serialize)]
+pub struct ParkPrepared {
+    reference: String,
+    info: Option<crate::parks::ParkInfo>,
+    error: Option<String>,
+}
+
+/// Look the references up online and keep them, with their maps, for the field.
+#[tauri::command]
+pub async fn park_prepare(state: State<'_, AppState>, references: Vec<String>) -> CmdResult<Vec<ParkPrepared>> {
+    let results = state.parks.prepare(&references, &qrz_agent()).await;
+    Ok(references
+        .into_iter()
+        .zip(results)
+        .map(|(reference, r)| match r {
+            Ok(info) => ParkPrepared { reference, info: Some(info), error: None },
+            Err(e) => ParkPrepared { reference, info: None, error: Some(e) },
+        })
+        .collect())
+}
+
+/// Spot yourself for each reference: a POTA park to POTA, a WWFF reference to ParksnPeaks. One sentence for each.
+#[tauri::command]
+pub async fn park_spot(state: State<'_, AppState>, spots: Vec<crate::parks::SelfSpot>) -> CmdResult<Vec<String>> {
+    let pnp = state.settings.guard().pnp.clone();
+    let mut out = Vec::new();
+    for s in &spots {
+        out.push(match crate::parks::spot(s, &pnp, &qrz_agent()).await {
+            Ok(said) => said,
+            Err(e) => format!("✗ {e}"),
+        });
+    }
+    Ok(out)
+}
+
+/// The map kept for a park, if there is one.
+#[tauri::command(async)]
+pub fn park_map(state: State<AppState>, reference: String) -> Option<crate::parks::ParkMap> {
+    state.parks.map(&reference)
+}
+
+#[tauri::command(async)]
+pub fn pota_list_status(state: State<AppState>) -> crate::parks::ListStatus {
+    state.parks.list_status()
+}
+
+/// Download POTA's list of parks (about 10 MB), so parks are named offline.
+#[tauri::command]
+pub async fn pota_list_download(state: State<'_, AppState>) -> CmdResult<crate::parks::ListStatus> {
+    let fail = |e: reqwest::Error| crate::http::describe("The POTA park list", e);
+    let text = reqwest::Client::new()
+        .get(crate::parks::POTA_LIST_URL)
+        .header(reqwest::header::USER_AGENT, qrz_agent())
+        .timeout(std::time::Duration::from_secs(180))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(fail)?
+        .text()
+        .await
+        .map_err(fail)?;
+    Ok(state.parks.install_list(&text)?)
+}
+
+/// A POTA upload file written: its name, park, day and how many contacts.
+#[derive(Serialize)]
+pub struct PotaWritten {
+    name: String,
+    /// "POTA" or "WWFF".
+    program: &'static str,
+    park: String,
+    day: String,
+    contacts: usize,
+}
+
+/// Write the files POTA takes, one for each park and UTC day, into `folder`.
+#[tauri::command(async)]
+pub fn export_pota(state: State<AppState>, folder: String) -> CmdResult<Vec<PotaWritten>> {
+    let files = with_log(&state, |log| {
+        if !log.def.is_pota() {
+            return Err("This isn't a POTA log: make one with the POTA activation log type".into());
+        }
+        let cty = state.cty.guard();
+        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &cty);
+        Ok(crate::export::pota::files(&log.def, &log.setup, &log.qsos, &eval.results, &cty, VERSION))
+    })?;
+    if files.is_empty() {
+        return Err("No contacts from a park to put in a file: is your park set in the log setup?".into());
+    }
+    let dir = std::path::Path::new(&folder);
+    files
+        .into_iter()
+        .map(|f| {
+            let path = dir.join(&f.name);
+            std::fs::write(&path, &f.text).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(PotaWritten { name: f.name, program: f.program, park: f.park, day: f.day, contacts: f.contacts })
+        })
+        .collect()
 }
 
 fn in_range(t: DateTime<Utc>, from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>) -> bool {

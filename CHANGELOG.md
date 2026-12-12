@@ -9,6 +9,34 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## Unreleased
 
+### Added
+
+- **Park activations: POTA, and WWFF / VKFF.** A new log type, **Park activation (POTA, WWFF / VKFF)**: a general log (name and QTH lookups, DXCC, awards and the online logbooks work as usual) with your park's references in the log setup (a POTA park such as `AU-1961`, several for an n-fer, and a WWFF reference such as `VKFF-0195`, one at a time), and a **Park** box on the entry line for the other station's on a park-to-park contact. References are tidied as they're logged (`au1961` becomes `AU-1961`), and one that isn't a park is flagged. Each station counts once per band and mode (CW, phone or data) on each UTC day. A **Park activation** panel shows each POTA park's contacts on the UTC day against the ten an activation needs (sessions on the same day add up), each WWFF reference's in the whole log against its total (10 for VKFF, 44 for WWFF elsewhere, built up over activations), the contacts in the last hour and the park-to-park ones. **Log › Park upload files…** writes the files the programs take, without dupes: for pota.app, one for each POTA park and UTC day (`CALL@PARK-YYYYMMDD.adi`, the park in MY_SIG_INFO); for the WWFF (VKFF) log manager, one for each reference (`CALL@REF YYYYMMDD.adi`, MY_SIG WWFF). Exported ADIF carries the references (POTA in MY_SIG and SIG, WWFF in MY_WWFF_REF and WWFF_REF), and importing reads the other station's. A park log opens in its own **POTA** view (under View) with only what an activation needs: the entry line, the activation's progress, Worked before and the log; opening another log goes back to the view you had.
+
+- **Park details, offline.** A **Park** tile in a park log shows each reference's name, type, state, grid square and position, with a map of the park (from OpenStreetMap), and the other station's park is named on the entry line for a park-to-park contact. They're looked up online when the log is set up or opened with a connection (POTA's from pota.app, WWFF's from GMA) and kept on this computer, map tiles included, so they're all there in the field without the internet; **Refresh details** looks them up again. With a park log, POTA's whole list of parks (about 10 MB) is downloaded and refreshed weekly like the country file, so any POTA park typed is named offline.
+- **More for the activator.** The **Park activation** panel now has:
+  - **Spot me**: post a spot of yourself, a POTA park to POTA and a WWFF (VKFF) reference to ParksnPeaks (your ParksnPeaks user ID and API key go in Settings › Integrations › ParksnPeaks), with the radio's frequency filled in; after ten quiet minutes it turns into **Re-spot?**. It needs the internet, such as a phone's hotspot.
+  - **Now at**: move to another park (or parks) from the panel, and the next contacts are from there.
+  - **New UTC day in …**: when POTA's count starts again, in amber for the last two hours.
+  - When each POTA park reached ten, a bar graph of the last hour's pace, the time on air, the contacts by band and mode, and the park-to-park ones.
+  - Sunrise and sunset at the park, worked out offline from its position (or the log's grid square).
+- **The keyer knows your park.** `{PARK}` in a CW message is your park (AU-1961 goes out as AU 1961), and **POTA messages** in the keyer's settings fills Run with a park activation's set: CQ POTA, the report, TU, park-to-park and more.
+- **Names offline.** The entry line fills in a station's name from any of your logs, not just the open one, so the regulars are named in the field where QRZ.com can't be reached.
+- **A park log stays off the internet.** Opening one doesn't fetch confirmations by itself, and contacts aren't sent to QRZ, Club Log, LoTW or eQSL as they're logged: back home, Upload new contacts sends them. Fetch confirmations still works when asked.
+
+### Changed
+
+- **Awards is quicker on a big log.** The window sorts the log's contacts once, not again for each award: on a log of 50,000 contacts, each click (an award, a mode, a year or a continent) takes about a fifth of the time it did (about 40 ms instead of 215).
+- **Updating shows how it's going.** After **Update now**, the release notes window stays open with the download's progress, and says why if it fails, with **Try again**.
+
+### Fixed
+
+- **"No update for this computer" said plainly.** On a Mac, when the newest release had only a download and no automatic update, About showed the updater's error about "fallback platforms"; it now says to get the new version from the releases page.
+- **Reconnecting the antenna controller** no longer fails for a few seconds with the port busy: the new connection waits for the old one to let go of it.
+- **The logs window is wider**, so long log names fit and the rename and delete buttons on the right are in view.
+- **A park log shows DUPE on the entry line**, with when the station can be worked again (00:00 UTC), and a park reference that isn't one.
+- **The spot right-click menu stays in the window** near its bottom edge, now that it can have four items.
+
 ## [26.12.25] - 2026-12-11
 
 ### Fixed

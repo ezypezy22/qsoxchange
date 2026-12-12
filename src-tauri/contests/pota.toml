@@ -1,0 +1,41 @@
+# Activating a park: Parks on the Air (POTA) and World Wide Flora & Fauna (WWFF, VKFF in Australia). Everyday
+# logging, as a general log, with the park's references in the log setup (AU-1961 for POTA, several for an n-fer;
+# VKFF-0195 for WWFF, one at a time) and the other station's for a park-to-park contact. Each station counts once
+# per band and mode (CW, phone or data) on each UTC day. POTA: ten contacts at a park in a UTC day. VKFF: ten, and
+# WWFF elsewhere 44, over any number of activations. Log › Park upload files writes the files the programs take.
+id = "pota"
+name = "Park activation (POTA, WWFF / VKFF)"
+general = true
+cabrillo_name = ""
+rules_url = "https://docs.pota.app/docs/rules.html"
+duration_minutes = 0
+default_start_utc = "00:00"
+bands = ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "4m", "2m", "1.25m", "70cm", "33cm", "1.2G"]
+modes = ["SSB", "CW", "FT8", "FT4", "AM", "FM", "RTTY", "PSK31", "JS8", "DIGITALVOICE", "OLIVIA", "SSTV"]
+exchange = ["rst", "number"]
+number_label = "Park"
+number_rules = "pota"
+
+# POTA's three modes: CW, phone and data.
+[mode_groups]
+SSB = "PH"
+AM = "PH"
+FM = "PH"
+DIGITALVOICE = "PH"
+FT8 = "DG"
+FT4 = "DG"
+RTTY = "DG"
+PSK31 = "DG"
+JS8 = "DG"
+OLIVIA = "DG"
+SSTV = "DG"
+
+[rework]
+kind = "never"
+per = ["band", "mode", "day"]
+
+[scoring]
+formula = "sum_points"
+
+[scoring.points]
+kind = "fixed"

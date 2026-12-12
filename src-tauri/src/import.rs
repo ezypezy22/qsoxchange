@@ -244,6 +244,14 @@ fn n1mm_exchange(rec: &Record, def: &ContestDef) -> String {
             .map(|k| get(rec, k))
             .find(|s| !s.is_empty() && s.parse::<u32>().is_err() && crate::contest::rules::county(s).is_some())
             .unwrap_or_default(),
+        // The other station's park, for a park-to-park contact: POTA_REF (several, for an n-fer), or SIG_INFO when
+        // SIG says POTA. Empty for a hunter, who isn't in a park.
+        NumberRules::Pota => {
+            let refs = |k: &str| crate::contest::rules::park_refs(&get(rec, k)).filter(|r| !r.is_empty()).map(|r| r.join(","));
+            let pota = refs("POTA_REF").or_else(|| get(rec, "SIG").eq_ignore_ascii_case("POTA").then(|| refs("SIG_INFO")).flatten());
+            let wwff = refs("WWFF_REF").or_else(|| get(rec, "SIG").eq_ignore_ascii_case("WWFF").then(|| refs("SIG_INFO")).flatten());
+            [pota, wwff].into_iter().flatten().collect::<Vec<_>>().join(",")
+        }
         // The reference an island station sent: ADIF's IOTA field, or where N1MM keeps it ("OC001").
         NumberRules::Iota => ["IOTA", "SECTION", "ARRL_SECT", "APP_N1MM_EXCHANGE1", "COMMENT"]
             .iter()

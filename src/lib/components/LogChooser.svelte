@@ -261,7 +261,7 @@
   }
   .name {
     font-weight: 700;
-    max-width: 18rem;
+    max-width: 26rem;
     overflow: hidden;
     text-overflow: ellipsis;
   }

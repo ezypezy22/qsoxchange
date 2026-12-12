@@ -315,6 +315,9 @@ fn structured_problem(def: &ContestDef, q: &Qso, places: &Places) -> Option<Stri
         // Island stations send a reference and world stations nothing, so empty is fine.
         NumberRules::Iota => (!x.is_empty() && rules::iota_ref(x).is_none())
             .then(|| format!("{} is not an IOTA reference, like OC-001", x.to_ascii_uppercase())),
+        // Most stations aren't in a park, so empty is fine.
+        NumberRules::Pota => (!x.is_empty() && rules::park_refs(x).is_none())
+            .then(|| format!("{} is not a park reference, like US-1234", x.to_ascii_uppercase())),
         NumberRules::Cwt => rules::cwt(x)
             .is_none()
             .then(|| "received name and number missing, like BOB 1234".to_string()),
@@ -543,6 +546,7 @@ fn dupe_key(def: &ContestDef, setup: &LogSetup, q: &Qso, block: i64) -> String {
             Dim::Band => key.push_str(&q.band),
             Dim::Mode => key.push_str(&def.mode_group(&q.mode)),
             Dim::Block => key.push_str(&block.to_string()),
+            Dim::Day => key.push_str(&q.time.format("%Y%m%d").to_string()),
         }
     }
     if def.rework.kind == ReworkKind::Block && !def.rework.per.contains(&Dim::Block) {
@@ -680,6 +684,7 @@ fn mult_key(def: &ContestDef, m: &Multiplier, index: usize, setup: &LogSetup, q:
             Dim::Band => key.push_str(&q.band),
             Dim::Mode => key.push_str(&def.mode_group(&q.mode)),
             Dim::Block => key.push_str(&block.to_string()),
+            Dim::Day => key.push_str(&q.time.format("%Y%m%d").to_string()),
         }
     }
     // A rover counts each multiplier again from each area it operates in.
@@ -691,7 +696,7 @@ fn mult_key(def: &ContestDef, m: &Multiplier, index: usize, setup: &LogSetup, q:
 
 pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> Evaluation {
     if def.general {
-        return evaluate_general(qsos);
+        return evaluate_general(def, setup, qsos);
     }
     let mut order: Vec<usize> = (0..qsos.len()).collect();
     order.sort_by_key(|&i| (qsos[i].time, qsos[i].id));
@@ -854,7 +859,11 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
 }
 
 /// A general log: every contact counts, with no dupes, points or contest rules.
-fn evaluate_general(qsos: &[Qso]) -> Evaluation {
+fn evaluate_general(def: &ContestDef, setup: &LogSetup, qsos: &[Qso]) -> Evaluation {
+    // A POTA log counts each station once per band and mode on each UTC day; any other general log counts all.
+    if def.is_pota() {
+        return evaluate_pota(def, setup, qsos);
+    }
     let mut by_band: BTreeMap<String, u32> = BTreeMap::new();
     let results = qsos
         .iter()
@@ -867,6 +876,50 @@ fn evaluate_general(qsos: &[Qso]) -> Evaluation {
         results,
         score: Score {
             qsos: qsos.len() as u32,
+            by_band: by_band.into_iter().collect(),
+            ..Default::default()
+        },
+    }
+}
+
+/// A POTA log: a second contact with a station on the same band and mode (CW, phone or data) on the same UTC
+/// day is a dupe, workable again from 00:00 UTC.
+fn evaluate_pota(def: &ContestDef, setup: &LogSetup, qsos: &[Qso]) -> Evaluation {
+    let mut order: Vec<usize> = (0..qsos.len()).collect();
+    order.sort_by_key(|&i| (qsos[i].time, qsos[i].id));
+    let mut results = vec![QsoResult::default(); qsos.len()];
+    let mut worked: HashMap<String, usize> = HashMap::new();
+    let mut by_band: BTreeMap<String, u32> = BTreeMap::new();
+    let (mut counted, mut dupes) = (0u32, 0u32);
+    for i in order {
+        let q = &qsos[i];
+        let key = dupe_key(def, setup, q, 0);
+        let next_day = (q.time.date_naive() + Duration::days(1)).and_hms_opt(0, 0, 0).map(|t| t.and_utc());
+        if worked.contains_key(&key) {
+            results[i].dupe = true;
+            results[i].next_ok = next_day;
+            dupes += 1;
+            continue;
+        }
+        // Only the latest contact with the station shows when it can be worked again.
+        if let Some(prev) = worked.insert(key, i) {
+            results[prev].rework_at = None;
+        }
+        results[i].rework_at = next_day;
+        results[i].points = 1.0;
+        // A park mistyped: the contact still counts.
+        let theirs = q.rcvd_exch.trim();
+        if !theirs.is_empty() && rules::park_refs(theirs).is_none() {
+            results[i].warning = Some(format!("{} is not a park reference, like US-1234", theirs.to_ascii_uppercase()));
+        }
+        counted += 1;
+        *by_band.entry(q.band.clone()).or_default() += 1;
+    }
+    Evaluation {
+        results,
+        score: Score {
+            qsos: counted,
+            dupes,
             by_band: by_band.into_iter().collect(),
             ..Default::default()
         },

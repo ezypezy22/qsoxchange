@@ -156,8 +156,18 @@ struct Follow {
 }
 
 /// Talk to the controller until the connection is closed (the sender dropped). Runs on its own thread:
-/// serial ports block.
-fn run(app: AppHandle, cfg: AntennaConfig, shared: Arc<Mutex<AntennaStatus>>, inbox: mpsc::Receiver<Command>) {
+/// serial ports block. `before` is the last connection's thread: it's let finish first, so it has let go
+/// of the port (it can be a few seconds into waiting on an answer) before this one opens it.
+fn run(
+    app: AppHandle,
+    cfg: AntennaConfig,
+    shared: Arc<Mutex<AntennaStatus>>,
+    inbox: mpsc::Receiver<Command>,
+    before: Option<std::thread::JoinHandle<()>>,
+) {
+    if let Some(t) = before {
+        let _ = t.join();
+    }
     let rig = app.state::<AppState>().rig.clone();
     loop {
         let error = match open(&cfg) {
@@ -276,6 +286,8 @@ pub struct Antenna {
     status: Arc<Mutex<AntennaStatus>>,
     outbox: Mutex<Option<mpsc::Sender<Command>>>,
     kind: Mutex<AntennaKind>,
+    /// The connection's thread, so the next one can wait for it to let go of the port.
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl Antenna {
@@ -292,7 +304,8 @@ impl Antenna {
         *self.outbox.guard() = Some(tx);
         publish(&app, &self.status, AntennaStatus { set_up: true, ..Default::default() });
         let shared = self.status.clone();
-        std::thread::spawn(move || run(app, cfg, shared, rx));
+        let before = self.thread.guard().take();
+        *self.thread.guard() = Some(std::thread::spawn(move || run(app, cfg, shared, rx, before)));
     }
 
     fn send(&self, cmd: Command) -> Result<(), String> {

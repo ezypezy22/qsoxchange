@@ -12,7 +12,10 @@
     return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "";
   });
 
-  const close = () => (updates.reviewing = false);
+  // Not while it's downloading: the window shows how far it's got, then QSOXchange restarts.
+  const close = () => {
+    if (!updates.installing) updates.reviewing = false;
+  };
 </script>
 
 {#snippet parts(list: Inline[])}
@@ -47,9 +50,20 @@
       {/each}
     </div>
 
+    {#if updates.installing}
+      <div class="bar" role="progressbar" aria-valuenow={updates.progress != null ? Math.round(updates.progress * 100) : undefined}>
+        <div class:busy={updates.progress == null} style:width="{updates.progress != null ? updates.progress * 100 : 30}%"></div>
+      </div>
+      <p class="status">{updates.message}{updates.progress != null ? ` ${Math.round(updates.progress * 100)}%` : ""}</p>
+    {:else if updates.error && updates.message}
+      <p class="status bad">{updates.message}</p>
+    {/if}
+
     {#snippet footer()}
-      <button onclick={close}>Not now</button>
-      <button class="primary" onclick={installUpdate} disabled={updates.installing}>Update now</button>
+      <button onclick={close} disabled={updates.installing}>Not now</button>
+      <button class="primary" onclick={installUpdate} disabled={updates.installing}>
+        {updates.installing ? "Updating…" : updates.error ? "Try again" : "Update now"}
+      </button>
     {/snippet}
   </Modal>
 {/if}
@@ -101,5 +115,37 @@
     color: var(--muted);
     font-size: 0.85rem;
     margin: 0 0 8px;
+  }
+  .bar {
+    margin-top: 10px;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .bar div {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.2s;
+  }
+  /* The size isn't known: a stripe going back and forth. */
+  .bar .busy {
+    animation: sweep 1.2s ease-in-out infinite alternate;
+  }
+  @keyframes sweep {
+    from {
+      margin-left: 0;
+    }
+    to {
+      margin-left: 70%;
+    }
+  }
+  .status {
+    margin: 6px 0 0;
+    font-size: 0.85rem;
+  }
+  .bad {
+    color: var(--bad);
   }
 </style>

@@ -186,6 +186,9 @@ pub enum NumberRules {
     Iota,
     /// YUDX: a YU or YT station sends its county (SBB); everyone else sends a serial number.
     Yudx,
+    /// Parks on the Air: the park or parks you're activating (US-1234), and the other station's for a
+    /// park-to-park contact (none from a hunter at home).
+    Pota,
 }
 
 /// Who may work whom, in contests where stations are "home" or "away" (W/VE and the rest, or Japan and DX).
@@ -228,6 +231,8 @@ pub enum Dim {
     Band,
     Mode,
     Block,
+    /// The UTC day: POTA counts each station once per band and mode on each day.
+    Day,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -571,6 +576,11 @@ impl ContestDef {
         self.exchange.contains(&f)
     }
 
+    /// A Parks on the Air log: the parks are the `number` field, sent and received.
+    pub fn is_pota(&self) -> bool {
+        self.number_rules == NumberRules::Pota
+    }
+
     /// A generic contest takes its name, length, bands and exchange from the log.
     pub fn prepare(mut self, setup: &crate::model::LogSetup) -> Self {
         if !self.generic {
@@ -653,6 +663,10 @@ impl ContestDef {
 
     /// Whether `t` falls within the contest's operating periods.
     pub fn in_session(&self, start: DateTime<Utc>, t: DateTime<Utc>) -> bool {
+        // No set length (a POTA activation): any time.
+        if self.duration_minutes <= 0 && self.sessions.is_empty() {
+            return true;
+        }
         if self.sessions.is_empty() {
             return t >= start && t < self.end(start);
         }

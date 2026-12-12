@@ -59,7 +59,29 @@ pub fn render(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty, versi
             r.field("STX", &q.sent_nr);
             r.field("SRX", &q.rcvd_nr);
         }
-        if def.general {
+        if def.is_pota() {
+            // Your park (or parks, for an n-fer), and the other station's for a park-to-park contact. POTA's take
+            // MY_SIG and SIG, as POTA reads them; a WWFF reference goes in MY_WWFF_REF and WWFF_REF, and in
+            // MY_SIG and SIG too when there's no POTA park (as in a WWFF upload file).
+            for (mine, parks) in [(true, &q.sent_exch), (false, &q.rcvd_exch)] {
+                let (sig, info, pota_list, wwff_ref) =
+                    if mine { ("MY_SIG", "MY_SIG_INFO", "MY_POTA_REF", "MY_WWFF_REF") } else { ("SIG", "SIG_INFO", "POTA_REF", "WWFF_REF") };
+                let (wwff, pota): (Vec<String>, Vec<String>) = rules::park_refs(parks).unwrap_or_default().into_iter().partition(|p| rules::is_wwff(p));
+                if let Some(first) = pota.first() {
+                    r.field(sig, "POTA");
+                    r.field(info, first);
+                    if pota.len() > 1 {
+                        r.field(pota_list, &pota.join(","));
+                    }
+                } else if let Some(first) = wwff.first() {
+                    r.field(sig, "WWFF");
+                    r.field(info, first);
+                }
+                if let Some(first) = wwff.first() {
+                    r.field(wwff_ref, first);
+                }
+            }
+        } else if def.general {
             r.field("STX_STRING", &q.sent_exch);
             r.field("SRX_STRING", &q.rcvd_exch);
         } else {

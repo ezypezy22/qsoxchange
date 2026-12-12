@@ -165,6 +165,45 @@ pub fn iota_ref(s: &str) -> Option<String> {
     .then(|| format!("{group}-{number}"))
 }
 
+/// A Parks on the Air reference in its usual form, US-1234, from US-1234, us1234 or US 1234: the program's
+/// prefix (up to four letters and digits, with a letter) and the park's number (four or five digits).
+pub fn park_ref(s: &str) -> Option<String> {
+    let s: String = s.split_whitespace().collect::<String>().to_ascii_uppercase();
+    let (prefix, number) = match s.split_once('-') {
+        Some(parts) => parts,
+        // No hyphen: the number is the digits at the end.
+        None => s.split_at(s.trim_end_matches(|c: char| c.is_ascii_digit()).len()),
+    };
+    let prefix_ok = (1..=4).contains(&prefix.len())
+        && prefix.chars().all(|c| c.is_ascii_alphanumeric())
+        && prefix.chars().any(|c| c.is_ascii_alphabetic());
+    let number_ok = (4..=5).contains(&number.len()) && number.chars().all(|c| c.is_ascii_digit());
+    (prefix_ok && number_ok).then(|| format!("{prefix}-{number}"))
+}
+
+/// A WWFF reference (VKFF-0123, KFF-1234, ONFF-0001): a park reference whose prefix ends in FF. The rest
+/// (US-1234, VK-0123) are POTA's.
+pub fn is_wwff(reference: &str) -> bool {
+    reference.split_once('-').is_some_and(|(prefix, _)| prefix.len() >= 3 && prefix.ends_with("FF"))
+}
+
+/// The WWFF activation total a reference needs: 10 for VKFF (Australia), 44 under WWFF's global rules.
+/// National programs can set their own; these are the two the rules spell out.
+pub fn wwff_needed(reference: &str) -> usize {
+    if reference.starts_with("VKFF-") { 10 } else { 44 }
+}
+
+/// One or more park references (several for an n-fer), separated by commas, slashes or spaces; empty for
+/// none, and None if any of them isn't one.
+pub fn park_refs(s: &str) -> Option<Vec<String>> {
+    let parts: Vec<&str> = s.split([',', ';', '/', ' ']).filter(|p| !p.trim().is_empty()).collect();
+    match parts.iter().map(|p| park_ref(p)).collect::<Option<Vec<_>>>() {
+        Some(refs) => Some(refs),
+        // "US 1234", a space inside one reference.
+        None => park_ref(s).map(|r| vec![r]),
+    }
+}
+
 /// The Serbian counties (districts) a YU or YT station sends in YUDX. This is a best effort from the contest's
 /// published examples: a county not on it still counts, and is flagged as unknown.
 pub const YU_COUNTIES: &[&str] = &[

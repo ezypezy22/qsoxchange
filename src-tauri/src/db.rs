@@ -238,6 +238,21 @@ impl Database {
         Ok((LogStore { conn: connect(&self.path)?, log_id: id }, setup, name))
     }
 
+    /// The name last logged for `call` in any log here: the regulars' names in the field, where QRZ.com can't be
+    /// reached.
+    pub fn known_name(&self, call: &str) -> Result<Option<String>, String> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT qso.name FROM qso JOIN log ON log.id = qso.log_id
+                 WHERE qso.call = ?1 AND qso.deleted = 0 AND log.deleted = 0 AND qso.name <> ''
+                 ORDER BY qso.time DESC LIMIT 1",
+            )
+            .map_err(err)?;
+        let mut rows = stmt.query([call]).map_err(err)?;
+        Ok(rows.next().map_err(err)?.map(|r| r.get::<_, String>(0)).transpose().map_err(err)?)
+    }
+
     pub fn rename_log(&self, id: i64, name: &str) -> Result<(), String> {
         let name = clean_name(name)?;
         let n = self
@@ -556,6 +571,34 @@ mod tests {
         sa.set_dxcc(&[(one[0].id, 339), (two[0].id, 1)]).unwrap();
         assert_eq!(sa.qsos().unwrap()[0].details.dxcc, Some(339));
         assert_eq!(sb.qsos().unwrap()[0].details.dxcc, None);
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn knows_a_name_from_any_log() {
+        let d = dir("names");
+        let db = Database::create(&d.join("me.qsodb")).unwrap();
+        let home = db.create_log("General", &setup("general", "VK2YI")).unwrap();
+        let park = db.create_log("Park", &setup("pota", "VK2YI")).unwrap();
+        let (mut h, _, _) = db.open_log(home).unwrap();
+        let mut older = qso("VK3AAA", 1);
+        older.details.name = "Bob".into();
+        let mut newer = qso("VK3AAA", 9);
+        newer.details.name = "Robert".into();
+        let mut gone = qso("VK4BBB", 2);
+        gone.details.name = "Deleted".into();
+        h.insert_all(&mut [older, newer, gone.clone()]).unwrap();
+        // The newest name, from the home log, for the park log.
+        assert_eq!(db.known_name("VK3AAA").unwrap().as_deref(), Some("Robert"));
+        let _ = db.open_log(park).unwrap();
+        assert_eq!(db.known_name("VK9XX").unwrap(), None);
+        // Not from a deleted contact, nor a deleted log.
+        let (h2, _, _) = db.open_log(home).unwrap();
+        let ids: Vec<i64> = h2.qsos().unwrap().iter().filter(|q| q.call == "VK4BBB").map(|q| q.id).collect();
+        h2.delete(ids[0]).unwrap();
+        assert_eq!(db.known_name("VK4BBB").unwrap(), None);
+        db.delete_log(home).unwrap();
+        assert_eq!(db.known_name("VK3AAA").unwrap(), None);
         std::fs::remove_dir_all(d).ok();
     }
 

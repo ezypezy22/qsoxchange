@@ -1095,3 +1095,124 @@ fn yudx_from_a_station_in_serbia() {
     let line = squeeze(&cabrillo::qso_line(&d, "YT1AAA", &qso(2, 2, "YU2BBB", "20m", "PH", "SBB", "zaj")));
     assert!(line.ends_with("YT1AAA 59 SBB YU2BBB 59 ZAJ"), "{line}");
 }
+
+#[test]
+fn pota_park_references() {
+    use super::rules::{park_ref, park_refs};
+    for (typed, want) in [("US-1234", "US-1234"), ("us1234", "US-1234"), ("VK-0123", "VK-0123"), ("K-10050", "K-10050"), ("9a 0001", "9A-0001"), (" ca-0005 ", "CA-0005")] {
+        assert_eq!(park_ref(typed).as_deref(), Some(want), "{typed}");
+    }
+    for bad in ["", "1234", "US-12", "US-123456", "USA12-1234", "12-1234", "US_1234"] {
+        assert_eq!(park_ref(bad), None, "{bad}");
+    }
+    assert_eq!(park_refs("us-1234, US5678").unwrap(), ["US-1234", "US-5678"]);
+    assert_eq!(park_refs("US 1234").unwrap(), ["US-1234"]);
+    assert_eq!(park_refs("").unwrap(), Vec::<String>::new());
+    assert!(park_refs("US-1234, nope").is_none());
+}
+
+#[test]
+fn pota_counts_each_station_once_per_band_mode_and_utc_day() {
+    let d = def("pota");
+    let s = setup("pota", "VK2YI", "VK-0123");
+    let day = 24 * 60;
+    let qsos = [
+        qso(1, 10, "VK3AAA", "20m", "SSB", "VK-0123", ""),
+        qso(2, 20, "VK3AAA", "20m", "FM", "VK-0123", ""),      // phone again on 20m: a dupe
+        qso(3, 30, "VK3AAA", "20m", "CW", "VK-0123", ""),      // CW: counts
+        qso(4, 40, "VK3AAA", "40m", "SSB", "VK-0123", ""),     // another band: counts
+        qso(5, 50, "VK4BBB", "20m", "FT8", "VK-0123", ""),
+        qso(6, 60, "VK4BBB", "20m", "FT4", "VK-0123", ""),     // data again: a dupe
+        qso(7, day + 5, "VK3AAA", "20m", "SSB", "VK-0123", ""), // the next UTC day: counts
+        qso(8, 70, "VK5CCC", "20m", "SSB", "VK-0123", "vk1234"), // park to park
+        qso(9, 80, "VK6DDD", "20m", "SSB", "VK-0123", "nowhere"),
+    ];
+    let e: Evaluation = evaluate(&d, &s, &qsos, &Cty::default());
+    let dupes: Vec<i64> = qsos.iter().zip(&e.results).filter(|(_, r)| r.dupe).map(|(q, _)| q.id).collect();
+    assert_eq!(dupes, [2, 6]);
+    assert_eq!((e.score.qsos, e.score.dupes), (7, 2));
+    let next = e.results[1].next_ok.unwrap();
+    assert_eq!(next, start() + Duration::days(1), "workable again from 00:00 UTC");
+    assert!(e.results[7].warning.is_none());
+    assert!(e.results[8].warning.as_deref().unwrap().contains("not a park reference"));
+}
+
+#[test]
+fn pota_adif_has_the_parks() {
+    let d = def("pota");
+    let s = setup("pota", "VK2YI", "VK-0123,VK-0456");
+    let mut one = qso(1, 10, "VK3AAA", "20m", "SSB", "VK-0123,VK-0456", "VK-1234");
+    one.details.adif.clear();
+    let hunter = qso(2, 20, "VK4BBB", "20m", "SSB", "VK-0123,VK-0456", "");
+    let adi = crate::export::adif::render(&d, &s, &[one, hunter], &Cty::default(), "test");
+    let records: Vec<&str> = adi.split("<EOR>").collect();
+    for field in ["<MY_SIG:4>POTA", "<MY_SIG_INFO:7>VK-0123", "<MY_POTA_REF:15>VK-0123,VK-0456", "<SIG:4>POTA", "<SIG_INFO:7>VK-1234"] {
+        assert!(records[0].contains(field), "{field} in {}", records[0]);
+    }
+    assert!(records[1].contains("<MY_SIG_INFO:7>VK-0123") && !records[1].contains("<SIG:"), "{}", records[1]);
+    assert!(!adi.contains("CONTEST_ID"));
+}
+
+#[test]
+fn pota_upload_files_one_per_park_and_utc_day_without_dupes() {
+    let d = def("pota");
+    let s = setup("pota", "VK2YI/P", "VK-0123,VK-0456");
+    let day = 24 * 60;
+    let both = "VK-0123,VK-0456";
+    let qsos = [
+        qso(1, 10, "VK3AAA", "20m", "SSB", both, ""),
+        qso(2, 20, "VK3AAA", "20m", "SSB", both, ""), // a dupe: left out
+        qso(3, 30, "VK4BBB", "40m", "CW", both, ""),
+        qso(4, day + 10, "VK5CCC", "20m", "SSB", "VK-0123", ""), // the next day, from one park
+    ];
+    let e = evaluate(&d, &s, &qsos, &Cty::default());
+    let files = crate::export::pota::files(&d, &s, &qsos, &e.results, &Cty::default(), "test");
+    let names: Vec<(&str, usize)> = files.iter().map(|f| (f.name.as_str(), f.contacts)).collect();
+    assert_eq!(
+        names,
+        [("VK2YI_P@VK-0123-20261024.adi", 2), ("VK2YI_P@VK-0123-20261025.adi", 1), ("VK2YI_P@VK-0456-20261024.adi", 2)]
+    );
+    let second = &files[2];
+    assert_eq!((second.park.as_str(), second.day.as_str()), ("VK-0456", "2026-10-24"));
+    assert!(second.text.contains("<MY_SIG_INFO:7>VK-0456") && !second.text.contains("MY_POTA_REF") && !second.text.contains("VK-0123"));
+    assert!(second.text.contains("<STATION_CALLSIGN:7>VK2YI/P"));
+}
+
+#[test]
+fn wwff_references_and_upload_files_beside_pota() {
+    use super::rules::{is_wwff, wwff_needed};
+    assert!(is_wwff("VKFF-0123") && is_wwff("KFF-1234") && is_wwff("ONFF-0001"));
+    assert!(!is_wwff("VK-0123") && !is_wwff("US-1234") && !is_wwff("K-1234"));
+    assert_eq!((wwff_needed("VKFF-0123"), wwff_needed("ONFF-0001")), (10, 44));
+
+    let d = def("pota");
+    let s = setup("pota", "VK2YI/P", "VK-0123,VKFF-0123");
+    let mine = "VK-0123,VKFF-0123";
+    let day = 24 * 60;
+    let qsos = [
+        qso(1, 10, "VK3AAA", "20m", "SSB", mine, "VK-0456,VKFF-0456"), // park to park, both programs
+        qso(2, 20, "VK4BBB", "40m", "CW", mine, ""),
+        qso(3, day + 10, "VK5CCC", "20m", "SSB", mine, ""),
+    ];
+    let e = evaluate(&d, &s, &qsos, &Cty::default());
+    let files = crate::export::pota::files(&d, &s, &qsos, &e.results, &Cty::default(), "test");
+    let names: Vec<(&str, &str, usize)> = files.iter().map(|f| (f.program, f.name.as_str(), f.contacts)).collect();
+    assert_eq!(
+        names,
+        [
+            ("POTA", "VK2YI_P@VK-0123-20261024.adi", 2),
+            ("POTA", "VK2YI_P@VK-0123-20261025.adi", 1),
+            ("WWFF", "VK2YI-P@VKFF-0123 20261024.adi", 3),
+        ]
+    );
+    let pota = &files[0].text;
+    assert!(pota.contains("<MY_SIG:4>POTA") && pota.contains("<SIG_INFO:7>VK-0456") && !pota.contains("VKFF-") && !pota.contains("WWFF_REF"), "{pota}");
+    let wwff = &files[2].text;
+    for field in ["<MY_SIG:4>WWFF", "<MY_SIG_INFO:9>VKFF-0123", "<MY_WWFF_REF:9>VKFF-0123", "<SIG:4>WWFF", "<SIG_INFO:9>VKFF-0456", "<WWFF_REF:9>VKFF-0456"] {
+        assert!(wwff.contains(field), "{field} in {wwff}");
+    }
+    assert!(!wwff.contains("VK-0123") && !wwff.contains("<MY_SIG:4>POTA") && !wwff.contains("POTA_REF"), "{wwff}");
+    // The whole log's ADIF: POTA in MY_SIG, WWFF in its own fields.
+    let all = crate::export::adif::render(&d, &s, &qsos[..1], &Cty::default(), "test");
+    assert!(all.contains("<MY_SIG:4>POTA") && all.contains("<MY_WWFF_REF:9>VKFF-0123") && all.contains("<WWFF_REF:9>VKFF-0456"), "{all}");
+}

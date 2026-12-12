@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
-  import { sentHint, sentNumberProblem } from "$lib/exchange";
+  import { parkRefs, sentHint, sentNumberProblem } from "$lib/exchange";
   import { codeMatches, isLocator, isRover, numberMeaning, pad, type Bonus, type ContestDef, type LogSetup } from "$lib/api";
 
   let {
@@ -211,9 +211,11 @@
     setup.station.callsign = setup.station.callsign.trim().toUpperCase();
     setup.station.operators = setup.station.operators.trim().toUpperCase();
     setup.sent_number =
-      contest?.number_list || contest?.number_rules !== "plain"
-        ? setup.sent_number.trim().replace(/\s+/g, " ").toUpperCase()
-        : setup.sent_number.trim();
+      contest?.number_rules === "pota"
+        ? parkRefs(setup.sent_number).join(", ")
+        : contest?.number_list || contest?.number_rules !== "plain"
+          ? setup.sent_number.trim().replace(/\s+/g, " ").toUpperCase()
+          : setup.sent_number.trim();
     error = "";
     return $state.snapshot(setup) as LogSetup;
   }
@@ -238,7 +240,17 @@
           {/each}
         </select>
       </label>
-      {#if general}
+      {#if contest?.number_rules === "pota"}
+        <p class="hint">
+          For activating a park: put its POTA park (AU-1961; several, for an n-fer) and its WWFF reference (VKFF-0195)
+          below, with commas. Each station counts once per band and mode on each UTC day. POTA needs ten contacts at a
+          park in one UTC day (sessions that day add up); VKFF needs ten, and WWFF elsewhere 44, which can be built up over
+          several activations. Any mode counts, VHF and UHF simplex too, but not through a repeater, IRLP or EchoLink. You
+          and your gear must be inside the park. Type the other station's park in Park for a park-to-park contact.
+          Afterwards, Log › Park upload files makes the files for pota.app and for the WWFF (VKFF) log manager: send them
+          even with fewer contacts than an activation needs, so the hunters get credit.
+        </p>
+      {:else if general}
         <p class="hint">
           For everyday operating and chasing DX: no contest period, scoring or dupes. Shows each station's country and
           whether it's a new one for you. Import your existing log with Import ADIF once it's created.
@@ -346,7 +358,7 @@
       {#if contest?.exchange.includes("number")}
         {@const list = contest.number_list}
         <label class:coded={list}>
-          {contest.number_label} (sent)
+          {contest.number_rules === "pota" ? "Your park (or parks)" : `${contest.number_label} (sent)`}
           {#if list}
             <input
               class="mono"
