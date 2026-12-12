@@ -25,6 +25,27 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 - **The Update button stays readable when the mouse is over it**: it went dark, hiding its words.
 
+## [26.12.27] - 2026-12-12
+
+### Added
+
+- **WIA awards.** Awards has a **WIA awards** heading, from the WIA's DX Awards rules: WIA DXCC (Open, Phone, CW and Data), WIA Oceania, Worked All VK Call Areas (HF and VHF), Worked All States (VHF), Islands of Australia (the 56 IOTA groups), WIA Grid Square (HF together, then each band), VHF Century Club, Fifty on 50 and the WIA Antarctic award. They count contacts confirmed by LoTW and QSL card. Where an award asks for several contacts in a place, or on several bands, it shows how far along you are (such as 7/10).
+- **Who's on the chat.** A column beside the chat lists the stations online, each with a dot for online, away or busy. Set your own status; you're shown as away by yourself after ten minutes without touching QSOXchange.
+- **Private messages.** Click a station in the list to talk to them alone, in a tab of its own. Private messages aren't kept on the server.
+- **Your own chat rooms.** **+ Room** makes a room, open to everyone or locked: a locked room, and what's said in it, is seen only by you and the stations you invite. Its owner can lock or unlock it, invite or remove stations, and delete it.
+- **Esri maps.** The world map has two more backgrounds, Esri imagery (satellite) and Esri streets.
+
+### Changed
+
+- **Radio, Rotator and Antenna are tabs of Settings**, each with its own **Connect**, instead of windows of their own. **Settings ▾ › Radio…**, **Rotator…** and **Antenna…** open those tabs.
+- **Faster start.** Windows used now and then (Awards, the keyer, About and others) load the first time they're opened, which halves what's loaded at start-up; the chat window opens a moment after the main one, without taking the keyboard from the log; and the window starts dark instead of white. The diagnostics report says how long start-up took.
+- **The world map's Night is now Greyline.**
+
+### Fixed
+
+- **The title bar can be grabbed anywhere** that isn't a button, box, the clock or the colour slider, to move the window (and double-clicked there to maximise); some parts of it couldn't be.
+- **The Update button keeps its colour** when the mouse is over it, instead of going dark.
+
 ## [26.12.26] - 2026-12-12
 
 ### Added
