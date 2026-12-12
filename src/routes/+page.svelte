@@ -2486,6 +2486,7 @@
 {#if awardsOpen && view}
   <AwardsDialog
     qsos={view.qsos}
+    myCall={view.setup.station.callsign}
     potaLog={view.contest.number_rules === "pota"}
     onclose={() => (awardsOpen = false)}
     ondxcc={() => {

@@ -163,3 +163,33 @@ test("POTA and WWFF parks hunted: worked is enough, each program its own", () =>
   assert.deepEqual([...tally(wwff, contacts, { mode: "all", sources: [] }).keys()], ["VKFF-0195"]);
   assert.deepEqual(progress(pota, tally(pota, contacts, { mode: "all", sources: [] }), "all"), { worked: 2, confirmed: 2, next: 10, reached: null });
 });
+
+test("WIA: Worked All VK Call Areas counts contacts, bands and areas in each", () => {
+  const vk = awardDefs(ENTITIES, { vk: true }).find((d) => d.id === "wiawavkcahf")!;
+  const world = awardDefs(ENTITIES, { vk: false }).find((d) => d.id === "wiawavkcahf")!;
+  // Ten VK2 stations, on 40m, 20m and 15m, confirmed: VK2 is done for a VK applicant.
+  const bands = ["40m", "20m", "15m"];
+  const vk2 = Array.from({ length: 10 }, (_, i) => qso(`VK2A${String.fromCharCode(65 + i)}`, { dxcc: 150, band: bands[i % 3], confirmed: ["lotw"] }));
+  const t = tally(vk, vk2, { mode: "all", sources: ["lotw", "card"] });
+  assert.equal(t.get("VK2")!.any, 2);
+  // Nine is short: 9/10.
+  const short = tally(vk, vk2.slice(0, 9), { mode: "all", sources: ["lotw", "card"] }).get("VK2")!;
+  assert.equal(short.any, 0);
+  assert.equal(short.short, "9/10");
+  // From overseas, three VK2 contacts are enough.
+  assert.equal(tally(world, vk2.slice(0, 3), { mode: "all", sources: ["lotw", "card"] }).get("VK2")!.any, 2);
+  // Not on HF, or not a VK call: not counted.
+  assert.equal(tally(vk, [qso("VK2ZZ", { dxcc: 150, band: "2m" }), qso("ZL2AA", { dxcc: 170 })], { mode: "all", sources: [] }).size, 0);
+});
+
+test("WIA: Grid Square counts HF together, and Islands of Australia only the listed groups", () => {
+  const grid = awardDefs(ENTITIES, {}).find((d) => d.id === "wiagrid")!;
+  const t = tally(grid, [qso("JA1AA", { grid: "PM95", band: "20m" }), qso("W1AW", { grid: "FN31", band: "40m" }), qso("VK3AA", { grid: "QF22", band: "2m" })], { mode: "all", sources: [], sorted: false });
+  assert.deepEqual([...t.keys()].sort(), ["FN31", "PM95", "QF22"]);
+  assert.equal(progress(grid, t, "all", "HF").worked, 2);
+  assert.equal(progress(grid, t, "all", "HF").next, 100);
+  assert.equal(progress(grid, t, "all", "2m").next, 30);
+  const islands = awardDefs(ENTITIES, {}).find((d) => d.id === "wiaislands")!;
+  const it = tally(islands, [qso("VK4AA", { iota: "OC-137" }), qso("ZL1AA", { iota: "OC-036" }), qso("KC4AAA", { iota: "AN-016" }), qso("VK0XX", { iota: "AN-016" })], { mode: "all", sources: [] });
+  assert.deepEqual([...it.keys()].sort(), ["AN-016", "OC-137"], "AN-016 only from a VK, AX or VI call");
+});

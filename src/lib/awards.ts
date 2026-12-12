@@ -83,6 +83,19 @@ export interface AwardDef {
   yearly?: boolean;
   /** A worked contact counts: no confirmation needed (DX Marathon). */
   workedOnly?: boolean;
+  /** Which list the award is shown under ("WIA"): none for the rest. */
+  group?: string;
+  /** The award's band for a contact's band (all of HF as "HF", say), or null for a band it doesn't count. */
+  bandOf?(band: string): string | null;
+  /** A unit (a call area) counts only with this many contacts, spread over at least `spread` bands or areas
+   * (DXCC entities): Worked All VK Call Areas. */
+  quota?(unit: string): Quota;
+}
+
+export interface Quota {
+  n: number;
+  spread?: number;
+  by?: "band" | "area";
 }
 
 /** 0 not worked, 1 worked, 2 confirmed. */
@@ -97,6 +110,9 @@ export interface UnitTally {
   proof: AwardContact | null;
   /** The first confirmed contact on each band. */
   bandProof: Map<string, AwardContact>;
+  /** For an award with a quota: how far along the unit is, as words ("7 of 10, 2 of 3 bands"), and short ("7/10"). */
+  have?: string;
+  short?: string;
 }
 
 export interface TallyOptions {
@@ -121,11 +137,17 @@ export function byTime(contacts: readonly AwardContact[]): AwardContact[] {
 export function tally(def: AwardDef, contacts: readonly AwardContact[], opts: TallyOptions): Map<string, UnitTally> {
   const out = new Map<string, UnitTally>();
   const valid = def.units ? new Set(def.units.map((u) => u.id)) : null;
+  // For an award with a quota: each unit's contacts (a station once per band), worked and confirmed, and the bands
+  // or areas they're spread over.
+  type Hits = { w: Set<string>; c: Set<string>; ws: Set<string>; cs: Set<string> };
+  const hits = new Map<string, Hits>();
   for (const c of opts.sorted ? contacts : byTime(contacts)) {
     if (opts.mode !== "all" && c.cls !== opts.mode) continue;
     if (opts.specific && c.mode.toUpperCase() !== opts.specific) continue;
     if (opts.year != null && Number(c.time.slice(0, 4)) !== opts.year) continue;
     if (opts.cont && c.cont !== opts.cont) continue;
+    const band = def.bandOf ? def.bandOf(c.band) : c.band;
+    if (band == null) continue;
     const ids = def.unitOf(c);
     if (ids == null) continue;
     const confirmed = def.workedOnly || c.confirmed.some((s) => opts.sources.includes(s));
@@ -134,12 +156,40 @@ export function tally(def: AwardDef, contacts: readonly AwardContact[], opts: Ta
       if (valid && !valid.has(id)) continue;
       let t = out.get(id);
       if (!t) out.set(id, (t = { any: 0, bands: new Map(), first: c, proof: null, bandProof: new Map() }));
+      if (def.quota) {
+        let h = hits.get(id);
+        if (!h) hits.set(id, (h = { w: new Set(), c: new Set(), ws: new Set(), cs: new Set() }));
+        const key = `${c.call}|${band}`;
+        const spread = def.quota(id).by === "area" ? String(c.dxcc ?? "") : band;
+        h.w.add(key);
+        h.ws.add(spread);
+        if (confirmed) {
+          h.c.add(key);
+          h.cs.add(spread);
+          t.proof ??= c;
+        }
+        continue;
+      }
       if (cell > t.any) t.any = cell;
-      if ((t.bands.get(c.band) ?? 0) < cell) t.bands.set(c.band, cell);
+      if ((t.bands.get(band) ?? 0) < cell) t.bands.set(band, cell);
       if (confirmed) {
         t.proof ??= c;
-        if (!t.bandProof.has(c.band)) t.bandProof.set(c.band, c);
+        if (!t.bandProof.has(band)) t.bandProof.set(band, c);
       }
+    }
+  }
+  // A quota is met, worked or confirmed, with enough contacts spread widely enough.
+  if (def.quota) {
+    for (const [id, h] of hits) {
+      const q = def.quota(id);
+      const met = (n: number, spread: number) => n >= q.n && (!q.spread || spread >= q.spread);
+      const t = out.get(id)!;
+      t.any = met(h.c.size, h.cs.size) ? 2 : met(h.w.size, h.ws.size) ? 1 : 0;
+      const what = q.by === "area" ? "areas" : "bands";
+      const n = def.workedOnly ? h.w.size : h.c.size;
+      const spread = def.workedOnly ? h.ws.size : h.cs.size;
+      t.have = `${n} of ${q.n}${q.spread ? `, ${spread} of ${q.spread} ${what}` : ""}${def.workedOnly ? "" : ` confirmed (${h.w.size} worked)`}`;
+      t.short = `${Math.min(n, q.n)}/${q.n}`;
     }
   }
   return out;
@@ -246,8 +296,16 @@ export const CONTINENTS: Unit[] = [
 ];
 
 /** The awards, given the current DXCC entities (from the country file). */
-export function awardDefs(entities: readonly { dxcc: number; name: string; prefix: string }[]): AwardDef[] {
+export function awardDefs(
+  entities: readonly { dxcc: number; name: string; prefix: string; cont?: string }[],
+  /** `vk`: the station is in Australia (its own rules for some WIA awards). */
+  opts: { vk?: boolean } = {},
+): AwardDef[] {
   const dxccUnits = entities.map((e) => ({ id: String(e.dxcc), name: e.name, tag: e.prefix }));
+  return [...ownAwards(dxccUnits), ...wiaAwards(entities, dxccUnits, !!opts.vk)];
+}
+
+function ownAwards(dxccUnits: Unit[]): AwardDef[] {
   return [
     {
       id: "dxcc",
@@ -425,6 +483,217 @@ export function awardDefs(entities: readonly { dxcc: number; name: string; prefi
       levels: () => [],
       sources: ["lotw", "card", "eqsl", "qrz"],
     },
+  ];
+}
+
+// ── The Wireless Institute of Australia's awards ──────────────────────────────────────────────────────────────────
+// From the WIA DX Awards pages (wia.org.au/members/wiadxawards). The WIA checks claims through its online awards
+// system, from LoTW and QSL cards.
+
+const WIA = "https://www.wia.org.au/members/wiadxawards/";
+/** DXCC entities: Australia, and its external territories and Antarctica, where VK calls are. */
+const AUSTRALIA = 150;
+const ANTARCTICA = 13;
+const VK_ENTITIES = new Set([AUSTRALIA, 189, 147, 35, 38, 303, 171, 111, 153, ANTARCTICA]);
+const VK_CALL = /^(VK|AX|VI)(\d)/;
+
+/** A VK station's call area (VK0 to VK9), from its call, for a station in Australia or its territories. */
+export function vkArea(c: AwardContact): string | null {
+  const m = VK_CALL.exec(c.call.toUpperCase());
+  return m && c.dxcc != null && VK_ENTITIES.has(c.dxcc) ? `VK${m[2]}` : null;
+}
+
+/** 6 m and up. */
+export function isVhf(band: string): boolean {
+  const m = /^([\d.]+)(mm|cm|m|G)$/.exec(band);
+  if (!m) return false;
+  const v = Number(m[1]);
+  return m[2] === "m" ? v <= 6 : true;
+}
+
+/** The WIA Grid Square award's band groups: all of HF together, then 6 m, 2 m, 70 cm, 23 cm and 13 cm and up. */
+function wiaGridBand(band: string): string | null {
+  if (HF.includes(band)) return "HF";
+  if (band === "6m" || band === "2m" || band === "70cm") return band;
+  if (band === "23cm" || band === "1.2G") return "23cm";
+  return isVhf(band) && band !== "4m" && band !== "1.25m" && band !== "33cm" ? "13cm+" : null;
+}
+const WIA_GRID_NEEDED: Record<string, number> = { HF: 100, "6m": 50, "2m": 30, "70cm": 25, "23cm": 10, "13cm+": 5 };
+
+/** The 56 IOTA groups the WIA's Islands of Australia counts. */
+export const VK_ISLANDS = [
+  "AN-003", "AN-005", "AN-016", "OC-001", "OC-002", "OC-003", "OC-004", "OC-005", "OC-006", "OC-007", "OC-071", "OC-072",
+  "OC-136", "OC-137", "OC-138", "OC-139", "OC-140", "OC-141", "OC-142", "OC-154", "OC-160", "OC-164", "OC-170", "OC-171",
+  "OC-172", "OC-173", "OC-183", "OC-185", "OC-187", "OC-193", "OC-194", "OC-195", "OC-196", "OC-198", "OC-199", "OC-206",
+  "OC-211", "OC-212", "OC-214", "OC-216", "OC-220", "OC-223", "OC-227", "OC-228", "OC-229", "OC-230", "OC-233", "OC-234",
+  "OC-243", "OC-251", "OC-255", "OC-261", "OC-265", "OC-266", "OC-267", "OC-294",
+];
+
+const CALL_AREAS: Unit[] = [
+  { id: "VK0", name: "Antarctica, Heard and Macquarie" },
+  { id: "VK1", name: "Australian Capital Territory" },
+  { id: "VK2", name: "New South Wales" },
+  { id: "VK3", name: "Victoria" },
+  { id: "VK4", name: "Queensland" },
+  { id: "VK5", name: "South Australia" },
+  { id: "VK6", name: "Western Australia" },
+  { id: "VK7", name: "Tasmania" },
+  { id: "VK8", name: "Northern Territory" },
+  { id: "VK9", name: "External territories" },
+].map((u) => ({ ...u, tag: u.id }));
+
+function wiaAwards(entities: readonly { dxcc: number; cont?: string }[], dxccUnits: Unit[], vk: boolean): AwardDef[] {
+  const top = dxccUnits.length;
+  const oceania = new Set(entities.filter((e) => e.cont === "OC").map((e) => String(e.dxcc)));
+  const oceaniaUnits = dxccUnits.filter((u) => oceania.has(u.id));
+  const wia = (d: Omit<AwardDef, "sponsor" | "group" | "sources"> & { sources?: Source[] }): AwardDef => ({
+    sponsor: "WIA",
+    group: "WIA",
+    sources: ["lotw", "card"],
+    ...d,
+  });
+  return [
+    wia({
+      id: "wiadxcc",
+      name: "WIA DXCC",
+      rulesUrl: `${WIA}dxccopen/`,
+      unitName: "country",
+      unitsName: "countries",
+      unitOf: (c) => (c.dxcc != null ? String(c.dxcc) : null),
+      units: dxccUnits,
+      bands: HF_6,
+      byMode: true,
+      // 100, every 25 to 325, then every one, to the Honour Roll (nine short of all) and Excellence (all).
+      levels: () => [...new Set([...steps(100, [25, 325]), ...Array.from({ length: Math.max(0, top - 9 - 325) }, (_, i) => 326 + i), top - 9, top])].filter((n) => n > 0 && n <= top),
+    }),
+    wia({
+      id: "wiaoceania",
+      name: "WIA Oceania",
+      rulesUrl: `${WIA}oceania/`,
+      unitName: "country",
+      unitsName: "Oceania countries",
+      unitOf: (c) => (c.dxcc != null && oceania.has(String(c.dxcc)) ? String(c.dxcc) : null),
+      units: oceaniaUnits,
+      bands: HF_6,
+      byMode: true,
+      levels: () => [...new Set([25, 30, 35, 40, 45, 50, 55, 57, oceaniaUnits.length])].filter((n) => n <= oceaniaUnits.length).sort((a, b) => a - b),
+    }),
+    wia({
+      id: "wiawavkcahf",
+      name: "Worked All VK Call Areas (HF)",
+      rulesUrl: `${WIA}wavkcahf`,
+      unitName: "call area",
+      unitsName: "call areas",
+      unitOf: (c) => (HF.includes(c.band) ? vkArea(c) : null),
+      units: CALL_AREAS,
+      bands: [],
+      byMode: false,
+      levels: () => [CALL_AREAS.length],
+      // In Australia: more contacts, on more bands or from more areas; from overseas, fewer.
+      quota: (a): Quota =>
+        vk
+          ? a === "VK0"
+            ? { n: 3, spread: 2, by: "area" }
+            : a === "VK9"
+              ? { n: 4, spread: 3, by: "area" }
+              : ["VK1", "VK7", "VK8"].includes(a)
+                ? { n: 3, spread: 2, by: "band" }
+                : { n: 10, spread: 3, by: "band" }
+          : ["VK0", "VK1", "VK8", "VK9"].includes(a)
+            ? { n: 1 }
+            : { n: 3 },
+    }),
+    wia({
+      id: "wiawavkcavhf",
+      name: "Worked All VK Call Areas (VHF)",
+      rulesUrl: `${WIA}wavkcavhf`,
+      unitName: "call area",
+      unitsName: "call areas",
+      unitOf: (c) => (isVhf(c.band) ? vkArea(c) : null),
+      units: CALL_AREAS,
+      bands: [],
+      byMode: false,
+      levels: () => [CALL_AREAS.length],
+      quota: (a): Quota => (["VK2", "VK3", "VK4", "VK5", "VK6"].includes(a) ? { n: 3 } : { n: 1 }),
+    }),
+    wia({
+      id: "wiawasvhf",
+      name: "Worked All States (VHF)",
+      rulesUrl: `${WIA}wasvhf`,
+      unitName: "state",
+      unitsName: "states and territories",
+      unitOf: (c) => {
+        const a = isVhf(c.band) && c.dxcc === AUSTRALIA ? vkArea(c) : null;
+        return a && a !== "VK0" && a !== "VK9" ? a : null;
+      },
+      units: CALL_AREAS.filter((u) => u.id !== "VK0" && u.id !== "VK9"),
+      bands: ["6m", "2m", "70cm", "23cm"],
+      byMode: false,
+      levels: () => [8],
+    }),
+    wia({
+      id: "wiaislands",
+      name: "Islands of Australia",
+      rulesUrl: `${WIA}islandsofaustralia/`,
+      unitName: "island group",
+      unitsName: "island groups",
+      // Antarctica (AN-016) counts only from a station on a VK, AX or VI call.
+      unitOf: (c) => (VK_ISLANDS.includes(c.iota) && (c.iota !== "AN-016" || /^(VK|AX|VI)/.test(c.call.toUpperCase())) ? c.iota : null),
+      units: VK_ISLANDS.map((id) => ({ id, name: id })),
+      bands: HF_6,
+      byMode: false,
+      levels: () => [20, 25, 30, 35, 40, 45, 50, 56],
+    }),
+    wia({
+      id: "wiagrid",
+      name: "WIA Grid Square",
+      rulesUrl: `${WIA}gridsquare/`,
+      unitName: "grid square",
+      unitsName: "grid squares",
+      unitOf: (c) => gridSquare(c.grid) || null,
+      nameOf: (id) => id,
+      bandOf: wiaGridBand,
+      bands: Object.keys(WIA_GRID_NEEDED),
+      perBand: true,
+      byMode: false,
+      levels: (_mode, band) => (WIA_GRID_NEEDED[band] ? [WIA_GRID_NEEDED[band]] : []),
+    }),
+    wia({
+      id: "wiavhfcc",
+      name: "VHF Century Club",
+      rulesUrl: `${WIA}vhfcc/`,
+      unitName: "station",
+      unitsName: "stations",
+      unitOf: (c) => (isVhf(c.band) ? c.call.toUpperCase() : null),
+      nameOf: (id) => id,
+      bands: ["6m", "2m", "70cm", "23cm"],
+      byMode: false,
+      levels: () => [100],
+    }),
+    wia({
+      id: "wia50",
+      name: "Fifty on 50",
+      rulesUrl: `${WIA}FiftyOn50/`,
+      unitName: "country",
+      unitsName: "countries on 6 m",
+      unitOf: (c) => (c.band === "6m" && c.dxcc != null ? String(c.dxcc) : null),
+      units: dxccUnits,
+      bands: ["6m"],
+      byMode: false,
+      levels: () => [50],
+    }),
+    wia({
+      id: "wiaantarctic",
+      name: "WIA Antarctic",
+      rulesUrl: `${WIA}antarctic/`,
+      unitName: "station",
+      unitsName: "Antarctic stations",
+      unitOf: (c) => (c.dxcc === ANTARCTICA ? c.call.toUpperCase() : null),
+      nameOf: (id) => id,
+      bands: HF_6,
+      byMode: false,
+      levels: () => [10],
+    }),
   ];
 }
 

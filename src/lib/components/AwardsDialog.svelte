@@ -25,6 +25,7 @@
 
   let {
     qsos,
+    myCall = "",
     potaLog = false,
     onclose,
     ondxcc,
@@ -32,6 +33,8 @@
     qsos: QsoRow[];
     /** A park activation's log: its exchange is the other station's park. */
     potaLog?: boolean;
+    /** The station's callsign: in Australia, some WIA awards ask more. */
+    myCall?: string;
     onclose: () => void;
     /** Open the DXCC window, for the Challenge, 5-Band DXCC and the countries over time. */
     ondxcc?: () => void;
@@ -63,7 +66,8 @@
       .catch((e) => (loadError = errorText(e)));
   });
 
-  let defs = $derived(awardDefs(entities));
+  /** A station in Australia has its own rules for some WIA awards. */
+  let defs = $derived(awardDefs(entities, { vk: /^(VK|AX|VI)\d/i.test(myCall.trim()) }));
   let awardId = $state(load(AWARD_KEY) ?? "dxcc");
   let def = $derived(defs.find((d) => d.id === awardId) ?? defs[0]);
 
@@ -242,8 +246,11 @@
   {:else}
     <div class="layout">
       <ul class="list" role="tablist" aria-label="Awards">
-        {#each summaries as { d, p, band: b } (d.id)}
+        {#each summaries as { d, p, band: b }, i (d.id)}
           {@const of = p.next ?? p.reached ?? d.units?.length ?? null}
+          {#if d.group && d.group !== summaries[i - 1]?.d.group}
+            <li class="group">{d.group === "WIA" ? "WIA awards" : d.group}</li>
+          {/if}
           <li>
             <button role="tab" aria-selected={def.id === d.id} class:on={def.id === d.id} onclick={() => pick(d.id)}>
               <span class="aname">{d.name}</span>
@@ -416,7 +423,12 @@
                     </td>
                     {#if !def.perBand}
                       {@const a = cellOf(t)}
-                      <td class="cell any c{a}" title="{u.name} on any band: {cellTitle[a]}">{CELL_TEXT[a]}</td>
+                      {#if def.quota}
+                        <!-- An area that needs several contacts: how many so far until it's done. -->
+                        <td class="cell any c{a}" title="{u.name}: {t?.have ?? `0 of ${def.quota(u.id).n}`}">{a === 2 ? CELL_TEXT[a] : (t?.short ?? `0/${def.quota(u.id).n}`)}</td>
+                      {:else}
+                        <td class="cell any c{a}" title="{u.name} on any band: {cellTitle[a]}">{CELL_TEXT[a]}</td>
+                      {/if}
                     {/if}
                     {#each def.bands as b (b)}
                       {@const c = cellOf(t, b)}
@@ -469,6 +481,19 @@
             : ""}. Check the sponsor's rules before applying.
           {#if def.id === "waz"}CQ zones come from each contact's zone if it has one, otherwise from its call's prefix.{/if}
           {#if def.id === "vucc"}VUCC counts contacts made from within one 200 km circle.{/if}
+          {#if def.group === "WIA"}Claim through the WIA's online awards system, which checks your contacts against LoTW and your QSL cards.{/if}
+          {#if def.id === "wiavhfcc"}
+            At least 70 of the 100 must be Australian: {[...tallies.values()].filter((t) => t.first.dxcc === 150).length} so far. A move of
+            more than 240 km means a new claim.
+          {/if}
+          {#if def.id === "wiaantarctic"}
+            The ten must be from at least six licensing authorities (KC4, ZL, UA, LU…), one of them Australian (VK0, VI0 or AX0):
+            {new Set([...tallies.keys()].map((c) => /^(VK|VI|AX)0/.test(c) ? "VK0" : c.replace(/\d.*$/, ""))).size} so far.
+          {/if}
+          {#if def.id === "wiawavkcahf" || def.id === "wiawavkcavhf"}
+            Each call area needs its own number of contacts{def.id === "wiawavkcahf" ? ", on enough bands, or from enough areas for VK0 and VK9" : ""}: the
+            column shows how far each one is. Stations in Australia need more than those overseas.
+          {/if}
           {#if def.id === "was" || def.id === "iota"}
             The {def.id === "was" ? "state" : "IOTA reference"} comes from the contact's own {def.id === "was" ? "STATE" : "IOTA"}
             field: from an ADIF import (DXKeeper and other loggers write it){def.id === "was" ? ", or QRZ.com when it's logged" : ""}. Add
@@ -510,6 +535,15 @@
   .list button.on {
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  }
+  .list .group {
+    margin-top: 8px;
+    padding: 0 4px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--label);
   }
   .aname {
     font-weight: 700;
