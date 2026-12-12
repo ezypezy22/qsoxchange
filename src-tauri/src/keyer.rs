@@ -280,6 +280,15 @@ pub struct Keyer {
     /// CW messages sending or waiting their turn. While there are any, they share one stop flag, so Esc stops
     /// the one going out and drops the rest.
     cw_queued: Arc<AtomicUsize>,
+    /// When the last CW message finished going out, by its length: one straight after it leaves a word space first.
+    cw_last_end: Arc<Mutex<Option<Instant>>>,
+}
+
+/// How long to wait before a CW message so it doesn't run into the one before, which ended (by its length) at
+/// `last_end`: a word space (seven dots) after that end, or nothing if it was longer ago.
+fn word_gap(last_end: Option<Instant>, now: Instant, wpm: u32) -> Duration {
+    let dot = Duration::from_millis(1200 / u64::from(wpm.clamp(cw::MIN_WPM, cw::MAX_WPM)));
+    last_end.map_or(Duration::ZERO, |end| (end + dot * 7).saturating_duration_since(now))
 }
 
 /// Counts a CW message out of the queue however its task ends.
@@ -425,6 +434,7 @@ impl Keyer {
             return;
         }
         let stop = self.cw_stop();
+        let last_end = self.cw_last_end.clone();
         let queued = Queued(self.cw_queued.clone());
         tauri::async_runtime::spawn(async move {
             let _queued = queued;
@@ -435,6 +445,15 @@ impl Keyer {
             }
             publish(&app, &shared, KeyerStatus { playing: Some(id.clone()), ..Default::default() });
             let wpm = cfg.wpm.clamp(cw::MIN_WPM, cw::MAX_WPM);
+            // Straight after another message (F5 then F2): a word space between them, or VK1ABC and 5NN run together.
+            let gap = word_gap(*last_end.guard(), Instant::now(), wpm);
+            let until_gap = Instant::now() + gap;
+            while Instant::now() < until_gap && !stop.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
             let started = Instant::now();
             let sent = match cfg.method {
                 CwMethod::Radio => match rig.cw(CwOp::Send(text.clone(), wpm)).await {
@@ -459,6 +478,7 @@ impl Keyer {
                 }
             }
             let stopped = stop.load(Ordering::Relaxed);
+            *last_end.guard() = (sent.is_ok() && !stopped).then_some(until);
             if stopped && sent.is_ok() {
                 match cfg.method {
                     CwMethod::Radio => {
@@ -524,6 +544,17 @@ impl Keyer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_straight_after_another_waits_a_word_space() {
+        let now = Instant::now();
+        // At 20 wpm a dot is 60 ms, a word space 420 ms.
+        assert_eq!(word_gap(Some(now), now, 20), Duration::from_millis(420));
+        assert_eq!(word_gap(Some(now), now + Duration::from_millis(400), 20), Duration::from_millis(20));
+        // Long after, or the first: no wait.
+        assert_eq!(word_gap(Some(now), now + Duration::from_secs(2), 20), Duration::ZERO);
+        assert_eq!(word_gap(None, now, 20), Duration::ZERO);
+    }
 
     #[test]
     fn defaults_and_paths() {
