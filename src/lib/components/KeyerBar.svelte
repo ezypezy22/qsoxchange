@@ -165,6 +165,8 @@
   });
 
   async function play(which: KeySet, key: number) {
+    // Another message ends CQ repeat, as in N1MM+: the CQ going out finishes, and this one follows it, not another CQ.
+    if (repeat && !(which === "run" && key === 0)) stopRepeat();
     if (cw) return sendCw(which, key);
     if (!phone) {
       note = "The F-keys send in phone modes (recordings) and CW (typed messages)";
@@ -182,7 +184,7 @@
   async function sendCw(which: KeySet, key: number) {
     const msg = (which === "run" ? config.cw.run : config.cw.sp)[key];
     if (!msg?.text.trim()) {
-      note = `F${key + 1} has no CW message: type one under Keyer…`;
+      note = `F${key + 1} has no CW message: type one on the Keyer tab of Settings`;
       return;
     }
     note = "";
@@ -206,7 +208,7 @@
 
   async function record(key: number) {
     if (cw) {
-      note = "CW messages are typed, not recorded: change them under Keyer…";
+      note = "CW messages are typed, not recorded: change them on the Keyer tab of Settings";
       return;
     }
     try {
@@ -313,7 +315,7 @@
         title="{(cw
           ? m.ready
             ? `Send: ${expandCw((set === 'run' ? config.cw.run : config.cw.sp)[i].text, macros, config.cw)}`
-            : 'No CW message: type one under Keyer…'
+            : 'No CW message: type one on the Keyer tab of Settings'
           : m.ready
             ? `Play ${m.id}`
             : 'Not recorded: Ctrl+Shift+F' + (i + 1) + ' records it') + ' · right-click for the keyer settings'}"

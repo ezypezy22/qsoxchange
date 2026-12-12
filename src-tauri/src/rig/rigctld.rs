@@ -78,7 +78,7 @@ impl Client {
         let wait = crate::cw::duration(text, wpm) + TIMEOUT;
         self.set(&format!("b {text}\n"), wait).await.map_err(|e| {
             if e.contains("doesn't support") {
-                "This radio can't send CW through Hamlib: use a WinKeyer (Keyer…)".to_string()
+                "This radio can't send CW through Hamlib: use a WinKeyer (the Keyer tab of Settings)".to_string()
             } else {
                 e
             }

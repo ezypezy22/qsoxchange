@@ -23,6 +23,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Fixed
 
+- **CW messages queue, as in N1MM+.** F5 then F2 sends all of F5, then F2: the second waited for nothing and cut the first short, muddling both. Esc stops the one going out and drops the rest. Another F-key ends CQ repeat.
 - **The exchange box shows six characters**: ARRL 10 Meter's "state" and longer codes were cut off.
 - **Contest logs have the DX cluster, and the band spectrum with its spots** (in the Advanced view): they were only in general logs. Park spots are only in general and park logs now, not contests.
 - **Closing QSOXchange closes every window at once.** A popped-out chat or panel stayed up while the last backup ran.

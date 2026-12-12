@@ -7,7 +7,7 @@ use crate::rig::Rig;
 use rodio::Source;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -274,9 +274,21 @@ pub struct Keyer {
     status: Arc<Mutex<KeyerStatus>>,
     /// The WinKeyer, when CW is sent with one.
     pub winkeyer: Arc<Winkeyer>,
-    /// Held while a CW message is sent, so a message stopped by the next one has
-    /// cleared the keyer before the next one goes in.
+    /// Held while a CW message is sent: the next one waits its turn (the lock is first come, first served), so
+    /// F5 then F2 sends all of F5, then F2, as in N1MM+.
     cw_turn: Arc<tokio::sync::Mutex<()>>,
+    /// CW messages sending or waiting their turn. While there are any, they share one stop flag, so Esc stops
+    /// the one going out and drops the rest.
+    cw_queued: Arc<AtomicUsize>,
+}
+
+/// Counts a CW message out of the queue however its task ends.
+struct Queued(Arc<AtomicUsize>);
+
+impl Drop for Queued {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 fn publish(app: &AppHandle, shared: &Mutex<KeyerStatus>, status: KeyerStatus) {
@@ -336,7 +348,7 @@ impl Keyer {
                 play_with_ptt(&rig, &cfg, path, stop.clone()).await
             };
             let stopped = stop.load(Ordering::Relaxed);
-            // A message stopped by the next one leaves the status to that one.
+            // A message stopped as another began (a voice message) leaves the status to that one.
             if stopped && shared.guard().playing.as_deref() != Some(name.as_str()) {
                 return;
             }
@@ -388,31 +400,47 @@ impl Keyer {
     /// Send `text` as CW (macros already filled in), through the radio or a WinKeyer.
     /// `id` names the key, e.g. "cw-run-F1": it's what the status reports as playing,
     /// and as finished once the message has had time to go out.
+    /// The stop flag for a CW message: the queue's, while CW is sending or waiting, so it goes after them; else a
+    /// new one, which stops anything else (a voice message, a recording).
+    fn cw_stop(&self) -> Arc<AtomicBool> {
+        // Counted in and checked in one step: two keys pressed together can't both find the queue empty.
+        let ahead = self.cw_queued.fetch_add(1, Ordering::Relaxed);
+        if ahead > 0
+            && let Some(flag) = self.stop.guard().as_ref().filter(|f| !f.load(Ordering::Relaxed))
+        {
+            return flag.clone();
+        }
+        self.begin()
+    }
+
+    /// Send a CW message, after any already sending or waiting.
     pub fn send_cw(&self, app: AppHandle, rig: Arc<Rig>, cfg: CwConfig, id: String, text: String) {
-        let stop = self.begin();
         let shared = self.status.clone();
         let winkeyer = self.winkeyer.clone();
         let turn = self.cw_turn.clone();
         let text = cw::clean(&text);
         if text.is_empty() {
-            let error = Some("Nothing to send: type this key's message under Keyer…".to_string());
+            let error = Some("Nothing to send: type this key's message on the Keyer tab of Settings".to_string());
             publish(&app, &shared, KeyerStatus { error, ..Default::default() });
             return;
         }
-        publish(&app, &shared, KeyerStatus { playing: Some(id.clone()), ..Default::default() });
+        let stop = self.cw_stop();
+        let queued = Queued(self.cw_queued.clone());
         tauri::async_runtime::spawn(async move {
+            let _queued = queued;
             let _turn = turn.lock().await;
             if stop.load(Ordering::Relaxed) {
-                // Replaced by another message before it started.
+                // Stopped (Esc) while it waited its turn.
                 return;
             }
+            publish(&app, &shared, KeyerStatus { playing: Some(id.clone()), ..Default::default() });
             let wpm = cfg.wpm.clamp(cw::MIN_WPM, cw::MAX_WPM);
             let started = Instant::now();
             let sent = match cfg.method {
                 CwMethod::Radio => match rig.cw(CwOp::Send(text.clone(), wpm)).await {
                     Ok(true) => Ok(()),
                     Ok(false) => Err("No radio is connected to send CW: connect one under Radio…, or choose a \
-                                      WinKeyer under Keyer…"
+                                      WinKeyer on the Keyer tab of Settings"
                         .to_string()),
                     Err(e) => Err(e),
                 },

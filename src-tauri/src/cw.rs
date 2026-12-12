@@ -234,7 +234,7 @@ impl Winkeyer {
             .map_err(|e| format!("WinKeyer on {path}: {e}"))?;
         let mut version = [0u8; 1];
         port.read_exact(&mut version)
-            .map_err(|_| format!("No WinKeyer answered on {path}: check the port under Keyer…"))?;
+            .map_err(|_| format!("No WinKeyer answered on {path}: check the port on the Keyer tab of Settings"))?;
         Ok(port)
     }
 
@@ -242,7 +242,7 @@ impl Winkeyer {
     pub fn send(&self, path: &str, text: &str, wpm: u32) -> Result<(), String> {
         let path = path.trim();
         if path.is_empty() {
-            return Err("Choose the WinKeyer's serial port under Keyer…".into());
+            return Err("Choose the WinKeyer's serial port on the Keyer tab of Settings".into());
         }
         let mut guard = self.port.guard();
         let reuse = guard.as_ref().is_some_and(|(p, _)| p == path);

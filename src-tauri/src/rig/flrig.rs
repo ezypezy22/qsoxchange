@@ -112,7 +112,7 @@ impl Client {
             Err(e) if e.starts_with("Unexpected reply") => Ok(()),
             Err(e) if e.starts_with("FLRig error") => Err(format!(
                 "FLRig wouldn't send CW ({method}): it needs FLRig 1.4 or later with its CW keyer (CW I/O) set up, \
-                 or use a WinKeyer (Keyer…)"
+                 or use a WinKeyer (the Keyer tab of Settings)"
             )),
             other => other.map(|_| ()),
         }
