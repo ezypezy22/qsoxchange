@@ -44,6 +44,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ### Fixed
 
 - **The title bar can be grabbed anywhere** that isn't a button, box, the clock or the colour slider, to move the window (and double-clicked there to maximise); some parts of it couldn't be.
+- **Closing QSOXchange on a Mac** could crash it as it quit (inside the system's WebKit), and the Mac then showed it starting again, or as running in the background. It now quits with its windows still in place.
 - **The Update button keeps its colour** when the mouse is over it, instead of going dark.
 
 ## [26.12.26] - 2026-12-12

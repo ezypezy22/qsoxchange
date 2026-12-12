@@ -82,9 +82,13 @@ pub fn run() {
             // A contact typed but not logged: ask first (the page does), as N1MM+ does.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
-                && commands::hold_for_unlogged(window.app_handle())
             {
                 api.prevent_close();
+                // Quit with the windows still there, rather than taking the main one down first: on macOS, WebKit
+                // could crash drawing a page it had just closed, and the crash showed as QSOXchange starting again.
+                if !commands::hold_for_unlogged(window.app_handle()) {
+                    window.app_handle().exit(0);
+                }
             }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
