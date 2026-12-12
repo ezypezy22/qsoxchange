@@ -420,7 +420,7 @@
       ? "Space moves between call and report fields · Tab also reaches name, comment and the Log button"
       : defaultRst
         ? "Space goes from the call to what's received, past the reports (59 / 599 already in) · Tab stops at every field and the Log button"
-        : "Space or Tab moves between fields · Tab also reaches the Log button") + " · Enter logs · Esc clears · Alt+arrows change band and mode" +
+        : "Space or Tab moves between fields · Tab also reaches the Log button") + " · Enter logs · Esc stops sending · Alt+W wipes · Alt+arrows change band and mode" +
       (general ? "" : " · Ctrl+M: ESM, Enter sends the next message, as in N1MM+ · Insert or ; sends his call and the exchange (F5 + F2) · ' sends TU and logs · Alt+Enter logs without sending (with ESM)"),
   );
 
@@ -665,6 +665,9 @@
       e.preventDefault();
       submit();
     } else if (e.key === "Escape") {
+      // Esc stops sending (the keyer bar does that) and leaves what's typed: Alt+W or Wipe clears, as in N1MM+.
+      e.preventDefault();
+    } else if ((e.altKey || e.ctrlKey) && !e.metaKey && e.code === "KeyW") {
       e.preventDefault();
       clear();
     } else if (
@@ -1003,9 +1006,9 @@
 
   {#snippet entryTools()}
     {#if keyer}
-      <button class="tool" tabindex="-1" onclick={stopSending} title="Stop sending (voice or CW) and any CQ repeat (Esc)">Stop</button>
+      <button class="tool" tabindex="-1" onclick={stopSending} title="Stop sending (voice or CW) and any CQ repeat (Esc): what's typed stays">Stop</button>
     {/if}
-    <button class="tool" tabindex="-1" onclick={clear} title="Clear the call and fields (Esc)">Wipe</button>
+    <button class="tool" tabindex="-1" onclick={clear} title="Clear the call and fields (Alt+W or Ctrl+W)">Wipe</button>
     <button class="tool" tabindex="-1" onclick={() => onedit?.()} disabled={!onedit} title="Edit the most recent contact">Edit</button>
     <button class="tool" tabindex="-1" onclick={openQrzPage} disabled={!plausible} title="Look the call up on QRZ.com">QRZ</button>
     <button

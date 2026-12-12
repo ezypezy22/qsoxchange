@@ -330,7 +330,7 @@
       return;
     }
     if (e.key === "Escape" && (busy || repeat)) {
-      // Stop transmitting first; the entry line only clears on the next Esc.
+      // Stop transmitting; what is typed on the entry line stays (Alt+W wipes it).
       e.preventDefault();
       e.stopPropagation();
       stopAll();

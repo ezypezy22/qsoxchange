@@ -17,6 +17,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ### Changed
 
 - **About is a button of its own again**, after View. More ▾ only shows in a window too narrow for every button.
+- **Esc leaves the call where it is.** It stops sending and CQ repeat; Alt+W or Ctrl+W (or Wipe) clears the entry line, as in N1MM+.
 
 ### Fixed
 
