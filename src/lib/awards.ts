@@ -45,6 +45,8 @@ export interface AwardContact {
   parks?: string[];
   /** Who has confirmed it. */
   confirmed: readonly Source[];
+  /** The eQSL came from an Authenticity Guaranteed station. */
+  eqslAg?: boolean;
 }
 
 /** Something an award counts once: a country, a zone, a continent, a prefix, a grid square. */
@@ -79,6 +81,8 @@ export interface AwardDef {
   levels(mode: ModeKey, band: string): number[];
   /** The confirmations the sponsor accepts. */
   sources: Source[];
+  /** An eQSL counts only from an Authenticity Guaranteed station (the WIA's rule). */
+  eqslAgOnly?: boolean;
   /** Counted again each calendar year (DX Marathon). */
   yearly?: boolean;
   /** A worked contact counts: no confirmation needed (DX Marathon). */
@@ -150,7 +154,7 @@ export function tally(def: AwardDef, contacts: readonly AwardContact[], opts: Ta
     if (band == null) continue;
     const ids = def.unitOf(c);
     if (ids == null) continue;
-    const confirmed = def.workedOnly || c.confirmed.some((s) => opts.sources.includes(s));
+    const confirmed = def.workedOnly || counted(def, c, opts.sources).length > 0;
     const cell: Cell = confirmed ? 2 : 1;
     for (const id of typeof ids === "string" ? [ids] : ids) {
       if (valid && !valid.has(id)) continue;
@@ -193,6 +197,11 @@ export function tally(def: AwardDef, contacts: readonly AwardContact[], opts: Ta
     }
   }
   return out;
+}
+
+/** The confirmations of a contact that count: those ticked, and an eQSL only from an AG station where the award says so. */
+export function counted(def: AwardDef, c: AwardContact, sources: readonly Source[]): Source[] {
+  return c.confirmed.filter((s) => sources.includes(s) && (s !== "eqsl" || !def.eqslAgOnly || !!c.eqslAg));
 }
 
 /** A unit's best on a band, or on any band with "". */
@@ -488,7 +497,7 @@ function ownAwards(dxccUnits: Unit[]): AwardDef[] {
 
 // ── The Wireless Institute of Australia's awards ──────────────────────────────────────────────────────────────────
 // From the WIA DX Awards pages (wia.org.au/members/wiadxawards). The WIA checks claims through its online awards
-// system, from LoTW and QSL cards.
+// system, from LoTW, QSL cards and eQSLs from Authenticity Guaranteed stations.
 
 const WIA = "https://www.wia.org.au/members/wiadxawards/";
 /** DXCC entities: Australia, and its external territories and Antarctica, where VK calls are. */
@@ -549,7 +558,8 @@ function wiaAwards(entities: readonly { dxcc: number; cont?: string }[], dxccUni
   const wia = (d: Omit<AwardDef, "sponsor" | "group" | "sources"> & { sources?: Source[] }): AwardDef => ({
     sponsor: "WIA",
     group: "WIA",
-    sources: ["lotw", "card"],
+    sources: ["lotw", "card", "eqsl"],
+    eqslAgOnly: true,
     ...d,
   });
   return [
@@ -720,7 +730,7 @@ export function claims(def: AwardDef, tallies: Map<string, UnitTally>, sources: 
   for (const unit of unitsOf(def, tallies)) {
     const t = tallies.get(unit.id);
     const contact = band ? t?.bandProof.get(band) : t?.proof;
-    if (contact) out.push({ unit, contact, by: contact.confirmed.filter((s) => sources.includes(s)) });
+    if (contact) out.push({ unit, contact, by: counted(def, contact, sources) });
   }
   return out;
 }

@@ -1,0 +1,47 @@
+# WIA Ross Hull Memorial VHF-UHF Contest (Marathon)
+# https://www.wia.org.au/members/contests/rosshull/
+#
+# The whole of January, 0000 UTC on the 1st to 2359 UTC on the 31st. 6 m and up (not light), any mode. A station can
+# be worked once per band, per mode (phone, CW, digital), per UTC day. Exchange: RS(T) and a serial number; the log
+# needs both 6-character locators. A contact scores 1 point per 100 km or part of it (up to 99 km 1, 100-199 km 2 and
+# so on), times the band's multiplier: 6 m x2, 2 m x3, 70 cm x5, 23 cm x8, higher x10. The score is the best 7 UTC days
+# (sections A to D, and multi-op); the 2-day sections (E to H) take the best 2. Logs by email to rosshull@wia.org.au
+# by 14 February.
+id = "wia-rosshull"
+name = "WIA Ross Hull Memorial (VHF-UHF)"
+region = "Australia & Oceania"
+cabrillo_name = "WIA-ROSSHULL"
+aliases = ["ROSSHULL", "ROSS-HULL"]
+rules_url = "https://www.wia.org.au/members/contests/rosshull/"
+duration_minutes = 44640
+default_start_utc = "00:00"
+bands = ["6m", "2m", "70cm", "1.2G", "2.3G", "3.4G", "5.7G", "10G", "24G", "47G", "75G", "122G", "134G", "241G"]
+modes = ["PH", "CW", "DG"]
+exchange = ["rst", "serial", "locator"]
+
+[rework]
+kind = "never"
+per = ["band", "mode", "day"]
+
+[scoring]
+formula = "sum_points"
+best_days = 7
+
+[scoring.points]
+kind = "distance"
+max_locator_chars = 6
+step_km = 100
+step_base = 1
+step_band = { "6m" = 2, "2m" = 3, "70cm" = 5, "1.2G" = 8, "2.3G" = 10, "3.4G" = 10, "5.7G" = 10, "10G" = 10, "24G" = 10, "47G" = 10, "75G" = 10, "122G" = 10, "134G" = 10, "241G" = 10 }
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode (the log is entered in every section it fits)"
+options = ["MIXED", "SSB", "CW", "DIGI"]
+default = "MIXED"

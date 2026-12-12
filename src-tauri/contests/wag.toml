@@ -1,0 +1,72 @@
+# DARC Worked All Germany Contest (WAG)
+# https://www.darc.de/der-club/referate/conteste/wag-contest/en/rules/
+#
+# Third full weekend of October, 1500 UTC Saturday to 1459 UTC Sunday (24 hours). CW and SSB on 80 to 10 m (keep
+# clear of the JOTA segments); a station can be worked once per band in each mode. Stations outside Germany work only
+# German stations; German stations work anyone. Exchange: German stations send RST and their DOK (H08, or NM if not a
+# DARC or VFDB member); everyone else RST and a serial number. A non-German station scores 3 points a contact; a
+# German station 1 for another German station, 3 for Europe and 5 for DX. Multipliers, per band, once in CW and once
+# in SSB: for stations outside Germany the German districts (a DOK's first letter; NM doesn't count), for German
+# stations the DXCC and WAE countries.
+id = "wag"
+name = "Worked All Germany (WAG)"
+region = "Europe"
+cabrillo_name = "WAG"
+rules_url = "https://www.darc.de/der-club/referate/conteste/wag-contest/en/rules/"
+duration_minutes = 1440
+default_start_utc = "15:00"
+bands = ["80m", "40m", "20m", "15m", "10m"]
+modes = ["CW", "PH"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your DOK (German stations only)"
+number_rules = "home"
+trade = "no_away_to_away"
+
+[home]
+dxcc = [230]
+label = "DOK"
+mult_chars = 1
+not_mult = ["NM"]
+
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "region"
+same_country = 1
+same_continent = 3
+other_continent = 5
+home_points = 3
+
+[multiplier]
+kind = "home_area"
+per = ["band", "mode"]
+when_home = false
+
+[[multipliers]]
+kind = "country"
+per = ["band", "mode"]
+wae = true
+when_home = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH over 100 W, LOW 100 W, QRP 5 W, mixed only)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["MIXED", "CW", "SSB"]
+default = "MIXED"

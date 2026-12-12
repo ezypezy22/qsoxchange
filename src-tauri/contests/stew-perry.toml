@@ -1,0 +1,60 @@
+# Stew Perry Topband Distance Challenge
+# https://www.kkn.net/stew/stew_rules.html
+#
+# Several Saturdays a year (2026: 14 March, 20 June, 17 October and 26 December, the "Big Stew"), from 1500 UTC for
+# 24 hours, at most 14 of them on the air (off-times of at least 30 minutes). CW on 160 m. Exchange: your 4-character
+# grid square. A contact scores 1 point plus 1 for each whole 500 km between the centres of the two grid squares
+# (1750 km is 4). There are no multipliers. Your own power multiplies the score: low power (100 W or less) x1.5,
+# QRP (5 W or less) x3. Working a low-power or QRP station doubles or quadruples that contact's points, but that is
+# done by the log checkers, from the other station's log, so it isn't counted here.
+id = "stew-perry"
+name = "Stew Perry Topband Distance Challenge"
+region = "Worldwide"
+cabrillo_name = "STEW-PERRY"
+aliases = ["STEWPERRY", "TBDC"]
+rules_url = "https://www.kkn.net/stew/stew_rules.html"
+duration_minutes = 1440
+default_start_utc = "15:00"
+bands = ["160m"]
+modes = ["CW"]
+exchange = ["locator"]
+
+[rework]
+kind = "never"
+
+[scoring]
+formula = "sum_points"
+
+[scoring.points]
+kind = "distance"
+max_locator_chars = 4
+step_km = 500
+step_base = 1
+
+[[scoring.bonus]]
+category = "CATEGORY-POWER"
+value = "LOW"
+factor = 1.5
+
+[[scoring.bonus]]
+category = "CATEGORY-POWER"
+value = "QRP"
+factor = 3
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH, LOW 100 W x1.5, QRP 5 W x3)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["CW"]
+default = "CW"

@@ -133,7 +133,7 @@
   let hasRst = $derived(contest.exchange.includes("rst"));
   /** A fixed-shape exchange (zone, state or power, Sweepstakes parts): capitals, and spaces are typed. */
   let structured = $derived(contest.number_rules !== "plain");
-  const exchHint: Record<string, string> = { cq_zone: "zone", arrl_dx: "state / power", sweepstakes: "A 72 CT", jidx: "pref / zone", age: "age", cq160: "state / zone", iaru: "zone / HQ", arrl10: "state", field_day: "3A CT", cwt: "NAME 1234", iota: "IOTA ref", yudx: "county" };
+  const exchHint: Record<string, string> = { cq_zone: "zone", arrl_dx: "state / power", sweepstakes: "A 72 CT", jidx: "pref / zone", age: "age", cq160: "state / zone", iaru: "zone / HQ", arrl10: "state", field_day: "3A CT", cwt: "NAME 1234", iota: "IOTA ref", yudx: "county", cq_ww_rtty: "zone (state)", home: "code / serial" };
   let general = $derived(contest.general);
   let defaultRst = $derived(rstFor(mode));
   /** As long as the mode's report and no longer: 59 on phone, 599 on CW and RTTY, and room for -12 or +05 for FT8 and the like. */
@@ -758,7 +758,7 @@
       <label
         class="nr"
         class:coded
-        class:wide={["sweepstakes", "field_day", "cwt", "pota"].includes(contest.number_rules)}
+        class:wide={["sweepstakes", "field_day", "cwt", "pota", "cq_ww_rtty"].includes(contest.number_rules)}
         title={contest.number_rules === "pota"
           ? "The other station's park, for a park-to-park contact: AU-1961 (POTA), VKFF-0195 (WWFF) or both, with a comma. Leave it empty for a hunter."
           : undefined}
@@ -769,7 +769,7 @@
           bind:this={exchInput}
           bind:value={rcvdExch}
           oninput={(e) => (coded || structured) && upper(e.currentTarget, (v) => (rcvdExch = v))}
-          data-text={["sweepstakes", "field_day", "cwt"].includes(contest.number_rules) ? "1" : undefined}
+          data-text={["sweepstakes", "field_day", "cwt", "cq_ww_rtty"].includes(contest.number_rules) ? "1" : undefined}
           onkeydown={(e) => exchSuggest?.key(e)}
           onfocus={() => (exchFocused = true)}
           onblur={() => (exchFocused = false)}

@@ -1,0 +1,91 @@
+# Russian DX Contest (RDXC)
+# https://www.rdxc.org/rules_eng
+#
+# Third weekend of March, 1200 UTC Saturday to 1159 UTC Sunday (24 hours). CW and SSB on 160 to 10 m (no WARC); a
+# station can be worked once on each band in each mode. Exchange: Russian stations send RST and their oblast (MA, SP
+# and so on); everyone else RST and a serial number from 001. Points: a contact with a Russian station is 10 for a
+# non-Russian; otherwise 2 with your own country, 3 with another country on your continent and 5 with another
+# continent (a Russian station working Russia on the other continent scores 5). Multipliers, each once per band
+# whatever the mode: the oblasts, and the countries (DXCC and WAE). Kaliningrad, Franz Josef Land and Russian
+# Antarctica are countries and oblasts both.
+id = "rdxc"
+name = "Russian DX Contest"
+region = "Europe"
+cabrillo_name = "RDXC"
+aliases = ["RUSDXC", "RUSSIAN-DX"]
+rules_url = "https://www.rdxc.org/rules_eng"
+duration_minutes = 1440
+default_start_utc = "12:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["CW", "PH"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your oblast (Russian stations only)"
+number_rules = "home"
+trade = "any"
+
+[home]
+# European and Asiatic Russia, Kaliningrad and Franz Josef Land.
+dxcc = [54, 15, 126, 61]
+label = "Oblast"
+codes = [
+  "SP", "LO", "KO", "KL", "AR", "NO", "VO", "NV", "PS", "MU", "HE", "KA",
+  "MA", "MO", "OR", "LP", "TV", "VR", "SM", "YR", "KS", "TL", "TB", "RA", "NN", "IV", "VL", "KU", "KG", "BR", "BO",
+  "VG", "SA", "PE", "SR", "UL", "KI", "TA", "MR", "MD", "UD", "CU",
+  "KR", "KC", "ST", "KM", "SO", "RK", "RO", "DO", "CN", "IN", "SE", "ZP", "AO", "DA", "KB", "AD", "LU",
+  "CB", "SV", "TO", "HM", "YN", "TN", "OM", "NS", "KN", "OB", "KE", "BA", "AL", "GA", "PM",
+  "KK", "HK", "EA", "SL", "MG", "AM", "CK", "PK", "BU", "YA", "IR", "ZK", "HA", "KT", "TU",
+  "FJ", "AN",
+]
+
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "region"
+same_country = 2
+same_continent = 3
+other_continent = 5
+home_points = 10
+
+[multiplier]
+kind = "home_area"
+per = ["band"]
+
+[[multipliers]]
+kind = "country"
+per = ["band"]
+wae = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "160M", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH, LOW 100 W, QRP 5 W)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["MIXED", "CW", "SSB"]
+default = "MIXED"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "SWL"]
+default = "ONE"

@@ -88,6 +88,8 @@ struct Tally {
     mults: HashMap<String, f64>,
     qtcs: u32,
     blocks: BTreeMap<i64, (f64, HashSet<String>)>,
+    /// Points on each UTC day, for contests scored on the best days.
+    days: BTreeMap<String, f64>,
 }
 
 /// The QTC series ("1/10") a QTC row belongs to, or None for an ordinary contact. A QTC is a record of
@@ -101,6 +103,15 @@ struct Places<'a> {
     cty: &'a Cty,
     /// Your own country, from your callsign.
     me: Option<Country>,
+    my_call: String,
+}
+
+/// Whether a station is in one of `places`: DXCC numbers, or a number and a call area ("15:0").
+fn in_places(places: &[String], dxcc: u32, call: &str) -> bool {
+    places.iter().any(|p| match p.split_once(':') {
+        Some((n, area)) => n.trim().parse() == Ok(dxcc) && callsign::area_digit(call).map(|d| d.to_string()) == Some(area.trim().to_string()),
+        None => p.trim().parse() == Ok(dxcc),
+    })
 }
 
 impl<'a> Places<'a> {
@@ -108,6 +119,7 @@ impl<'a> Places<'a> {
         Places {
             cty,
             me: cty.lookup(&setup.station.callsign),
+            my_call: setup.station.callsign.clone(),
         }
     }
 
@@ -158,6 +170,14 @@ fn station_invalid(def: &ContestDef, q: &Qso, places: &Places) -> Option<String>
         };
         return Some(format!("One of the two stations must be in {name}"));
     }
+    // Asia-Pacific Sprint: one of the two must be in the region.
+    if !def.one_station_in.is_empty()
+        && let (Some(mine), Some(theirs)) = (&places.me, places.of(&q.call))
+        && !in_places(&def.one_station_in, mine.dxcc, &places.my_call)
+        && !in_places(&def.one_station_in, theirs.dxcc, &q.call)
+    {
+        return Some("One of the two stations must be in the contest's region".into());
+    }
     // ARRL DX: stations in the 48 states and Canada work only the rest of the world,
     // and the rest of the world works only them.
     if let (Some(mine), Some(theirs)) = (places.me_home(def), places.of(&q.call))
@@ -187,7 +207,8 @@ fn exchange_warning(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places
     let mut problems = Vec::new();
     let numeric = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
     // ARRL 10 Meter: only the stations outside W/VE/XE send a serial number.
-    let sends_state = matches!(def.number_rules, NumberRules::Arrl10 | NumberRules::Yudx)
+    let sends_state = matches!(def.number_rules, NumberRules::Arrl10 | NumberRules::Yudx | NumberRules::Home)
+        && !def.home.as_ref().is_some_and(|h| h.home_sends_serial)
         && places.of(&q.call).is_some_and(|c| def.home_dxcc().contains(&c.dxcc));
     if def.has_field(ExchField::Serial) && !numeric(&q.rcvd_nr) && !sends_state {
         problems.push("received serial number missing".to_string());
@@ -225,6 +246,13 @@ fn exchange_warning(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places
     // A YU or YT station sends its county, so it has to be set in the log setup.
     if def.number_rules == NumberRules::Yudx && places.me_home(def) == Some(true) && rules::county(&setup.sent_number).is_none() {
         problems.push("your county isn't set: add it in the log setup".to_string());
+    }
+    // A station in a home country sends its code, so it has to be set in the log setup.
+    if let Some(home) = def.home.as_ref().filter(|_| def.number_rules == NumberRules::Home)
+        && places.me_home(def) == Some(true)
+        && home.code(&setup.sent_number).is_none()
+    {
+        problems.push(format!("your {} isn't set: add it in the log setup", home.label.to_lowercase()));
     }
     if def.needs_countries() && places.cty.is_empty() {
         problems.push("country file not loaded (Settings, Lookups)".to_string());
@@ -322,6 +350,31 @@ fn structured_problem(def: &ContestDef, q: &Qso, places: &Places) -> Option<Stri
         NumberRules::Cwt => rules::cwt(x)
             .is_none()
             .then(|| "received name and number missing, like BOB 1234".to_string()),
+        NumberRules::Commonwealth => (!x.is_empty() && !rules::is_hq(x))
+            .then(|| format!("{} isn't HQ: leave it empty unless the station sent HQ", x.to_ascii_uppercase())),
+        NumberRules::CqWwRtty => {
+            let theirs_home = places.of(&q.call).map(|c| def.home_dxcc().contains(&c.dxcc));
+            match (rules::cqww_rtty(x), theirs_home) {
+                (None, _) => Some("received CQ zone missing or not 1 to 40".to_string()),
+                (Some((_, None)), Some(true)) => Some("received state or province missing, like 05 MA".to_string()),
+                (Some((_, Some(st))), Some(true)) if rules::arrl_state(&st).is_none() => {
+                    Some(format!("{st} is not a state or province"))
+                }
+                _ => None,
+            }
+        }
+        // A home station sends its code; everyone else a serial number (checked above) or nothing.
+        NumberRules::Home => {
+            let home = def.home.as_ref()?;
+            match places.of(&q.call) {
+                Some(c) if home.dxcc.contains(&c.dxcc) => match home.code(x) {
+                    Some(_) => None,
+                    None if x.is_empty() => Some(format!("received {} missing", home.label.to_lowercase())),
+                    None => Some(format!("{} is not a {} I know", x.to_ascii_uppercase(), home.label.to_lowercase())),
+                },
+                _ => None,
+            }
+        }
     }
 }
 
@@ -388,12 +441,18 @@ fn bonus_factor(bonuses: &[AppliedBonus], band: &str) -> f64 {
 /// Whether a contact can score points and multipliers: in contests such as All Asian DX only
 /// contacts with a station on `only_continent` do, though the others are still contacts.
 fn scores(def: &ContestDef, q: &Qso, places: &Places) -> bool {
+    if !def.scoring.no_score_dxcc.is_empty() && places.of(&q.call).is_some_and(|c| def.scoring.no_score_dxcc.contains(&c.dxcc)) {
+        return false;
+    }
     def.scoring.only_continent.is_empty()
         || places.of(&q.call).is_some_and(|c| c.cont == def.scoring.only_continent)
 }
 
 fn points(def: &ContestDef, setup: &LogSetup, bonuses: &[AppliedBonus], q: &Qso, places: &Places) -> (f64, Option<f64>) {
     if !scores(def, q, places) {
+        return (0.0, None);
+    }
+    if def.number_rules == NumberRules::Commonwealth && !commonwealth(q, places).is_some_and(|(_, scores)| scores) {
         return (0.0, None);
     }
     let (p, dist) = basic_points(def, setup, q, places);
@@ -435,6 +494,7 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             foreign,
             mode,
             local_time,
+            home_away,
         } => {
             let by_mode = mode_points
                 .get(&q.mode)
@@ -445,6 +505,12 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
                     != callsign::matches_any(&q.call, &f.home)
             {
                 p = f.points;
+            }
+            if let Some(away) = home_away
+                && let (Some(mine), Some(theirs)) = (places.me_home(def), places.of(&q.call))
+                && mine != def.home_dxcc().contains(&theirs.dxcc)
+            {
+                p = *away;
             }
             p *= mode
                 .get(&q.mode)
@@ -464,6 +530,11 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             taper_divisor,
             taper_bands,
             max_locator_chars,
+            step_km,
+            step_up,
+            step_base,
+            step_min,
+            step_band,
         } => {
             let n = def.locator_chars();
             if q.rcvd_locator.len() < n || q.sent_locator.len() < n {
@@ -473,7 +544,10 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             else {
                 return (0.0, None);
             };
-            let basic = if let Some(rows) = band_table.get(&q.band) {
+            let basic = if let Some(step) = step_km.filter(|s| *s > 0.0) {
+                let steps = if *step_up { (d / step).ceil() } else { (d / step).floor() };
+                (step_base + steps.max(*step_min)) * step_band.get(&q.band).copied().unwrap_or(1.0)
+            } else if let Some(rows) = band_table.get(&q.band) {
                 rows.iter()
                     .find(|(upto, _)| d < *upto)
                     .or(rows.last())
@@ -536,8 +610,54 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             };
             (p, None)
         }
+        Points::HomeAway {
+            home_home,
+            home_away,
+            away_home,
+            away_away,
+            group_dxcc,
+            home_group,
+            away_group,
+        } => {
+            let (Some(mine), Some(theirs)) = (places.me_home(def), places.of(&q.call)) else {
+                return (0.0, None);
+            };
+            let theirs_home = def.home_dxcc().contains(&theirs.dxcc);
+            let p = match (mine, theirs_home) {
+                (true, true) => home_home,
+                (false, true) => away_home,
+                (true, false) if group_dxcc.contains(&theirs.dxcc) => home_group,
+                (false, false) if group_dxcc.contains(&theirs.dxcc) => away_group,
+                (true, false) => home_away,
+                (false, false) => away_away,
+            };
+            (*p, None)
+        }
         Points::None => (0.0, None),
     }
+}
+
+/// A country's call area as a multiplier (PACC): its name and the call's digit; Canada's VO and VY districts
+/// apart from the VE ones. None for a call with no digit.
+fn call_area(call: &str, dxcc: u32, country: &str) -> Option<String> {
+    let d = callsign::area_digit(call)?;
+    let prefix = callsign::wpx_prefix(call);
+    Some(match dxcc {
+        1 if prefix.starts_with("VO") || prefix.starts_with("VY") => format!("{}{d}", &prefix[..2]),
+        1 => format!("VE{d}"),
+        _ => format!("{country} {d}"),
+    })
+}
+
+/// The other station's Commonwealth call area, and whether a contact with it scores: not within your own call
+/// area, and not between two of the UK's, unless it's an HQ station.
+fn commonwealth(q: &Qso, places: &Places) -> Option<(String, bool)> {
+    let (me, them) = (places.me.as_ref()?, places.of(&q.call)?);
+    let hq = rules::is_hq(&q.rcvd_exch);
+    let theirs = rules::commonwealth_area(&q.call, them.dxcc, &them.country, hq);
+    let mine = rules::commonwealth_area(&places.my_call, me.dxcc, &me.country, false);
+    let uk = rules::UK_AREAS.contains(&me.dxcc) && rules::UK_AREAS.contains(&them.dxcc);
+    Some((theirs.clone(), hq || (theirs != mine && !uk)))
 }
 
 fn dupe_key(def: &ContestDef, setup: &LogSetup, q: &Qso, block: i64) -> String {
@@ -612,12 +732,20 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
             if m.exclude_home && def.home_dxcc().contains(&c.dxcc) {
                 return None;
             }
+            if !m.only_dxcc.is_empty() && !m.only_dxcc.contains(&c.dxcc) {
+                return None;
+            }
+            if m.call_areas.contains(&c.dxcc) {
+                return Some(call_area(&q.call, c.dxcc, &c.country)?);
+            }
             if m.wae && !c.wae.is_empty() { c.wae } else { c.country }
         }
         MultKind::CqZone => {
             // CQ WW sends the zone; elsewhere it's the country file's zone for the call.
             let zone = if matches!(def.number_rules, NumberRules::CqZone | NumberRules::Jidx) {
                 rules::cq_zone(&q.rcvd_exch)?
+            } else if def.number_rules == NumberRules::CqWwRtty {
+                rules::cqww_rtty(&q.rcvd_exch)?.0
             } else {
                 places.of(&q.call)?.cqz
             };
@@ -632,6 +760,7 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
             match def.number_rules {
                 NumberRules::Arrl10 if theirs.dxcc == 50 => format!("XE {}", rules::mexican_state(&q.rcvd_exch)?),
                 NumberRules::Arrl10 => rules::ten_state(&q.rcvd_exch)?,
+                NumberRules::CqWwRtty => rules::arrl_state(&rules::cqww_rtty(&q.rcvd_exch)?.1?)?,
                 _ => rules::arrl_state(&q.rcvd_exch)?,
             }
         }
@@ -660,6 +789,20 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
                 return None;
             }
             rules::prefecture(&q.rcvd_exch)?
+        }
+        MultKind::HomeArea => {
+            let home = def.home.as_ref()?;
+            if !home.dxcc.contains(&places.of(&q.call)?.dxcc) {
+                return None;
+            }
+            let code = home.code(&q.rcvd_exch)?;
+            if home.not_mult.iter().any(|n| n.eq_ignore_ascii_case(&code)) {
+                return None;
+            }
+            match home.mult_chars {
+                Some(n) => code.chars().take(n).collect(),
+                None => code,
+            }
         }
         MultKind::GridField => {
             let loc = q.rcvd_locator.trim();
@@ -725,6 +868,8 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
     let rover_wait = def.rover.as_ref().filter(|_| def.is_rover(setup)).map(|r| r.move_minutes);
     // The rover's last contact: when, and from which area.
     let mut last_from: Option<(DateTime<Utc>, String)> = None;
+    // Commonwealth: scoring contacts with each call area on each band.
+    let mut area_counts: HashMap<String, u32> = HashMap::new();
 
     for i in order {
         let q = &qsos[i];
@@ -814,7 +959,21 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
         if callsign::matches_any(&q.call, &def.scoring.count_only) {
             r.points = p;
         }
+        // Commonwealth: a bonus for each of the first few scoring contacts with a call area on each band.
+        if def.scoring.area_bonus > 0.0
+            && r.points > 0.0
+            && let Some((area, _)) = commonwealth(q, &places)
+        {
+            let n = area_counts.entry(format!("{area}|{}", q.band)).or_insert(0u32);
+            *n += 1;
+            if *n <= def.scoring.area_bonus_first {
+                r.points += def.scoring.area_bonus;
+                r.mult = format!("{area} bonus");
+                r.new_mult = *n == 1;
+            }
+        }
         tally.points += r.points;
+        *tally.days.entry(q.time.format("%Y%m%d").to_string()).or_default() += r.points;
         let block_tally = tally.blocks.entry(block).or_default();
         block_tally.0 += r.points;
         let mut counted = Vec::new();
@@ -827,7 +986,9 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
                 counted.push(value);
             }
         }
-        r.mult = counted.join(", ");
+        if !counted.is_empty() {
+            r.mult = counted.join(", ");
+        }
         results[i] = r;
     }
 
@@ -845,7 +1006,14 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
             .map(|g| g.name.clone())
             .unwrap_or_else(|| "Total".into());
         let value = match def.scoring.formula {
-            Formula::SumPoints => t.points,
+            Formula::SumPoints => match def.scoring.best_days {
+                Some(n) => {
+                    let mut days: Vec<f64> = t.days.values().copied().collect();
+                    days.sort_by(|a, b| b.total_cmp(a));
+                    days.iter().take(n).sum()
+                }
+                None => t.points,
+            },
             Formula::PointsTimesMults => t.points * t.mults.values().sum::<f64>(),
             Formula::BlockPointsTimesMults => t
                 .blocks

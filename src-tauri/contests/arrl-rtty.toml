@@ -1,0 +1,75 @@
+# ARRL RTTY Roundup
+# https://www.arrl.org/rtty-roundup
+#
+# First full weekend of January (never on 1 January), 1800 UTC Saturday to 2359 UTC Sunday (30 hours; single operators
+# 24 of them, in one or two breaks of at least 30 minutes). RTTY only, on 80 to 10 m; anyone works anyone, once per band.
+# Exchange: W/VE stations send RST and their state or province; everyone else RST and a serial number. Each contact is
+# 1 point. Multipliers, each once in the whole contest: DXCC entities (not the US and Canada, but Alaska and Hawaii
+# count), the US states and DC, and the Canadian provinces and territories with Labrador.
+id = "arrl-rtty"
+name = "ARRL RTTY Roundup"
+region = "North America"
+cabrillo_name = "ARRL-RTTY"
+aliases = ["ARRL-RTTY-RU", "ARRLRTTY"]
+rules_url = "https://www.arrl.org/rtty-roundup"
+duration_minutes = 1800
+default_start_utc = "18:00"
+bands = ["80m", "40m", "20m", "15m", "10m"]
+modes = ["RY"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your state or province (W/VE only)"
+number_rules = "home"
+trade = "any"
+
+[home]
+dxcc = [291, 1]
+label = "State or province"
+arrl_states = true
+
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+
+[multiplier]
+kind = "home_area"
+
+[[multipliers]]
+kind = "country"
+exclude_home = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assistance (single op unlimited: spotting allowed)"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH 1500 W, LOW 100 W, QRP 5 W)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["RTTY"]
+default = "RTTY"

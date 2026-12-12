@@ -94,6 +94,66 @@ pub struct ContestDef {
     /// Stations that move between `number` areas during the contest, e.g. VK Shires rovers.
     #[serde(default)]
     pub rover: Option<Rover>,
+    /// For `number_rules = "home"`: the countries whose stations send a code (a state, a section, an
+    /// oblast), and what the code can be. Everyone else sends a serial number, or nothing.
+    #[serde(default)]
+    pub home: Option<HomeArea>,
+    /// Places at least one of the two stations must be in, as DXCC entity numbers ("339" for Japan), or a
+    /// number and a call area ("15:0" for Asiatic Russia's 0 district), as in the Asia-Pacific Sprint.
+    #[serde(default)]
+    pub one_station_in: Vec<String>,
+}
+
+/// The stations that send a code of their own in place of a serial number, and the codes.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HomeArea {
+    /// DXCC entity numbers of the countries whose stations send a code, e.g. [291, 1] for W and VE.
+    pub dxcc: Vec<u32>,
+    /// What one code is called, e.g. "State or province", "Oblast".
+    pub label: String,
+    /// The valid codes. Empty takes any letters and digits.
+    #[serde(default)]
+    pub codes: Vec<String>,
+    /// The codes are the 48 states, DC and the Canadian provinces and territories, as ARRL DX has them.
+    #[serde(default)]
+    pub arrl_states: bool,
+    /// The codes are the ARRL/RAC sections (TER, for the northern territories, counts as NT).
+    #[serde(default)]
+    pub sections: bool,
+    /// Everyone else sends nothing beyond the report (ARRL 160), not a serial number.
+    #[serde(default)]
+    pub others_send_nothing: bool,
+    /// Home stations send a serial number as well as their code (UBA: "599 001 ACC").
+    #[serde(default)]
+    pub home_sends_serial: bool,
+    /// Only the first this many characters of a code are the multiplier (WAG: a DOK's first letter, its district).
+    #[serde(default)]
+    pub mult_chars: Option<usize>,
+    /// Codes that are valid but not multipliers (WAG's NM for a non-member, UBA's XXX).
+    #[serde(default)]
+    pub not_mult: Vec<String>,
+}
+
+impl HomeArea {
+    /// A code as it's counted: in capitals, and checked against the list where there is one. None if it
+    /// isn't one.
+    pub fn code(&self, s: &str) -> Option<String> {
+        let s = s.trim().to_ascii_uppercase();
+        if s.is_empty() {
+            return None;
+        }
+        if self.arrl_states {
+            return crate::contest::rules::arrl_state(&s);
+        }
+        if self.sections {
+            let s = if s == "TER" { "NT".to_string() } else { s };
+            return crate::contest::rules::SS_SECTIONS.contains(&s.as_str()).then_some(s);
+        }
+        if !self.codes.is_empty() {
+            return self.codes.iter().any(|c| c.eq_ignore_ascii_case(&s)).then_some(s);
+        }
+        s.chars().all(|c| c.is_ascii_alphanumeric()).then_some(s)
+    }
 }
 
 fn default_number_label() -> String {
@@ -189,6 +249,15 @@ pub enum NumberRules {
     /// Parks on the Air: the park or parks you're activating (US-1234), and the other station's for a
     /// park-to-park contact (none from a hunter at home).
     Pota,
+    /// CQ WW RTTY: a CQ zone, and from a station in the 48 states or Canada its state or province too ("05 MA").
+    CqWwRtty,
+    /// RSGB Commonwealth: the received box is empty, or HQ from a society's headquarters station. Each call area
+    /// (VK2, VE3, G, GM ...; HQ stations each one of their own) gives a bonus for the first contacts on each band;
+    /// contacts within your own call area, and between the UK's, don't score.
+    Commonwealth,
+    /// A code from the stations of the contest's home countries (`[home]`), a serial number (or nothing) from the
+    /// rest: a state in the RTTY Roundup, a section in ARRL 160, an oblast in the Russian DX Contest.
+    Home,
 }
 
 /// Who may work whom, in contests where stations are "home" or "away" (W/VE and the rest, or Japan and DX).
@@ -304,6 +373,18 @@ pub struct Scoring {
     /// per-band bonuses.
     #[serde(default)]
     pub bonus: Vec<Bonus>,
+    /// The score is the points of the best this many UTC days (Ross Hull: 7), for `sum_points`.
+    #[serde(default)]
+    pub best_days: Option<usize>,
+    /// Bonus points for each of the first `area_bonus_first` scoring contacts with a call area on each band
+    /// (Commonwealth: 20 for each of the first three).
+    #[serde(default)]
+    pub area_bonus: f64,
+    #[serde(default)]
+    pub area_bonus_first: u32,
+    /// DXCC entities whose contacts score nothing and count for no multiplier (UBA: Russia and Belarus).
+    #[serde(default)]
+    pub no_score_dxcc: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -360,6 +441,10 @@ pub enum Points {
         mode: BTreeMap<String, f64>,
         #[serde(default)]
         local_time: Option<LocalTimeBonus>,
+        /// Points for a contact between a home station and an away one (`[home]`), e.g. 5 in ARRL 160,
+        /// where two home stations score `base`.
+        #[serde(default)]
+        home_away: Option<f64>,
     },
     Distance {
         /// Points per kilometre on each band.
@@ -382,6 +467,20 @@ pub enum Points {
         /// Measure between the centres of locators truncated to this many characters.
         #[serde(default)]
         max_locator_chars: Option<usize>,
+        /// Points in steps of this many kilometres: `step_base`, plus one for each step, counted down
+        /// (whole steps) or, with `step_up`, up (part of a step counts). At least `step_min` steps.
+        /// Takes precedence over `band_table` and `band_factor`.
+        #[serde(default)]
+        step_km: Option<f64>,
+        #[serde(default)]
+        step_up: bool,
+        #[serde(default)]
+        step_base: f64,
+        #[serde(default)]
+        step_min: f64,
+        /// What stepped points are multiplied by on each band (Ross Hull: 6 m x2, 2 m x3, ...). Bands not listed x1.
+        #[serde(default)]
+        step_band: BTreeMap<String, f64>,
     },
     /// Points by where the other station is, as in CQ WW: one score for the same
     /// country, one for the same continent and one for another continent.
@@ -420,6 +519,23 @@ pub enum Points {
         island_other_ref: f64,
         world_to_world: f64,
         world_to_island: f64,
+    },
+    /// Points by whether you and the other station are in the contest's home countries (`[home]`), as in the
+    /// King of Spain: a Spanish station scores 2 for another and 1 for DX, a DX station 3 for a Spanish one and 1
+    /// for DX.
+    HomeAway {
+        home_home: f64,
+        home_away: f64,
+        away_home: f64,
+        away_away: f64,
+        /// A group of countries scored apart, with the points for a home and an away station working one (UBA:
+        /// the European Union's, 2 and 3).
+        #[serde(default)]
+        group_dxcc: Vec<u32>,
+        #[serde(default)]
+        home_group: f64,
+        #[serde(default)]
+        away_group: f64,
     },
     /// Contacts are counted and not scored.
     None,
@@ -476,6 +592,8 @@ pub enum MultKind {
     County,
     /// The grid field (the locator's first two letters, such as QF) received, as in WW Digi.
     GridField,
+    /// The code a home station sends (`number_rules = "home"`): a state, a section, an oblast.
+    HomeArea,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -508,6 +626,12 @@ pub struct Multiplier {
     /// separately from the DXCC country they're in, as in CQ WW.
     #[serde(default)]
     pub wae: bool,
+    /// For country multipliers: only these DXCC entities count (UBA: the European Union's).
+    #[serde(default)]
+    pub only_dxcc: Vec<u32>,
+    /// For country multipliers: these DXCC entities count by call area (PACC: W1, W2 ... VE1, VO1, VY1 ...).
+    #[serde(default)]
+    pub call_areas: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -548,13 +672,16 @@ impl ContestDef {
         matches!(self.scoring.points, Points::Region { .. })
             || !self.home_dxcc().is_empty()
             || !self.scoring.only_continent.is_empty()
+            || !self.one_station_in.is_empty()
             || self.all_multipliers().any(|m| matches!(m.kind, MultKind::Country | MultKind::State))
     }
 
     /// DXCC numbers of the "home" countries for contests where they trade with
     /// everyone else: the 48 states and Canada for ARRL DX.
-    pub fn home_dxcc(&self) -> &'static [u32] {
+    pub fn home_dxcc(&self) -> &[u32] {
         match self.number_rules {
+            NumberRules::Home => self.home.as_ref().map_or(&[], |h| h.dxcc.as_slice()),
+            NumberRules::CqWwRtty => &[291, 1],
             NumberRules::ArrlDx => &[291, 1],
             // Japan, and the JD1 islands (Ogasawara and Minami Torishima), whose prefectures are 48 to 50.
             NumberRules::Jidx => &[339, 192, 177],
@@ -714,13 +841,16 @@ impl ContestDef {
             if needs_number && !self.has_field(ExchField::Number) {
                 return Err(format!("{}: this kind of multiplier needs a number in the exchange", self.id));
             }
+            if m.kind == MultKind::HomeArea && self.number_rules != NumberRules::Home {
+                return Err(format!("{}: home area multipliers need number_rules = \"home\"", self.id));
+            }
             if m.kind == MultKind::GridField && !self.has_field(ExchField::Locator) {
                 return Err(format!("{}: grid field multipliers need a locator in the exchange", self.id));
             }
             if m.kind == MultKind::State
-                && !matches!(self.number_rules, NumberRules::ArrlDx | NumberRules::Cq160 | NumberRules::Arrl10)
+                && !matches!(self.number_rules, NumberRules::ArrlDx | NumberRules::Cq160 | NumberRules::Arrl10 | NumberRules::CqWwRtty)
             {
-                return Err(format!("{}: state multipliers need number_rules arrl_dx, cq160 or arrl10", self.id));
+                return Err(format!("{}: state multipliers need number_rules arrl_dx, cq160, arrl10 or cq_ww_rtty", self.id));
             }
             if m.kind == MultKind::County && self.number_rules != NumberRules::Yudx {
                 return Err(format!("{}: county multipliers need number_rules = \"yudx\"", self.id));
@@ -737,6 +867,9 @@ impl ContestDef {
             if m.kind == MultKind::Section && self.number_rules != NumberRules::Sweepstakes {
                 return Err(format!("{}: section multipliers need number_rules = \"sweepstakes\"", self.id));
             }
+        }
+        if self.number_rules == NumberRules::Home && self.home.is_none() {
+            return Err(format!("{}: number_rules = \"home\" needs [home]", self.id));
         }
         if self.number_rules.is_structured() && !self.has_field(ExchField::Number) {
             return Err(format!("{}: number_rules needs a number in the exchange", self.id));

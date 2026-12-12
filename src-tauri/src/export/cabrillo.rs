@@ -21,6 +21,14 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
     let num = |n: &str| format!("{:<4}", if n.is_empty() { "0" } else { n });
     let number_text = |n: &str| match def.number_rules {
         NumberRules::CqZone => rules::cq_zone(n).map_or_else(|| num(n), |z| format!("{z:02}")),
+        // CQ WW RTTY: the zone, then a W/VE station's state or province, or DX.
+        NumberRules::CqWwRtty => match rules::cqww_rtty(n) {
+            Some((z, state)) => format!("{z:02} {:<2}", state.unwrap_or_else(|| "DX".into())),
+            None => num(n),
+        },
+        NumberRules::Home => n.trim().to_ascii_uppercase(),
+        // Commonwealth: HQ from a headquarters station, and "--" from everyone else.
+        NumberRules::Commonwealth => if rules::is_hq(n) { "HQ".into() } else { "--".into() },
         NumberRules::Iota => rules::iota_ref(n).unwrap_or_default(),
         NumberRules::ArrlDx
         | NumberRules::Cq160
@@ -44,6 +52,12 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
         .filter(|f| match (def.number_rules, f) {
             (NumberRules::Arrl10 | NumberRules::Yudx, ExchField::Serial) => number.is_empty(),
             (NumberRules::Arrl10 | NumberRules::Yudx, ExchField::Number) => !number.is_empty(),
+            // A home station sends its code; the rest a serial number, unless they send nothing (ARRL 160).
+            (NumberRules::Home, ExchField::Serial) => {
+                let home = def.home.as_ref();
+                home.is_some_and(|h| h.home_sends_serial) || (number.is_empty() && !home.is_some_and(|h| h.others_send_nothing))
+            }
+            (NumberRules::Home, ExchField::Number) => !number.is_empty(),
             _ => true,
         })
         .map(|f| match f {

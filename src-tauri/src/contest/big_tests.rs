@@ -21,10 +21,17 @@ ZS,South Africa,462,AF,38,57,-29.00,-24.00,-2.0,ZS;
 PY,Brazil,108,SA,11,15,-12.00,53.00,3.0,PY PP PU;
 JD/o,Ogasawara,192,AS,27,45,27.05,-142.20,-9.0,JD1;
 BY,China,318,AS,24,44,36.00,-103.00,-8.0,BY BA BD;
-UA9,Asiatic Russia,15,AS,17,30,55.88,-84.08,-7.0,R8 R9 UA9;
+UA9,Asiatic Russia,15,AS,17,30,55.88,-84.08,-7.0,R8 R9 UA9 UA0;
 YB,Indonesia,327,OC,28,51,-2.00,-110.00,-7.0,YB YC YD;
 XE,Mexico,50,NA,6,10,23.00,102.00,6.0,XE XF;
 YU,Serbia,296,EU,15,28,44.00,-21.00,-1.0,YT YU;
+ON,Belgium,209,EU,14,27,50.70,-4.85,-1.0,ON OO OP OQ OR OS OT;
+PA,Netherlands,263,EU,14,27,52.28,-5.47,-1.0,PA PB PC PD PE PF PG PH PI;
+SP,Poland,269,EU,15,28,52.28,-18.67,-1.0,SP SQ SO SN HF 3Z;
+EA,Spain,281,EU,14,37,40.37,4.88,-1.0,EA EB EC ED EE EF EG EH;
+GM,Scotland,279,EU,14,27,56.82,4.18,0.0,GM MM 2M;
+F,France,227,EU,14,27,46.00,-2.00,-1.0,F;
+EU,Belarus,27,EU,16,29,53.88,-28.03,-2.0,EU EV EW;
 ";
 
 fn def(id: &str) -> ContestDef {
@@ -1252,4 +1259,327 @@ fn ww_digi_scores_distance_and_grid_fields() {
     // The Cabrillo line has the grid squares, 4 characters each.
     let line = squeeze(&cabrillo::qso_line(&d, "VK2YI", &q[1]));
     assert!(line.ends_with("VK2YI QF56 JA1ABC PM95"), "{line}");
+}
+
+/// A contact with a received exchange and a sent one, as most of the new contests have them.
+fn with(mut q: Qso, rcvd_nr: &str, sent_loc: &str, rcvd_loc: &str) -> Qso {
+    q.rcvd_nr = rcvd_nr.into();
+    q.sent_locator = sent_loc.into();
+    q.rcvd_locator = rcvd_loc.into();
+    q
+}
+
+#[test]
+fn cqww_rtty_scores_zones_countries_and_states() {
+    let d = def("cqww-rtty");
+    let s = setup("cqww-rtty", "VK3AAA", "30");
+    let q = [
+        qso(1, 1, "JA1ABC", "20m", "RY", "30", "25"),    // another continent: 3
+        qso(2, 2, "ZL1ABC", "20m", "RY", "30", "32"),    // same continent: 2
+        qso(3, 3, "VK2XYZ", "20m", "RY", "30", "30"),    // own country: 1
+        qso(4, 4, "W1AW", "20m", "RY", "30", "05 MA"),   // 3, and Massachusetts
+        qso(5, 5, "K1ABC", "40m", "RY", "30", "05"),     // a W station without its state
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [3.0, 2.0, 1.0, 3.0, 3.0]);
+    assert!(e.results[3].mult.contains("Zone 5") && e.results[3].mult.contains("MA"), "{}", e.results[3].mult);
+    assert!(e.results[4].warning.as_deref().is_some_and(|w| w.contains("state")));
+    assert!(e.results[0].warning.is_none());
+    // 20 m: zones 25, 32, 30, 5; Japan, NZ, Australia, USA; MA. 40 m: zone 5, USA.
+    assert_eq!(e.score.groups[0].mults, 11);
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &q[3]));
+    assert!(line.ends_with("VK3AAA 59 30 DX W1AW 59 05 MA"), "{line}");
+}
+
+#[test]
+fn cqwpx_rtty_doubles_the_low_bands() {
+    let d = def("cqwpx-rtty");
+    let s = setup("cqwpx-rtty", "VK3AAA", "");
+    let q = [qso(1, 1, "JA1ABC", "20m", "RY", "", ""), qso(2, 2, "JA1ABC", "40m", "RY", "", ""), qso(3, 3, "ZL1ABC", "80m", "RY", "", "")];
+    let e = run(&d, &s, &[with(q[0].clone(), "1", "", ""), with(q[1].clone(), "2", "", ""), with(q[2].clone(), "3", "", "")]);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [3.0, 6.0, 4.0]);
+    // JA1 once, ZL1: two prefixes.
+    assert_eq!(e.score.total, 13.0 * 2.0);
+}
+
+#[test]
+fn rtty_roundup_counts_states_and_countries_once() {
+    let d = def("arrl-rtty");
+    let s = setup("arrl-rtty", "VK3AAA", "");
+    let q = [
+        with(qso(1, 1, "W1AW", "20m", "RY", "", "CT"), "", "", ""),
+        with(qso(2, 2, "W1AW", "40m", "RY", "", "CT"), "", "", ""), // CT again on another band: no new multiplier
+        with(qso(3, 3, "VE3ABC", "20m", "RY", "", "ON"), "", "", ""),
+        with(qso(4, 4, "JA1ABC", "20m", "RY", "", ""), "12", "", ""),
+        with(qso(5, 5, "KH6ABC", "20m", "RY", "", ""), "7", "", ""),  // Hawaii is a country here
+        with(qso(6, 6, "K1ABC", "20m", "RY", "", ""), "", "", ""),     // a W station that sent no state
+        with(qso(7, 7, "VK2XYZ", "20m", "RY", "", ""), "", "", ""),    // a DX station that sent no serial
+    ];
+    let e = run(&d, &s, &q);
+    assert!(e.results.iter().all(|r| r.invalid.is_none()), "anyone works anyone");
+    assert!(e.results[0].new_mult && !e.results[1].new_mult);
+    assert!(e.results[5].warning.as_deref().is_some_and(|w| w.contains("state or province")));
+    assert!(e.results[6].warning.as_deref().is_some_and(|w| w.contains("serial")));
+    // CT, ON, Japan, Hawaii and Australia; not the US or Canada.
+    assert_eq!(e.score.groups[0].mults, 5);
+    assert_eq!(e.score.total, 7.0 * 5.0);
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &q[3]));
+    assert!(line.ends_with("JA1ABC 59 12"), "{line}");
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &q[0]));
+    assert!(line.ends_with("W1AW 59 CT"), "{line}");
+}
+
+#[test]
+fn arrl_digital_and_stew_perry_score_steps_of_distance() {
+    let km = |a: &str, b: &str| crate::geo::distance_km(a, b).unwrap();
+    let d = def("arrl-digi");
+    let s = setup("arrl-digi", "VK3AAA", "");
+    let q = [
+        with(qso(1, 1, "VK2ABC", "20m", "DG", "", ""), "", "QF22le", "QF56"),
+        with(qso(2, 2, "W1AW", "20m", "DG", "", ""), "", "QF22le", "FN31"),
+        with(qso(3, 3, "VK3ABC", "40m", "DG", "", ""), "", "QF22le", "QF22"), // the same square: still 2
+    ];
+    let e = run(&d, &s, &q);
+    let up = |k: f64| 1.0 + (k / 500.0).ceil().max(1.0);
+    assert_eq!(e.results[0].points, up(km("QF22", "QF56")));
+    assert_eq!(e.results[1].points, up(km("QF22", "FN31")));
+    assert_eq!(e.results[2].points, 2.0);
+    assert_eq!(e.score.total, e.results.iter().map(|r| r.points).sum::<f64>());
+
+    let d = def("stew-perry");
+    let mut s = setup("stew-perry", "VK3AAA", "");
+    let q = [with(qso(1, 1, "W1AW", "160m", "CW", "", ""), "", "QF22", "FN31")];
+    let down = 1.0 + (km("QF22", "FN31") / 500.0).floor();
+    assert_eq!(run(&d, &s, &q).results[0].points, down);
+    s.categories.insert("CATEGORY-POWER".into(), "LOW".into());
+    assert_eq!(run(&d, &s, &q).score.total, (down * 1.5).ceil());
+}
+
+#[test]
+fn arrl_160_scores_w_ve_and_dx() {
+    let d = def("arrl-160");
+    let w = setup("arrl-160", "W1AW", "CT");
+    let q = [
+        qso(1, 1, "K1ABC", "160m", "CW", "CT", "EMA"),   // W to W: 2
+        qso(2, 2, "VE3ABC", "160m", "CW", "CT", "ONS"),  // 2
+        qso(3, 3, "VK2ABC", "160m", "CW", "CT", ""),     // DX: 5, and Australia
+        qso(4, 4, "KH6ABC", "160m", "CW", "CT", "PAC"),  // Hawaii is a W/VE station here: 2
+    ];
+    let e = run(&d, &w, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [2.0, 2.0, 5.0, 2.0]);
+    // EMA, ONS, PAC and Australia.
+    assert_eq!(e.score.groups[0].mults, 4);
+    let vk = setup("arrl-160", "VK3AAA", "");
+    let e = run(&d, &vk, &[qso(1, 1, "W1AW", "160m", "CW", "", "CT"), qso(2, 2, "ZL1ABC", "160m", "CW", "", "")]);
+    assert_eq!(e.results[0].points, 5.0);
+    assert!(e.results[1].invalid.is_some(), "two DX stations can't work each other");
+    // A DX station counts sections only.
+    assert_eq!(e.score.groups[0].mults, 1);
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &qso(1, 1, "W1AW", "160m", "CW", "", "CT")));
+    assert!(line.ends_with("VK3AAA 59 W1AW 59 CT"), "{line}");
+}
+
+#[test]
+fn rdxc_scores_russian_stations_ten_and_counts_oblasts() {
+    let d = def("rdxc");
+    let s = setup("rdxc", "VK3AAA", "");
+    let q = [
+        with(qso(1, 1, "UA9ABC", "20m", "CW", "", "NS"), "", "", ""), // Russia: 10, NS and Asiatic Russia
+        with(qso(2, 2, "UA9ABC", "20m", "PH", "", "NS"), "", "", ""), // the other mode: not a dupe, no new multiplier
+        with(qso(3, 3, "JA1ABC", "20m", "CW", "", ""), "5", "", ""),   // another continent: 5
+        with(qso(4, 4, "ZL1ABC", "20m", "CW", "", ""), "9", "", ""),   // same continent: 3
+        with(qso(5, 5, "UA9XYZ", "40m", "CW", "", "XX"), "", "", ""), // not an oblast
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [10.0, 10.0, 5.0, 3.0, 10.0]);
+    assert!(!e.results[1].dupe && !e.results[1].new_mult);
+    assert!(e.results[0].mult.contains("NS"), "{}", e.results[0].mult);
+    assert!(e.results[4].warning.as_deref().is_some_and(|w| w.contains("oblast")));
+    // A Russian station's own contacts.
+    let ru = setup("rdxc", "UA9AAA", "NS");
+    let e = run(&d, &ru, &[with(qso(1, 1, "UA9ABC", "20m", "CW", "NS", "OM"), "", "", ""), with(qso(2, 2, "DL1ABC", "20m", "CW", "NS", ""), "3", "", "")]);
+    assert_eq!(e.results.iter().map(|r| r.points).collect::<Vec<_>>(), [2.0, 5.0]);
+}
+
+#[test]
+fn apsprint_needs_an_asia_pacific_station() {
+    let d = def("apsprint");
+    let dl = setup("apsprint", "DL1AAA", "");
+    let e = run(
+        &d,
+        &dl,
+        &[
+            with(qso(1, 1, "JA1ABC", "20m", "CW", "", ""), "1", "", ""),
+            with(qso(2, 2, "G3ABC", "20m", "CW", "", ""), "2", "", ""),
+            with(qso(3, 3, "UA0ABC", "20m", "CW", "", ""), "3", "", ""), // UA0 is Asia-Pacific
+            with(qso(4, 4, "R9ABC", "20m", "CW", "", ""), "4", "", ""),  // UA9 isn't
+        ],
+    );
+    assert!(e.results[0].invalid.is_none() && e.results[2].invalid.is_none());
+    assert!(e.results[1].invalid.is_some() && e.results[3].invalid.is_some());
+    let vk = setup("apsprint", "VK3AAA", "");
+    let e = run(&d, &vk, &[with(qso(1, 1, "G3ABC", "20m", "CW", "", ""), "1", "", ""), with(qso(2, 2, "G4XYZ", "40m", "CW", "", ""), "2", "", "")]);
+    assert!(e.results.iter().all(|r| r.invalid.is_none()), "an Asia-Pacific station works anyone");
+    // Two contacts times two prefixes.
+    assert_eq!(e.score.total, 4.0);
+}
+
+#[test]
+fn ross_hull_takes_the_best_seven_days() {
+    let d = def("wia-rosshull");
+    let s = setup("wia-rosshull", "VK3AAA", "");
+    // 1 point per 100 km or part of it (so 50 km is 1, 150 km is 2), times 3 on 2 m.
+    let km = crate::geo::distance_km("QF22le", "QF22pe").unwrap();
+    let per = (1.0 + (km / 100.0).floor()) * 3.0;
+    let mut q = Vec::new();
+    for day in 0..9 {
+        // One contact a day for nine days, and on the first day a second one in another mode.
+        q.push(with(qso(day * 10, day * 1440, "VK3ABC", "2m", "PH", "", ""), "1", "QF22le", "QF22pe"));
+    }
+    q.push(with(qso(99, 5, "VK3ABC", "2m", "CW", "", ""), "2", "QF22le", "QF22pe"));
+    q.push(with(qso(98, 6, "VK3ABC", "2m", "PH", "", ""), "3", "QF22le", "QF22pe")); // same band, mode and day: a dupe
+    let e = run(&d, &s, &q);
+    assert!(e.results[10].dupe && !e.results[9].dupe);
+    assert_eq!(e.results[0].points, per);
+    // The first day has two contacts; the best seven days are it and six more.
+    assert_eq!(e.score.total, (per * 8.0).ceil());
+}
+
+#[test]
+fn commonwealth_scores_continents_and_call_area_bonuses() {
+    let d = def("rsgb-commonwealth");
+    let s = setup("rsgb-commonwealth", "VK3AAA", "");
+    let c = |id, call: &str, x: &str| with(qso(id, id, call, "20m", "CW", "", x), &id.to_string(), "", "");
+    let q = [
+        c(1, "VK2ABC", ""),  // own continent 5, and the first with VK2: +20
+        c(2, "VK2XYZ", ""),  // second: +20
+        c(3, "VK2QQQ", ""),  // third: +20
+        c(4, "VK2RRR", ""),  // fourth: no bonus
+        c(5, "VK3ABC", ""),  // own call area: nothing
+        c(6, "G3ABC", ""),   // another continent 10, +20
+        c(7, "VE3ABC", ""),  // 10, +20
+        c(8, "JA1ABC", ""),  // not in the Commonwealth
+        c(9, "ZL1ABC", "HQ"),   // an HQ station: a call area of its own, 5 + 20
+        c(10, "VK3HQ", "HQ"),   // an HQ station in your own call area still scores
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [25.0, 25.0, 25.0, 5.0, 0.0, 30.0, 30.0, 0.0, 25.0, 25.0]);
+    assert!(e.results[7].invalid.is_some());
+    assert!(e.results[0].new_mult && !e.results[1].new_mult);
+    assert_eq!(e.score.total, points.iter().sum::<f64>());
+    // Between the UK's call areas: nothing, unless it's an HQ station.
+    let g = setup("rsgb-commonwealth", "G3AAA", "");
+    let e = run(&d, &g, &[c(1, "GM3ABC", ""), c(2, "GM4HQ", "HQ")]);
+    assert_eq!(e.results.iter().map(|r| r.points).collect::<Vec<_>>(), [0.0, 25.0]);
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &q[8]));
+    assert!(line.ends_with("VK3AAA 59 9 -- ZL1ABC 59 9 HQ"), "{line}");
+}
+
+#[test]
+fn wag_counts_districts_and_scores_german_stations() {
+    let d = def("wag");
+    let vk = setup("wag", "VK3AAA", "");
+    let q = [
+        qso(1, 1, "DL1ABC", "20m", "CW", "", "H08"),
+        qso(2, 2, "DL2ABC", "20m", "CW", "", "H12"), // district H again: no new multiplier
+        qso(3, 3, "DL3ABC", "20m", "PH", "", "H12"), // the other mode: H again, new
+        qso(4, 4, "DL4ABC", "20m", "CW", "", "NM"),  // a non-member: no multiplier
+        with(qso(5, 5, "JA1ABC", "20m", "CW", "", ""), "5", "", ""), // two non-German stations
+    ];
+    let e = run(&d, &vk, &q);
+    assert_eq!(e.results.iter().take(4).map(|r| r.points).collect::<Vec<_>>(), [3.0, 3.0, 3.0, 3.0]);
+    assert!(e.results[4].invalid.is_some());
+    assert!(e.results[0].new_mult && !e.results[1].new_mult && e.results[2].new_mult && !e.results[3].new_mult);
+    assert_eq!(e.score.groups[0].mults, 2);
+    let dl = setup("wag", "DL1AAA", "H08");
+    let e = run(&d, &dl, &[qso(1, 1, "DL2ABC", "20m", "CW", "H08", "C10"), with(qso(2, 2, "F5ABC", "20m", "CW", "H08", ""), "1", "", ""), with(qso(3, 3, "JA1ABC", "20m", "CW", "H08", ""), "1", "", "")]);
+    assert_eq!(e.results.iter().map(|r| r.points).collect::<Vec<_>>(), [1.0, 3.0, 5.0]);
+    // Germany, France and Japan.
+    assert_eq!(e.score.groups[0].mults, 3);
+}
+
+#[test]
+fn sp_dx_scores_poland_and_provinces() {
+    let d = def("spdx");
+    let vk = setup("spdx", "VK3AAA", "");
+    let e = run(&d, &vk, &[qso(1, 1, "SP1ABC", "20m", "CW", "", "B"), qso(2, 2, "SQ9ABC", "20m", "PH", "", "B"), with(qso(3, 3, "JA1ABC", "20m", "CW", "", ""), "1", "", "")]);
+    assert_eq!(e.results[0].points, 3.0);
+    assert!(!e.results[1].dupe && !e.results[1].new_mult, "province B once per band, whatever the mode");
+    assert!(e.results[2].invalid.is_some());
+    let sp = setup("spdx", "SP1AAA", "B");
+    let e = run(&d, &sp, &[with(qso(1, 1, "G3ABC", "20m", "CW", "B", ""), "1", "", ""), with(qso(2, 2, "JA1ABC", "20m", "CW", "B", ""), "1", "", ""), qso(3, 3, "SP2ABC", "20m", "CW", "B", "C")]);
+    assert_eq!(e.results[0].points, 1.0);
+    assert_eq!(e.results[1].points, 3.0);
+    assert!(e.results[2].invalid.is_some(), "Polish stations don't score each other");
+}
+
+#[test]
+fn king_of_spain_scores_by_home_and_away() {
+    let d = def("ea-majestad-cw");
+    let vk = setup("ea-majestad-cw", "VK3AAA", "");
+    let e = run(&d, &vk, &[qso(1, 1, "EA3ABC", "20m", "CW", "", "B"), with(qso(2, 2, "G3ABC", "20m", "CW", "", ""), "1", "", ""), qso(3, 3, "EF0F", "20m", "CW", "", "SMR")]);
+    assert_eq!(e.results.iter().map(|r| r.points).collect::<Vec<_>>(), [3.0, 1.0, 3.0]);
+    // B, SMR, Spain and England.
+    assert_eq!(e.score.groups[0].mults, 4);
+    let ea = setup("ea-majestad-cw", "EA4AAA", "M");
+    let e = run(&d, &ea, &[qso(1, 1, "EA3ABC", "20m", "CW", "M", "B"), with(qso(2, 2, "G3ABC", "20m", "CW", "M", ""), "1", "", "")]);
+    assert_eq!(e.results.iter().map(|r| r.points).collect::<Vec<_>>(), [2.0, 1.0]);
+    assert!(run(&d, &vk, &[qso(1, 1, "EA3ABC", "20m", "CW", "", "XQ")]).results[0].warning.is_some());
+}
+
+#[test]
+fn uba_scores_belgium_the_eu_and_the_rest() {
+    let d = def("uba-dx-cw");
+    let vk = setup("uba-dx-cw", "VK3AAA", "");
+    let q = [
+        with(qso(1, 1, "ON4ABC", "20m", "CW", "", "ACC"), "12", "", ""), // Belgium: 10; ACC and ON4
+        with(qso(2, 2, "F5ABC", "20m", "CW", "", ""), "3", "", ""),       // EU: 3, and France
+        with(qso(3, 3, "JA1ABC", "20m", "CW", "", ""), "4", "", ""),      // the rest: 1
+        with(qso(4, 4, "R9ABC", "20m", "CW", "", ""), "5", "", ""),       // Russia: nothing
+        with(qso(5, 5, "EW1ABC", "20m", "CW", "", ""), "6", "", ""),      // Belarus: nothing
+        with(qso(6, 6, "OO6ABC", "20m", "CW", "", "XXX"), "7", "", ""),   // a non-member: 10, the prefix but not XXX
+    ];
+    let e = run(&d, &vk, &q);
+    assert_eq!(e.results.iter().map(|r| r.points).collect::<Vec<_>>(), [10.0, 3.0, 1.0, 0.0, 0.0, 10.0]);
+    // ACC, ON4, France, OO6.
+    assert_eq!(e.score.groups[0].mults, 4);
+    let on = setup("uba-dx-cw", "ON4AAA", "ACC");
+    let e = run(&d, &on, &[with(qso(1, 1, "ON5ABC", "20m", "CW", "ACC", "LGE"), "1", "", ""), with(qso(2, 2, "F5ABC", "20m", "CW", "ACC", ""), "1", "", ""), with(qso(3, 3, "JA1ABC", "20m", "CW", "ACC", ""), "1", "", "")]);
+    assert_eq!(e.results.iter().map(|r| r.points).collect::<Vec<_>>(), [1.0, 2.0, 3.0]);
+    // A Belgian station sends its serial number as well as its section.
+    let mut sent = with(qso(1, 1, "F5ABC", "20m", "CW", "ACC", ""), "9", "", "");
+    sent.sent_nr = "17".into();
+    let line = squeeze(&cabrillo::qso_line(&d, "ON4AAA", &sent));
+    assert!(line.contains("ON4AAA 59 17 ACC F5ABC 59 9"), "{line}");
+}
+
+#[test]
+fn pacc_counts_provinces_and_call_areas() {
+    let d = def("pacc");
+    let vk = setup("pacc", "VK3AAA", "");
+    let e = run(&d, &vk, &[qso(1, 1, "PA3ABC", "20m", "CW", "", "NH"), qso(2, 2, "PA3ABC", "20m", "PH", "", "NH"), with(qso(3, 3, "JA1ABC", "20m", "CW", "", ""), "1", "", "")]);
+    assert_eq!(e.results[0].points, 1.0);
+    assert!(!e.results[1].dupe && e.results[1].new_mult, "NH again in the other mode");
+    assert!(e.results[2].invalid.is_some());
+    let pa = setup("pacc", "PA3AAA", "NH");
+    let e = run(
+        &d,
+        &pa,
+        &[
+            with(qso(1, 1, "K1ABC", "20m", "CW", "NH", ""), "1", "", ""),
+            with(qso(2, 2, "W2ABC", "20m", "CW", "NH", ""), "1", "", ""),
+            with(qso(3, 3, "K1XYZ", "20m", "CW", "NH", ""), "1", "", ""),
+            with(qso(4, 4, "G3ABC", "20m", "CW", "NH", ""), "1", "", ""),
+            qso(5, 5, "PA2ABC", "20m", "CW", "NH", "ZH"),
+        ],
+    );
+    assert!(e.results[0].mult.contains("United States 1") && e.results[1].mult.contains("United States 2"), "{}", e.results[1].mult);
+    assert!(!e.results[2].new_mult);
+    // W1, W2, England and the Netherlands.
+    assert_eq!(e.score.groups[0].mults, 4);
 }

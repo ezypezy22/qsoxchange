@@ -1,0 +1,110 @@
+# UBA DX Contest, SSB: last weekend of January
+# https://www.uba.be/en/hf/contest-rules/uba-dx-contest
+#
+# 1300 UTC Saturday to 1300 UTC Sunday (24 hours), on 80 to 10 m.
+# Anyone works anyone, once per band. Exchange: Belgian stations send RST, a serial number from 001 and their UBA
+# section (59 001 ACC; XXX for a non-member); everyone else RST and a serial number. Points: outside Belgium, 10 for a
+# Belgian station, 3 for a European Union country, 1 for the rest; in Belgium, 1 for another Belgian station, 2 for a
+# European Union country, 3 for the rest. Russia and Belarus score nothing. Multipliers, each once per band: the UBA
+# sections (not XXX) for everyone; the DXCC countries for Belgian stations; for everyone else the Belgian prefixes (ON4,
+# OO6 ...) and the European Union countries. The bonus for stations outside Belgium (their share of contacts with
+# Belgium, as a percentage of their Belgian points) is worked out by the log checkers, so it isn't counted here.
+id = "uba-dx-ssb"
+name = "UBA DX (SSB)"
+region = "Europe"
+cabrillo_name = "UBA-DX-SSB"
+aliases = ["UBADX-SSB"]
+rules_url = "https://www.uba.be/en/hf/contest-rules/uba-dx-contest"
+duration_minutes = 1440
+default_start_utc = "13:00"
+bands = ["80m", "40m", "20m", "15m", "10m"]
+modes = ["PH"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your UBA section (Belgian stations only)"
+number_rules = "home"
+trade = "any"
+
+[home]
+dxcc = [209]
+label = "UBA section"
+home_sends_serial = true
+not_mult = ["XXX"]
+codes = [
+  "AAA", "ACC", "ALT", "ARA", "ARC", "ATH", "ATO", "BDX", "BLW", "BRC", "BSE", "BTS", "BXE", "CDZ", "CLR", "CPN",
+  "CRD", "DNZ", "DRC", "DST", "EKO", "ERA", "GBN", "GBX", "GDV", "GNT", "GTM", "HAC", "HCC", "HOB", "HRT", "IPR",
+  "KSD", "KTK", "LGE", "LIR", "LLV", "LUS", "LVN", "MCL", "MLB", "MNS", "MTT", "MWV", "NBT", "NLB", "NMR", "NNV",
+  "NOK", "NOL", "OBR", "ODE", "ONZ", "ORA", "OSA", "OSB", "OST", "PHI", "RAC", "RAF", "RAM", "RAT", "RBO", "RCA",
+  "RCN", "REM", "RST", "RSX", "SNW", "TLS", "TOR", "TRA", "TRC", "TWS", "UBA", "VHF", "WLD", "WRA", "WRC", "WTO",
+  "XXX", "ZLB", "ZLZ", "ZTM",
+]
+
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+# Russia (European, Asiatic, Kaliningrad, Franz Josef Land) and Belarus.
+no_score_dxcc = [54, 15, 126, 61, 27]
+
+[scoring.points]
+kind = "home_away"
+home_home = 1
+home_away = 3
+away_home = 10
+away_away = 1
+# The European Union's DXCC entities.
+group_dxcc = [215, 497, 257, 272, 256, 149, 230, 281, 21, 29, 245, 52, 227, 79, 84, 453, 63, 239, 248, 225, 254, 146, 212, 206, 224, 5, 167, 503, 504, 221, 263, 499, 284, 269, 236, 45, 40, 180, 214, 145, 275]
+home_group = 2
+away_group = 3
+
+[multiplier]
+kind = "home_area"
+per = ["band"]
+
+[[multipliers]]
+kind = "country"
+per = ["band"]
+when_home = true
+
+[[multipliers]]
+kind = "prefix"
+per = ["band"]
+only = ["ON", "OO", "OP", "OQ", "OR", "OS", "OT"]
+when_home = false
+
+[[multipliers]]
+kind = "country"
+per = ["band"]
+when_home = false
+only_dxcc = [215, 497, 257, 272, 256, 149, 230, 281, 21, 29, 245, 52, 227, 79, 84, 453, 63, 239, 248, 225, 254, 146, 212, 206, 224, 5, 167, 503, 504, 221, 263, 499, 284, 269, 236, 45, 40, 180, 214, 145, 275]
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH over 100 W, LOW 100 W, QRP: SSB 10 W, CW 5 W)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["SSB"]
+default = "SSB"
+
+[[categories]]
+key = "CATEGORY-TIME"
+label = "Time (Belgian stations)"
+options = ["", "6-HOURS", "12-HOURS", "24-HOURS"]
+default = ""

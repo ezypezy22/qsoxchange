@@ -193,3 +193,15 @@ test("WIA: Grid Square counts HF together, and Islands of Australia only the lis
   const it = tally(islands, [qso("VK4AA", { iota: "OC-137" }), qso("ZL1AA", { iota: "OC-036" }), qso("KC4AAA", { iota: "AN-016" }), qso("VK0XX", { iota: "AN-016" })], { mode: "all", sources: [] });
   assert.deepEqual([...it.keys()].sort(), ["AN-016", "OC-137"], "AN-016 only from a VK, AX or VI call");
 });
+
+test("WIA: an eQSL counts only from an Authenticity Guaranteed station", () => {
+  const wia = award("wiadxcc");
+  const dxcc = award("dxcc");
+  const contacts = [qso("JA1AA", { dxcc: 339, confirmed: ["eqsl"], eqslAg: true }), qso("W1AW", { dxcc: 291, confirmed: ["eqsl"] })];
+  const t = tally(wia, contacts, { mode: "all", sources: wia.sources });
+  assert.equal(t.get("339")!.any, 2);
+  assert.equal(t.get("291")!.any, 1, "not AG: worked only");
+  assert.deepEqual(claims(wia, t, wia.sources).map((c) => [c.unit.id, c.by]), [["339", ["eqsl"]]]);
+  // ARRL's DXCC doesn't take eQSL at all.
+  assert.equal(tally(dxcc, contacts, { mode: "all", sources: dxcc.sources }).get("339")!.any, 1);
+});

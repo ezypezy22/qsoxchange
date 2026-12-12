@@ -1,0 +1,77 @@
+# S.M. El Rey de España (King of Spain) Contest, CW
+# https://concursos.ure.es/en/s-m-el-rey-de-espana-cw/bases/
+#
+# Third full weekend of May, 1200 UTC Saturday to 1159 UTC Sunday (24 hours). CW on 160 to 10 m; anyone works anyone, once per band.
+# Exchange: Spanish stations (EA, EA6, EA8, EA9) send RST and their province (52 of them; EF0F, the King's station,
+# sends SMR); everyone else RST and a serial number from 001. A Spanish station scores 2 for another Spanish station and
+# 1 for DX; a DX station 3 for a Spanish station and 1 for DX. Multipliers, per band, for everyone: the EADX-100
+# entities (counted here as DXCC entities, which they follow closely), the Spanish provinces and SMR.
+id = "ea-majestad-cw"
+name = "King of Spain (CW)"
+region = "Europe"
+cabrillo_name = "EA-MAJESTAD-CW"
+aliases = ["SMREY-CW", "KING-OF-SPAIN-CW"]
+rules_url = "https://concursos.ure.es/en/s-m-el-rey-de-espana-cw/bases/"
+duration_minutes = 1440
+default_start_utc = "12:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["CW"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your province (Spanish stations only)"
+number_rules = "home"
+trade = "any"
+
+[home]
+dxcc = [281, 21, 29, 32]
+label = "Province"
+codes = [
+  "AV", "BU", "C", "LE", "LO", "LU", "O", "OU", "P", "PO", "S", "SA", "SG", "SO", "VA", "ZA",
+  "BI", "HU", "NA", "SS", "TE", "VI", "Z", "B", "GI", "L", "T", "BA", "CC", "CR", "CU", "GU", "M", "TO",
+  "A", "AB", "CS", "MU", "V", "IB", "AL", "CA", "CO", "GR", "H", "J", "MA", "SE", "GC", "TF", "CE", "ML", "SMR",
+]
+
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "home_away"
+home_home = 2
+home_away = 1
+away_home = 3
+away_away = 1
+
+[multiplier]
+kind = "home_area"
+per = ["band"]
+
+[[multipliers]]
+kind = "country"
+per = ["band"]
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "160M", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH, LOW 100 W, QRP 5 W)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-OVERLAY"
+label = "Overlay (youth: 25 or under)"
+options = ["", "YOUTH"]
+default = ""

@@ -1,0 +1,60 @@
+# Asia-Pacific Sprint
+# https://jsfc.org/apsprint/aprule.txt
+#
+# Three two-hour sprints a year: Spring, 20 and 40 m CW, second Saturday of February, 1100-1300 UTC; Summer, 15 and
+# 20 m SSB, second Saturday of June, 1100-1300 UTC; Fall, 15 and 20 m CW, third Sunday of October, 0000-0200 UTC. Use
+# the bands and mode of the one you're in. Stations in the Asia-Pacific region work anyone; everyone else works only
+# Asia-Pacific stations. Exchange: RST and a serial number from 001. Each station once per band. Score: the contacts
+# times the prefixes (WPX rules, each once in the whole sprint). Single operator, one radio only.
+id = "apsprint"
+name = "Asia-Pacific Sprint"
+region = "Asia"
+cabrillo_name = "AP-SPRINT"
+aliases = ["APSPRINT"]
+rules_url = "https://jsfc.org/apsprint/aprule.txt"
+duration_minutes = 120
+default_start_utc = "11:00"
+bands = ["40m", "20m", "15m"]
+modes = ["CW", "PH"]
+exchange = ["rst", "serial"]
+# The Asia-Pacific region: 3D2 (all), 4W, 1S, 9M2, 9M6/8, 9V, BV, BV9, BY, BS7, C2, DU, FK (all), FW, H4 (all), HL,
+# HS, JA, JD1 (both), KH2, KH9, KH0, P29, T2, T30, T33, T8, UA0 (not UA9), V6, V7, V85, VK (all but VK9X), VR, XU,
+# XV, XX9, YB, YJ and ZL (all but Chatham and Kermadec).
+one_station_in = [
+  "176", "460", "489", "511", "247", "299", "46", "381", "386", "505", "318", "506", "157", "375", "162", "512",
+  "298", "185", "507", "137", "387", "339", "192", "177", "103", "297", "166", "163", "282", "301", "490", "22",
+  "15:0", "173", "168", "345", "150", "147", "189", "303", "171", "38", "321", "312", "293", "152", "327", "158",
+  "170", "16",
+]
+
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+
+[multiplier]
+kind = "prefix"
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["CW", "SSB"]
+default = "CW"

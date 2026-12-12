@@ -1,0 +1,76 @@
+# SP DX Contest
+# https://spdxcontest.pzk.org.pl/2026/rules.php
+#
+# First full weekend of April, 1500 UTC Saturday to 1459 UTC Sunday (24 hours). CW and SSB on 160 to 10 m; a station
+# can be worked once per band in each mode. Only contacts between Polish (3Z, HF, SN, SO, SP, SQ) and non-Polish
+# stations score. Exchange: Polish stations send RST and their province letter (59 B); everyone else RST and a serial
+# number from 001. A non-Polish station scores 3 points a contact with Poland; a Polish station 1 for Europe and 3 for
+# outside Europe. Multipliers, per band whatever the mode: the Polish provinces for stations outside Poland, the DXCC
+# countries (not Poland) for Polish stations.
+id = "spdx"
+name = "SP DX"
+region = "Europe"
+cabrillo_name = "SPDX"
+aliases = ["SP-DX", "SPDXC"]
+rules_url = "https://spdxcontest.pzk.org.pl/2026/rules.php"
+duration_minutes = 1440
+default_start_utc = "15:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["CW", "PH"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your province (Polish stations only)"
+number_rules = "home"
+
+[home]
+dxcc = [269]
+label = "Province"
+codes = ["B", "C", "D", "F", "G", "J", "K", "L", "M", "O", "P", "R", "S", "U", "W", "Z"]
+
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "region"
+same_country = 0
+same_continent = 1
+other_continent = 3
+home_points = 3
+
+[multiplier]
+kind = "home_area"
+per = ["band"]
+when_home = false
+
+[[multipliers]]
+kind = "country"
+per = ["band"]
+exclude_home = true
+when_home = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "160M", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH, LOW 100 W, QRP 5 W)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["MIXED", "CW", "SSB"]
+default = "MIXED"

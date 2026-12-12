@@ -24,6 +24,12 @@ fn base_prefix(call: &str) -> String {
     }
 }
 
+/// The call area: the digit of the call's WPX prefix, 0 for UA0ABC (or for a portable call, of where it's
+/// operating). None if the prefix has no digit.
+pub fn area_digit(call: &str) -> Option<char> {
+    wpx_prefix(call).chars().last().filter(|c| c.is_ascii_digit())
+}
+
 /// CQ WPX style prefix: VK4ABC -> VK4, VK2/VK4ABC -> VK2, VK4ABC/3 -> VK3, VK4ABC/P -> VK4.
 pub fn wpx_prefix(call: &str) -> String {
     let call = normalize(call);

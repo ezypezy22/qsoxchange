@@ -15,6 +15,8 @@ export const sentHint: Record<string, string> = {
   iota: "Your IOTA ref, or empty",
   yudx: "Your county (YU/YT stations only)",
   pota: "AU-1961, VKFF-0195",
+  cq_ww_rtty: "CQ zone, and state if W/VE (05 MA)",
+  home: "Your code (home stations only)",
 };
 
 /** Park references in their usual form, as they're logged: "vkff0195, au1961" gives ["VKFF-0195", "AU-1961"].
@@ -82,6 +84,14 @@ export function sentNumberProblem(contest: ContestDef, value: string): string | 
       if (parks.filter(isWwff).length > 1) return "WWFF activates one reference at a time: keep one VKFF (or other WWFF) reference.";
       return null;
     }
+    case "cq_ww_rtty":
+      // The zone, and in the 48 states or Canada the state or province after it.
+      return /^\d{1,2}( [A-Z]{2,3})?$/.test(v) && Number(v.split(" ")[0]) >= 1 && Number(v.split(" ")[0]) <= 40
+        ? null
+        : "Enter your CQ zone (1 to 40), and your state or province after it if you're in the 48 states or Canada, like 05 MA.";
+    case "home":
+      // Stations outside the home countries send a serial number (or nothing), which is added for them: nothing to enter.
+      return v === "" || /^[A-Z0-9]{1,4}$/.test(v) ? null : `Enter your ${label} if you're in the contest's home country, otherwise leave it empty.`;
     case "field_day":
       return /^\d{1,2}[A-G] [A-Z]{2,3}$/.test(v) ? null : "Enter your class and section, like 3A CT.";
     case "cwt":

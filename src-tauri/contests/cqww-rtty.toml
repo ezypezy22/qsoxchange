@@ -1,0 +1,90 @@
+# CQ World Wide RTTY DX Contest
+# https://www.cqwwrtty.com/rules.htm
+#
+# Last full weekend of September, 0000 UTC Saturday to 2359 UTC Sunday (48 hours). RTTY only (45.45 baud), on 80 to
+# 10 m. Exchange: RST and your CQ zone; stations in the 48 states and Canada add their state or province ("599 05 MA").
+# A contact scores 1 point with your own country, 2 with another country on your continent and 3 with another continent.
+# Multipliers, each once per band: CQ zones, countries (DXCC and WAE), and the 48 states, DC and the 14 Canadian areas.
+# Alaska and Hawaii count as countries only.
+id = "cqww-rtty"
+name = "CQ WW RTTY DX"
+region = "Worldwide"
+cabrillo_name = "CQ-WW-RTTY"
+rules_url = "https://www.cqwwrtty.com/rules.htm"
+duration_minutes = 2880
+default_start_utc = "00:00"
+bands = ["80m", "40m", "20m", "15m", "10m"]
+modes = ["RY"]
+exchange = ["rst", "number"]
+number_label = "CQ zone (and state or province from W/VE)"
+number_rules = "cq_ww_rtty"
+trade = "any"
+
+# Each station once per band.
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "region"
+same_country = 1
+same_continent = 2
+other_continent = 3
+
+[multiplier]
+kind = "cq_zone"
+per = ["band"]
+
+[[multipliers]]
+kind = "country"
+per = ["band"]
+wae = true
+
+[[multipliers]]
+kind = "state"
+per = ["band"]
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assistance (spotting networks)"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band"
+options = ["ALL", "80M", "40M", "20M", "15M", "10M"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH 1500 W, LOW 100 W, QRP 5 W)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Transmitters"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["RTTY"]
+default = "RTTY"
+
+[[categories]]
+key = "CATEGORY-OVERLAY"
+label = "Overlay"
+options = ["", "CLASSIC", "ROOKIE", "YOUTH"]
+default = ""

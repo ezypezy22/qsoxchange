@@ -7,23 +7,20 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
-## Unreleased
+## [26.12.28] - 2026-12-12
 
 ### Added
 
-- **Chat: who's online, with their status.** A column beside the messages lists who's online, each with a dot: green online, amber away, red busy. Click the "N online" count to show or hide it (it shows by itself in the chat's own window). Choose your own status beside it; you go Away by yourself after ten minutes away from QSOXchange, and back on your return.
-- **Chat: private messages.** Click someone in the list for a private conversation, in its own ✉ tab: only the two of you see it, and the server doesn't keep it on disk.
-- **Chat: rooms of your own.** **+ Room** makes a room, open to everyone or locked to the stations you invite. Its owner can lock and unlock it, invite and remove members, and delete it; a member can leave. These need the chat server's update too (the QSOXchange server will have it); with an older server the chat works as before.
-- **WIA awards.** Awards has the Wireless Institute of Australia's awards, under their own heading: **WIA DXCC** (Open, Phone, CW and Data; 100, every 25 to 325, then the Honour Roll and Excellence), **WIA Oceania** (Oceania's DXCC entities: 25 to 60), **Worked All VK Call Areas** on HF and on VHF (each call area's own number of contacts, on enough bands or from enough areas, with the stricter rules for a station in Australia; the column shows how far each area is, as 7/10), **Worked All States (VHF)** (VK1 to VK8 on 6 m and up), **Islands of Australia** (the WIA's 56 IOTA groups: 20 to 56), **WIA Grid Square** (100 on HF, 50 on 6 m, 30 on 2 m, 25 on 70 cm, 10 on 23 cm, 5 from 13 cm up), **VHF Century Club** (100 stations on 6 m and up), **Fifty on 50** (50 countries on 6 m) and the **WIA Antarctic** award (10 Antarctic stations), each with its rules link. They count LoTW and QSL cards, as the WIA's online awards system checks them.
-- **Esri maps.** The world map can show **Esri imagery** (satellite and aerial photos) or **Esri streets** behind the spots, with the greyline over them. They're fetched from Esri, so they need the internet.
-
-### Changed
-
-- **Night is now Greyline** on the world map.
+- **More contests.** CQ WW RTTY, CQ WPX RTTY, ARRL RTTY Roundup, ARRL International Digital, ARRL 160-Meter, Russian DX Contest, Stew Perry Topband Distance Challenge, RSGB Commonwealth (BERU), Asia-Pacific Sprint, WIA Ross Hull Memorial, WAG, SP DX, UBA DX (CW and SSB), PACC and King of Spain (CW and SSB), and WW Digi DX (CQ WW DIGI), each from its sponsor's current rules. Where a rule needs the other station's log (Stew Perry's low-power bonus, UBA's Belgian bonus) or a figure set each year (Commonwealth's latitude factor), the contest file says so.
+- **Custom contests can say more:** a home area whose stations send a state, section, oblast, DOK or province while others send a serial or nothing; distance points in steps; the best N days; call-area bonuses; that one station in each contact must be in a region; points by home, away or a group of countries; and country multipliers limited to a list or counted by call area.
+- **Chat tabs close.** × closes a private conversation (it comes back when the station writes again), deletes your own room, leaves a locked room or hides an open one.
+- **Chat says when its server is older** than private messages, rooms and statuses need.
 
 ### Fixed
 
-- **The Update button stays readable when the mouse is over it**: it went dark, hiding its words.
+- **Awards count DXKeeper's verified confirmations.** A QSL card or LoTW confirmation marked V (verified) counts as confirmed, in a log imported before as well. One log went from 262 confirmed countries to 306.
+- **A contact written twice in an imported file keeps its confirmation**, whichever copy has it. Use **Import confirmations** with the same file to recover these in a log already imported.
+- **The WIA awards count eQSLs from Authenticity Guaranteed stations**, as the WIA's rules accept.
 
 ## [26.12.27] - 2026-12-12
 

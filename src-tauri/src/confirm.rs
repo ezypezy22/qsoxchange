@@ -39,6 +39,13 @@ pub struct MergeSummary {
     pub note: String,
 }
 
+/// A QSL_RCVD, LOTW_QSL_RCVD or EQSL_QSL_RCVD status as it's kept: upper case, with ADIF's import-only "V"
+/// (verified: confirmed, and checked for award credit), which DXKeeper writes, as the "Y" it is.
+pub fn received(status: &str) -> String {
+    let s = status.trim().to_ascii_uppercase();
+    if s == "V" { "Y".into() } else { s }
+}
+
 /// Whether a contact is confirmed by LoTW, a QSL card or QRZ Logbook.
 pub fn confirmed(q: &Qso) -> bool {
     let d = &q.details;
@@ -52,8 +59,8 @@ pub fn qrz_confirmed(q: &Qso) -> bool {
 
 /// Mark confirmed whatever `rec` confirms. Only ever sets a status to
 /// confirmed, never takes one away.
-fn apply(q: &mut Qso, rec: &Record) {
-    let yes = |field: &str| rec.get(field).is_some_and(|v| v.eq_ignore_ascii_case("Y"));
+pub(crate) fn apply(q: &mut Qso, rec: &Record) {
+    let yes = |field: &str| rec.get(field).is_some_and(|v| received(v) == "Y");
     // Club Log has it, so it's been sent there; and LoTW has it if Club Log says so.
     if yes(crate::clublog::ON_CLUBLOG) && !crate::clublog::was_sent(q) {
         crate::clublog::mark_sent(q);
@@ -87,7 +94,7 @@ fn apply(q: &mut Qso, rec: &Record) {
 fn confirms(rec: &Record) -> bool {
     ["QSL_RCVD", "LOTW_QSL_RCVD", "EQSL_QSL_RCVD"]
         .iter()
-        .any(|f| rec.get(*f).is_some_and(|v| v.eq_ignore_ascii_case("Y")))
+        .any(|f| rec.get(*f).is_some_and(|v| received(v) == "Y"))
         || rec.get(QRZ_STATUS).is_some_and(|s| s.eq_ignore_ascii_case("C"))
 }
 

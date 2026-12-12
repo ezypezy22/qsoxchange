@@ -7,7 +7,7 @@ use crate::model::{LogSetup, Qso, QsoDetails};
 use crate::{callsign, geo, modes};
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// One ADIF record: field names in upper case, and their values.
 pub type Record = BTreeMap<String, String>;
@@ -166,11 +166,11 @@ fn to_qso(rec: &Record, def: &ContestDef, setup: &LogSetup) -> Result<Qso, Skip>
             comment: get(rec, "COMMENT"),
             dxcc: rec.get("DXCC").and_then(|d| d.trim().parse().ok()).filter(|&d| d > 0),
             qsl_sent: get(rec, "QSL_SENT").to_ascii_uppercase(),
-            qsl_rcvd: get(rec, "QSL_RCVD").to_ascii_uppercase(),
+            qsl_rcvd: crate::confirm::received(&get(rec, "QSL_RCVD")),
             lotw_sent: get(rec, "LOTW_QSL_SENT").to_ascii_uppercase(),
-            lotw_rcvd: get(rec, "LOTW_QSL_RCVD").to_ascii_uppercase(),
+            lotw_rcvd: crate::confirm::received(&get(rec, "LOTW_QSL_RCVD")),
             eqsl_sent: get(rec, "EQSL_QSL_SENT").to_ascii_uppercase(),
-            eqsl_rcvd: get(rec, "EQSL_QSL_RCVD").to_ascii_uppercase(),
+            eqsl_rcvd: crate::confirm::received(&get(rec, "EQSL_QSL_RCVD")),
             adif,
         },
     })
@@ -181,6 +181,21 @@ fn to_qso(rec: &Record, def: &ContestDef, setup: &LogSetup) -> Result<Qso, Skip>
 fn n1mm_exchange(rec: &Record, def: &ContestDef) -> String {
     match def.number_rules {
         NumberRules::CqZone => get(rec, "CQZ"),
+        // An HQ station's "HQ", wherever the logger kept it.
+        NumberRules::Commonwealth => ["APP_N1MM_EXCHANGE1", "SRX_STRING"].iter().map(|k| get(rec, k)).find(|s| s.trim().eq_ignore_ascii_case("HQ")).unwrap_or_default(),
+        // The zone, and a W/VE station's state or province after it.
+        NumberRules::CqWwRtty => [get(rec, "CQZ"), ["STATE", "VE_PROV"].iter().map(|k| get(rec, k)).find(|s| !s.is_empty()).unwrap_or_default()]
+            .iter()
+            .filter(|p| !p.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" "),
+        // A home station's state, section or oblast, wherever the logger kept it.
+        NumberRules::Home => ["STATE", "VE_PROV", "ARRL_SECT", "APP_N1MM_EXCHANGE1", "SRX_STRING"]
+            .iter()
+            .map(|k| get(rec, k))
+            .find(|s| !s.is_empty() && !s.chars().all(|c| c.is_ascii_digit()))
+            .unwrap_or_default(),
         NumberRules::Sweepstakes => {
             let section = ["ARRL_SECT", "APP_N1MM_SECTION"].iter().map(|k| get(rec, k)).find(|s| !s.is_empty());
             [get(rec, "PRECEDENCE"), get(rec, "CHECK"), section.unwrap_or_default()]
@@ -331,8 +346,10 @@ pub fn select(
     to: Option<DateTime<Utc>>,
 ) -> (Vec<Qso>, ImportSummary) {
     let mut seen: HashSet<_> = existing.iter().map(dupe_key).collect();
+    // The contacts taken from this file, by key: a copy of one further on can still confirm it.
+    let mut taken: HashMap<_, usize> = HashMap::new();
     let mut summary = ImportSummary::default();
-    let mut out = Vec::new();
+    let mut out: Vec<Qso> = Vec::new();
     for rec in records {
         match to_qso(rec, def, setup) {
             Err(Skip::Unreadable) => summary.unreadable += 1,
@@ -341,9 +358,15 @@ pub fn select(
                 summary.out_of_range += 1
             }
             Ok(q) => {
-                if seen.insert(dupe_key(&q)) {
+                let key = dupe_key(&q);
+                if seen.insert(key.clone()) {
+                    taken.insert(key, out.len());
                     out.push(q);
                 } else {
+                    // A logger that wrote a contact twice may have its confirmation on the second copy only.
+                    if let Some(&i) = taken.get(&key) {
+                        crate::confirm::apply(&mut out[i], rec);
+                    }
                     summary.duplicates += 1;
                 }
             }
@@ -424,6 +447,22 @@ mod tests {
         let (again, s) = select(&records, &d, &setup("general"), &qsos[..1], Some(from), None);
         assert_eq!((s.imported, s.duplicates, s.out_of_range), (3, 2, 1));
         assert!(again.iter().all(|q| q.time >= from));
+    }
+
+    /// DXKeeper's "V" (verified) is a confirmation, and a contact written twice keeps the confirmation of
+    /// either copy: here the first is only requested.
+    #[test]
+    fn confirmations_from_verified_and_repeated_contacts() {
+        let file = "<EOH>
+<CALL:5>ZL3AB <QSO_DATE:8>20190130 <TIME_ON:6>020200 <BAND:3>20M <MODE:3>FT8 <LOTW_QSL_RCVD:1>R <EOR>
+<CALL:5>ZL3AB <QSO_DATE:8>20190130 <TIME_ON:6>020200 <BAND:3>20M <MODE:3>FT8 <LOTW_QSL_RCVD:1>Y <EOR>
+<CALL:5>JA1AB <QSO_DATE:8>20190130 <TIME_ON:6>030000 <BAND:3>20M <MODE:2>CW <QSL_RCVD:1>V <LOTW_QSL_RCVD:1>v <EOR>
+";
+        let (qsos, s) = select(&parse(file.as_bytes()), &def("general"), &setup("general"), &[], None, None);
+        assert_eq!((s.imported, s.duplicates), (2, 1));
+        assert_eq!(qsos[0].details.lotw_rcvd, "Y");
+        assert_eq!((qsos[1].details.qsl_rcvd.as_str(), qsos[1].details.lotw_rcvd.as_str()), ("Y", "Y"));
+        assert!(qsos.iter().all(crate::confirm::confirmed));
     }
 
     #[test]

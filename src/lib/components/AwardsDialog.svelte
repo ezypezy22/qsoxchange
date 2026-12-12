@@ -149,6 +149,7 @@
         // Hunted parks, and in a park log the park-to-park ones (its exchange).
         parks: parkRefs(r.park || (potaLog ? r.rcvd_exch : "")).filter((p) => PARK_REF.test(p)),
         confirmed: confirmations(r),
+        eqslAg: !!r.eqsl_ag,
       }))),
   );
 
@@ -375,7 +376,7 @@
               {#each def.bands as b (b)}<option value={b}>On {b}</option>{/each}
             </select>
           {/if}
-          <span class="sources" class:gone={def.workedOnly} title="The confirmations counted. {def.sponsor === 'Report' ? '' : `${def.sponsor} accepts ${sourceList(def.sources)}.`}">
+          <span class="sources" class:gone={def.workedOnly} title="The confirmations counted. {def.sponsor === 'Report' ? '' : `${def.sponsor} accepts ${sourceList(def.sources)}${def.eqslAgOnly ? " (eQSL from Authenticity Guaranteed stations only)" : ""}.`}">
             {#each SOURCES as s (s.id)}
               <label class="check">
                 <input type="checkbox" checked={sources.includes(s.id)} onchange={() => toggleSource(s.id)} />
@@ -481,7 +482,7 @@
             : ""}. Check the sponsor's rules before applying.
           {#if def.id === "waz"}CQ zones come from each contact's zone if it has one, otherwise from its call's prefix.{/if}
           {#if def.id === "vucc"}VUCC counts contacts made from within one 200 km circle.{/if}
-          {#if def.group === "WIA"}Claim through the WIA's online awards system, which checks your contacts against LoTW and your QSL cards.{/if}
+          {#if def.group === "WIA"}The WIA counts an eQSL only from an Authenticity Guaranteed station. Claim through its online awards system, which checks your contacts against LoTW, eQSL and your QSL cards.{/if}
           {#if def.id === "wiavhfcc"}
             At least 70 of the 100 must be Australian: {[...tallies.values()].filter((t) => t.first.dxcc === 150).length} so far. A move of
             more than 240 km means a new claim.

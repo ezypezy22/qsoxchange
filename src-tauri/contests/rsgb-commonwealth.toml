@@ -1,0 +1,74 @@
+# RSGB Commonwealth Contest (BERU)
+# https://www.rsgbcc.org/hf/rules/2026/rcwc.shtml
+#
+# Second full weekend of March (2026: 14-15 March), 1000 UTC Saturday to 1000 UTC Sunday (24 hours; a 12-hour
+# section too, with off-periods of at least 60 minutes). CW only, on 80 to 10 m. Only stations in the Commonwealth
+# call areas take part. Exchange: RST and a serial number from 1; HQ stations add HQ. A contact on your own continent
+# scores 5, on another continent 10. A bonus of 20 points comes with each of the first three contacts with each call
+# area on each band. Contacts within your own call area don't count, nor do contacts between the UK's call areas (G,
+# GD, GI, GJ, GM, GU, GW), unless the other station is an HQ station: each HQ station is a call area of its own.
+# Australia, Canada, New Zealand and South Africa are a call area for each call district (VK2, VE3, VO1, ZL1, ZS6).
+# Southern-hemisphere stations' final score is multiplied by a latitude factor the RSGB sets each year, not counted
+# here. Logs within 5 days.
+id = "rsgb-commonwealth"
+name = "RSGB Commonwealth (BERU)"
+region = "Europe"
+cabrillo_name = "RSGB-COMMONWEALTH"
+aliases = ["BERU", "COMMONWEALTH"]
+rules_url = "https://www.rsgbcc.org/hf/rules/2026/rcwc.shtml"
+duration_minutes = 1440
+default_start_utc = "10:00"
+bands = ["80m", "40m", "20m", "15m", "10m"]
+modes = ["CW"]
+exchange = ["rst", "serial", "number"]
+number_label = "HQ (headquarters stations only)"
+number_rules = "commonwealth"
+# The Commonwealth call areas.
+workable = [
+  "3B6", "3B7", "3B8", "3B9", "3D2", "3DA", "4S", "5B", "P3", "C4", "H2", "5H", "5N", "5W", "5X", "5Z", "6Y", "7P",
+  "7Q", "8P", "8Q", "8R", "9G", "9H", "9J", "9L", "9M", "9V", "9X", "9Y", "A2", "A3", "AP", "C2", "C5", "C6", "C9",
+  "CY0", "CY9", "E5", "E6", "G", "M", "2", "H40", "H44", "J3", "J6", "J7", "J8", "P2", "S2", "S7", "T2", "T30", "T31",
+  "T32", "T33", "TJ", "TR", "V2", "V3", "V4", "V5", "V8", "VA", "VB", "VC", "VD", "VE", "VG", "VO", "VX", "VY", "VK",
+  "VP2", "VP5", "VP6", "VP8", "VP9", "VQ9", "VU", "YJ", "ZB2", "ZC4", "ZD7", "ZD8", "ZD9", "ZF",
+  "ZK3", "ZL", "ZM", "ZS", "ZR", "ZT", "ZU",
+]
+
+# Each station once per band.
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "sum_points"
+area_bonus = 20
+area_bonus_first = 3
+
+[scoring.points]
+kind = "region"
+same_country = 5
+same_continent = 5
+other_continent = 10
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator (MULTI-OP for HQ and multi-op stations)"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assistance"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH, LOW 100 W, QRP 5 W)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-TIME"
+label = "Time (QRP and multi-op: 24 hours only)"
+options = ["24-HOURS", "12-HOURS"]
+default = "24-HOURS"

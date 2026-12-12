@@ -307,3 +307,41 @@ mod tests {
         assert_eq!(cq_zone("0"), None);
     }
 }
+
+/// A CQ WW RTTY exchange, "05 MA" or "25": the CQ zone, and a W/VE station's state or province.
+pub fn cqww_rtty(s: &str) -> Option<(u8, Option<String>)> {
+    let mut parts = s.split_whitespace();
+    let zone = cq_zone(parts.next()?)?;
+    let state = parts.next().map(|p| p.to_ascii_uppercase()).filter(|p| p != "DX");
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((zone, state))
+}
+
+/// The UK's call areas in the Commonwealth Contest (England, Scotland, Wales, Northern Ireland, the Isle of Man,
+/// Jersey and Guernsey): contacts between any two of them don't score.
+pub const UK_AREAS: &[u32] = &[223, 279, 294, 265, 114, 122, 106];
+
+/// A station's Commonwealth call area: Australia, Canada, New Zealand and South Africa by their call districts
+/// (VK2, VE3, VO1, VY2, ZL1, ZS6), everywhere else by its DXCC entity. An HQ station is an area of its own.
+pub fn commonwealth_area(call: &str, dxcc: u32, country: &str, hq: bool) -> String {
+    if hq {
+        return format!("HQ {}", crate::callsign::normalize(call));
+    }
+    let digit = crate::callsign::area_digit(call);
+    let prefix = crate::callsign::wpx_prefix(call);
+    match (dxcc, digit) {
+        (150, Some(d)) => format!("VK{d}"),
+        (170, Some(d)) => format!("ZL{d}"),
+        (462, Some(d)) => format!("ZS{d}"),
+        (1, Some(d)) if prefix.starts_with("VO") || prefix.starts_with("VY") => format!("{}{d}", &prefix[..2]),
+        (1, Some(d)) => format!("VE{d}"),
+        _ => country.to_string(),
+    }
+}
+
+/// An HQ station's exchange: "HQ" after the serial number.
+pub fn is_hq(s: &str) -> bool {
+    s.trim().eq_ignore_ascii_case("HQ")
+}
