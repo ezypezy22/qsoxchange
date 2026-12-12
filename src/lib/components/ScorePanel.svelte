@@ -13,6 +13,14 @@
   };
   /** Where the tiles' order is kept on this computer. */
   export const TILE_ORDER_KEY = "qsoxchange.tiles.order";
+
+  /** A contest's end after its start: the time alone on the same day, with its date on another (a 48-hour contest
+   * shown as 00:00 – 0000 looked as if it hadn't any length). */
+  function untilEnd(from: Date, to: Date): string {
+    const a = dateTimeText(from.toISOString());
+    const b = dateTimeText(to.toISOString());
+    return a.slice(0, 10) === b.slice(0, 10) ? hhmm(to.toISOString()) : b;
+  }
 </script>
 
 <script lang="ts">
@@ -612,7 +620,7 @@
           </p>
         {/each}
       {:else}
-        <p class="muted">{dateTimeText(start.toISOString())} – {hhmm(end.toISOString())} {zoneLabel()}</p>
+        <p class="muted">{dateTimeText(start.toISOString())} – {untilEnd(start, end)} {zoneLabel()}</p>
       {/if}
     </section>
   {:else if id === "contestBands"}

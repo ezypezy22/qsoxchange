@@ -18,6 +18,28 @@ pub enum CwMethod {
     Winkeyer,
 }
 
+/// How a serial number's leading zeros are sent (N1MM's choice): 007 as TT7, OO7, 007, or 7.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeadingZeros {
+    #[default]
+    T,
+    O,
+    Zero,
+    Drop,
+}
+
+/// Which of a serial number's other digits are sent as cut numbers: none, 0 and 9 (T and N), or all
+/// (1 A, 5 E, 7 G, 8 D, 9 N, 0 T).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CutNumbers {
+    #[default]
+    None,
+    ZeroNine,
+    All,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CwMessage {
@@ -44,6 +66,9 @@ pub struct CwConfig {
     pub port: String,
     /// Sending speed in words per minute.
     pub wpm: u32,
+    /// The serial number's leading zeros, and its other digits as cut numbers: the entry line sends it so.
+    pub leading_zeros: LeadingZeros,
+    pub cut_numbers: CutNumbers,
     pub run: Vec<CwMessage>,
     pub sp: Vec<CwMessage>,
 }
@@ -55,6 +80,8 @@ impl Default for CwConfig {
             method: CwMethod::Radio,
             port: String::new(),
             wpm: 28,
+            leading_zeros: LeadingZeros::T,
+            cut_numbers: CutNumbers::None,
             run: messages([
                 ("CQ", "CQ TEST * * TEST"),
                 ("Exch", "! {EXCH}"),

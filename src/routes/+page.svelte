@@ -80,12 +80,13 @@
   import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { emit } from "@tauri-apps/api/event";
   import SetupDialog, { type Lookups } from "$lib/components/SetupDialog.svelte";
-  import type { SettingsSection } from "$lib/components/LookupSettings.svelte";
+  import type { DeviceTab, SettingsSection } from "$lib/components/LookupSettings.svelte";
   import NewOneBanner, { MILESTONES, type Celebration } from "$lib/components/NewOneBanner.svelte";
   import { logIndex } from "$lib/logindex";
   import RigDialog from "$lib/components/RigDialog.svelte";
   import RotatorDialog from "$lib/components/RotatorDialog.svelte";
   import AntennaDialog from "$lib/components/AntennaDialog.svelte";
+  import KeyerDialog from "$lib/components/KeyerDialog.svelte";
   import { rotator, stopRotator, togglePath, turnToCall, watchRotator } from "$lib/rotator.svelte";
   import { setHue, setTheme, theme } from "$lib/theme.svelte";
   import Brand from "$lib/components/Brand.svelte";
@@ -144,7 +145,6 @@
   let setupDialog = $state<{ log: { initial: LogSetup; isNew: boolean } | null; tab?: "log" | SettingsSection } | null>(null);
   let moveDialog = $state(false);
   let rigDialog = $state(false);
-  let keyerDialog = $state(false);
   let aboutDialog = $state(false);
   /** The first-launch setup guide (or run again from About). */
   let welcomeWizard = $state(false);
@@ -164,7 +164,7 @@
   // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
   /** The menu's buttons that can be tucked away, the first to go first. Log always stays. The DXpedition ticker
    * is only hidden (it isn't in More): it's what's left of the spots, which the DX cluster panel has. */
-  const TUCK_ORDER = ["mission", "awards", "about", "keyer", "ticker", "views", "settings"] as const;
+  const TUCK_ORDER = ["mission", "awards", "ticker", "views", "settings"] as const;
   type Tuck = (typeof TUCK_ORDER)[number];
   let navEl = $state<HTMLElement>();
   let tucked = $state<Tuck[]>([]);
@@ -199,8 +199,6 @@
       if (fits()) away.splice(away.indexOf(t), 1);
       else el.style.display = "none";
     }
-    // More stays for the accent colour in a narrow window, even when every button fits.
-    if (more && !away.some((t) => t !== "ticker") && !narrowTitle) more.style.display = "none";
     if (away.join() !== tucked.join()) tucked = away;
   }
   $effect(() => {
@@ -1760,23 +1758,19 @@
       <button class="menubtn" class:open={menuOpen === "log"} onclick={(e) => toggleMenu("log", e)} aria-haspopup="menu" aria-expanded={menuOpen === "log"} title="New, open, import, export and share logs"
         >Log{shareState ? ` · ${shareState}` : ""} ▾</button
       >
-      <button data-tuck="settings" onclick={openSetup} disabled={!settings} title="Settings: the radio, rotator and antenna, log setup, online logbooks, DX cluster and more"
+      <button data-tuck="settings" onclick={openSetup} disabled={!settings} title="Settings: the radio, rotator, antenna and keyer, log setup, online logbooks, DX cluster and more"
         >Settings…</button
       >
-      <button data-tuck="keyer" onclick={() => (keyerDialog = true)} disabled={!settings} title="F-key voice and CW messages and CQ repeat (or right-click an F-key)"
-        >Keyer…</button
-      >
-      <button data-tuck="about" onclick={() => (aboutDialog = true)}>About</button>
-      <button data-tuck="views" class="menubtn" class:open={menuOpen === "view"} onclick={(e) => toggleMenu("view", e)} aria-haspopup="menu" aria-expanded={menuOpen === "view"} title="How much is on screen: Minimal, Standard or Advanced (now {currentView.name})">View ▾</button>
       <button data-tuck="awards" onclick={() => (awardsOpen = true)} disabled={!view || !general} title={view && !general ? "Awards are worked out from a general log" : "DXCC, WAZ, WAC, WPX and VUCC: how far along you are, and what to claim"}>Awards</button>
       <button data-tuck="mission" onclick={openMission} disabled={!view} title="Mission control: a full-screen dashboard (score, rate gauge, map, the latest contacts) in its own window, for a second screen or a projector">Mission control</button>
+      <button data-tuck="views" class="menubtn" class:open={menuOpen === "view"} onclick={(e) => toggleMenu("view", e)} aria-haspopup="menu" aria-expanded={menuOpen === "view"} title="How much is on screen: Minimal, Standard or Advanced (now {currentView.name})">View ▾</button>
       <button
         class="menubtn more"
         class:open={menuOpen === "more"}
         onclick={(e) => toggleMenu("more", e)}
         aria-haspopup="menu"
         aria-expanded={menuOpen === "more"}
-        title="What doesn't fit in the title bar in a window this narrow">More ▾</button
+        title="About QSOXchange, and what doesn't fit in the title bar">More ▾</button
       >
       {#if updates.available}
         <button
@@ -1920,7 +1914,7 @@
                   qrzEnabled={!!settings?.qrz.enabled}
                   keyer={settings?.keyer ?? null}
                   onkeyerchange={saveKeyer}
-                  onkeyersettings={() => (keyerDialog = true)}
+                  onkeyersettings={() => openSettings("keyer")}
                   onlog={logQso}
                   onmove={() => (moveDialog = true)}
                 />
@@ -2245,8 +2239,8 @@
   {/await}
 {/if}
 
-<!-- Settings' Radio, Rotator and Antenna tabs: the same panes as their windows, each with its own Connect. -->
-{#snippet deviceTab(which: "radio" | "rotator" | "antenna")}
+<!-- Settings' Radio, Rotator, Antenna and Keyer tabs: the same panes as their windows, each with its own Connect or Save. -->
+{#snippet deviceTab(which: DeviceTab)}
   {#if settings && which === "radio"}
     <RigDialog inline initial={settings.rig} status={rig} onconnect={connectRig} onclose={() => (setupDialog = null)} />
   {:else if settings && which === "rotator"}
@@ -2259,6 +2253,17 @@
       onconnect={connectAntenna}
       onclose={() => (setupDialog = null)}
     />
+  {:else if settings && which === "keyer"}
+    <KeyerDialog
+      inline
+      initial={settings.keyer}
+      radioConnected={rig.connected}
+      tci={settings.rig.kind === "tci"}
+      mycall={myCall()}
+      cwFirst={entry?.inCw() ?? false}
+      onsave={saveKeyer}
+      onclose={() => (setupDialog = null)}
+    />
   {/if}
 {/snippet}
 
@@ -2268,23 +2273,6 @@
       {settings}
       onfinish={finishWelcome}
       onradio={() => (rigDialog = true)}
-    />
-  {/await}
-{/if}
-
-{#if keyerDialog && settings}
-  {#await import("$lib/components/KeyerDialog.svelte") then { default: KeyerDialog }}
-    <KeyerDialog
-      initial={settings.keyer}
-      radioConnected={rig.connected}
-      tci={settings.rig.kind === "tci"}
-      mycall={myCall()}
-      cwFirst={entry?.inCw() ?? false}
-      onsave={saveKeyer}
-      onclose={() => {
-        keyerDialog = false;
-        refocus();
-      }}
     />
   {/await}
 {/if}
@@ -2384,11 +2372,11 @@
   <div class="dropmenu" role="menu" style:left="{menuAt.x}px" style:top="{menuAt.y}px">
     {#if menuOpen === "more"}
       {#if tucked.includes("settings")}<button role="menuitem" onclick={() => menuDo(openSetup)} disabled={!settings}>Settings…</button>{/if}
-      {#if tucked.includes("keyer")}<button role="menuitem" onclick={() => menuDo(() => (keyerDialog = true))} disabled={!settings}>Keyer…</button>{/if}
-      {#if tucked.includes("about")}<button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))}>About</button>{/if}
       {#if tucked.includes("awards")}<button role="menuitem" onclick={() => menuDo(() => (awardsOpen = true))} disabled={!view || !general}>Awards</button>{/if}
       {#if tucked.includes("mission")}<button role="menuitem" onclick={() => menuDo(openMission)} disabled={!view}>Mission control</button>{/if}
       {#if tucked.includes("views")}<button role="menuitem" onclick={() => (menuOpen = "view")}>View ▸</button>{/if}
+      {#if tucked.some((t) => t !== "ticker")}<hr />{/if}
+      <button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))} title="Version, updates, the setup guide and the diagnostics report">About QSOXchange</button>
       {#if narrowTitle}
         <hr />
         <label class="menuhue" title="Accent colour: drag to choose, double-click to go back to amber">

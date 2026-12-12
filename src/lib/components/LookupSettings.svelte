@@ -3,6 +3,7 @@
     | "radio"
     | "rotator"
     | "antenna"
+    | "keyer"
     | "country"
     | "scp"
     | "lists"
@@ -18,8 +19,8 @@
     | "pnp"
     | "connections";
   /** The tabs for the station's equipment: drawn by the Settings window's caller (they connect as well as save). */
-  export type DeviceTab = "radio" | "rotator" | "antenna";
-  export const isDevice = (s: string): s is DeviceTab => s === "radio" || s === "rotator" || s === "antenna";
+  export type DeviceTab = "radio" | "rotator" | "antenna" | "keyer";
+  export const isDevice = (s: string): s is DeviceTab => s === "radio" || s === "rotator" || s === "antenna" || s === "keyer";
   /** The online services, together under one tab. */
   export type Integration = "qrz" | "clublog" | "lotw" | "eqsl" | "pnp";
   export const INTEGRATIONS: [Integration, string][] = [
@@ -36,6 +37,7 @@
     ["radio", "Radio"],
     ["rotator", "Rotator"],
     ["antenna", "Antenna"],
+    ["keyer", "Keyer"],
     ["integrations", "Integrations"],
     ["confirm", "Confirmations"],
     ["cluster", "DX cluster"],

@@ -22,6 +22,37 @@
     inline?: boolean;
   } = $props();
 
+  /** How far the window has been dragged from the middle, by its title. */
+  let at = $state({ x: 0, y: 0 });
+  let box = $state<HTMLElement>();
+  function drag(e: PointerEvent) {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    const head = e.currentTarget as HTMLElement;
+    head.setPointerCapture(e.pointerId);
+    const start = { x: e.clientX - at.x, y: e.clientY - at.y };
+    const r = box?.getBoundingClientRect();
+    // The middle's limits: the title stays on screen, so it can be caught again.
+    const room = r ? { x: (innerWidth - 80) / 2 + r.width / 2, up: (innerHeight - r.height) / 2, down: innerHeight / 2 + r.height / 2 - 40 } : null;
+    const move = (m: PointerEvent) => {
+      let x = m.clientX - start.x;
+      let y = m.clientY - start.y;
+      if (room) {
+        x = Math.max(-room.x, Math.min(room.x, x));
+        y = Math.max(-room.up, Math.min(room.down, y));
+      }
+      at = { x, y };
+    };
+    const up = () => {
+      head.removeEventListener("pointermove", move);
+      head.removeEventListener("pointerup", up);
+      head.removeEventListener("pointercancel", up);
+    };
+    head.addEventListener("pointermove", move);
+    head.addEventListener("pointerup", up);
+    head.addEventListener("pointercancel", up);
+  }
+
   function onkeydown(e: KeyboardEvent) {
     if (inline) return;
     if (e.key === "Escape") {
@@ -43,8 +74,9 @@
   </div>
 {:else}
   <div class="backdrop">
-    <div class="modal" class:wide class:huge role="dialog" aria-modal="true" aria-label={title}>
-      <header>
+    <div class="modal" class:wide class:huge role="dialog" aria-modal="true" aria-label={title} bind:this={box} style:translate="{at.x}px {at.y}px">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <header onpointerdown={drag} ondblclick={() => (at = { x: 0, y: 0 })} title="Drag to move; double-click to centre">
         <h2>{title}</h2>
         <button class="icon" onclick={onclose} aria-label="Close">×</button>
       </header>
@@ -98,6 +130,8 @@
     justify-content: space-between;
     padding: 10px 16px;
     background: var(--panel-2);
+    cursor: move;
+    user-select: none;
     border-bottom: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
   }
   h2 {

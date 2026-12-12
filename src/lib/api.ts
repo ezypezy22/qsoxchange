@@ -691,50 +691,22 @@ export interface CwMessage {
 /** Where CW is made: the radio's own keyer, or a K1EL WinKeyer on a serial port. */
 export type CwMethod = "radio" | "winkeyer";
 
+import type { CutNumbers, LeadingZeros } from "./cw";
+export { cwNumber, expandCw, type CutNumbers, type CwMacros, type LeadingZeros } from "./cw";
+
 export interface CwConfig {
   method: CwMethod;
   /** The WinKeyer's serial port. */
   port: string;
   wpm: number;
+  leading_zeros?: LeadingZeros;
+  cut_numbers?: CutNumbers;
   run: CwMessage[];
   sp: CwMessage[];
 }
 
 export const CW_MIN_WPM = 5;
 export const CW_MAX_WPM = 60;
-
-/** What the CW macros stand for, from the entry line. */
-export interface CwMacros {
-  /** My callsign: `*`. */
-  mycall: string;
-  /** The call on the entry line: `!`. */
-  call: string;
-  /** The serial number to send: `#`. */
-  nr: string;
-  /** The exchange sent, as the entry line shows it: `{EXCH}`. */
-  exch: string;
-  /** In a park log, your park or parks as sent ("AU 1961"): `{PARK}`. */
-  park?: string;
-}
-
-/**
- * A CW message with its macros filled in, as N1MM has them: `*` my call, `!` the call on the
- * entry line, `#` the serial number, `{EXCH}` the exchange sent. `{MYCALL}`, `{CALL}` and
- * `{NR}` are the same as `*`, `!` and `#`. A report of 599 is sent as 5NN, as is usual.
- */
-export function expandCw(text: string, m: CwMacros): string {
-  const cut = (s: string) => s.replace(/\b599\b/g, "5NN");
-  return text
-    .replace(/\{EXCH\}/gi, () => cut(m.exch))
-    .replace(/\{MYCALL\}/gi, () => m.mycall)
-    .replace(/\{CALL\}/gi, () => m.call)
-    .replace(/\{NR\}/gi, () => m.nr)
-    .replace(/\{PARK\}/gi, () => m.park ?? "")
-    .replace(/[*!#]/g, (c) => (c === "*" ? m.mycall : c === "!" ? m.call : m.nr))
-    .replace(/\s+/g, " ")
-    .trim()
-    .toUpperCase();
-}
 
 /** What a CW key is called in the keyer's status, e.g. "cw-run-F1". */
 export function cwKeyId(set: KeySet, key: number): string {

@@ -413,7 +413,9 @@
   let keyHints = $derived(
     (general
       ? "Space moves between call and report fields · Tab also reaches name, comment and the Log button"
-      : "Space or Tab moves between fields · Tab also reaches the Log button") + " · Enter logs · Esc clears · Alt+arrows change band and mode",
+      : defaultRst
+        ? "Space goes from the call to what's received, past the reports (59 / 599 already in) · Tab stops at every field and the Log button"
+        : "Space or Tab moves between fields · Tab also reaches the Log button") + " · Enter logs · Esc clears · Alt+arrows change band and mode",
   );
 
   function openQrzPage() {
@@ -549,6 +551,14 @@
     ].filter((x): x is HTMLInputElement => !!x);
   }
 
+  /** Where Space goes: in a contest, past the report fields while they hold the usual report (59, 599), as in
+   * N1MM+, from the call straight to what's received. Tab still stops at them. */
+  function spaceOrder(): HTMLInputElement[] {
+    const all = fieldOrder();
+    if (general || !defaultRst) return all;
+    return all.filter((x) => x !== rstSentInput && x !== rstInput);
+  }
+
   function step<T>(list: T[], cur: T, dir: number): T {
     const i = list.indexOf(cur);
     return list[(i + dir + list.length) % list.length];
@@ -568,7 +578,10 @@
       !(e.target as HTMLInputElement).dataset.text
     ) {
       e.preventDefault();
-      const next = step(fieldOrder(), e.target as HTMLInputElement, 1);
+      const order = spaceOrder();
+      // From a report field (reached with Tab), on to the next field Space stops at.
+      const from = e.target as HTMLInputElement;
+      const next = order.includes(from) ? step(order, from, 1) : (fieldOrder().slice(fieldOrder().indexOf(from) + 1).find((x) => order.includes(x)) ?? order[0]);
       next.focus();
       next.select();
     } else if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -1213,11 +1226,12 @@
   label.coded {
     position: relative;
   }
+  /* Room for the characters as well as the padding (16px) and border: "state" and a 6-character code show whole. */
   .nr input {
-    width: 6ch;
+    width: calc(6ch + 20px);
   }
   .nr.wide input {
-    width: 12ch;
+    width: calc(12ch + 20px);
   }
   .loc input {
     width: 11ch;

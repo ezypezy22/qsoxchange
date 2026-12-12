@@ -7,6 +7,24 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
+## Unreleased
+
+### Added
+
+- **Cut numbers in CW, as in N1MM.** The Keyer tab chooses how a serial number's leading zeros are sent (T, O, 0 or left out: TT9, OO9, 009, 9; T to start with) and which of its other digits are cut (none; 0 and 9 as T and N; or all, 1 A, 5 E, 7 G, 8 D, 9 N, 0 T). They apply to `#` and to the serial in `{EXCH}`; 599 is still 5NN.
+- **Windows can be moved.** Drag Settings, or any other window, by its title; double-click the title to centre it again.
+
+### Changed
+
+- **The keyer is a tab of Settings**, after Antenna, with its own Save. Right-clicking an F-key opens it.
+- **The title bar is Log, Settings, Awards, Mission control, then View.** About is in More ▾, which is always there.
+- **Space in a contest goes from the call straight to what's received**, past the reports that already hold 59 or 599, as in N1MM. Tab still stops at every field.
+- **The contest time shows the end's date** when the contest ends on another day (00:00 – 2026-12-14 00:00), rather than 00:00 – 0000.
+
+### Fixed
+
+- **The exchange box shows six characters**: ARRL 10 Meter's "state" and longer codes were cut off.
+
 ## [26.12.29] - 2026-12-12
 
 ### Fixed

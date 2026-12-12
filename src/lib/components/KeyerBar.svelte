@@ -187,7 +187,7 @@
     }
     note = "";
     try {
-      await api.keyerSendCw(cwKeyId(which, key), expandCw(msg.text, untrack(() => macros)));
+      await api.keyerSendCw(cwKeyId(which, key), expandCw(msg.text, untrack(() => macros), config.cw));
     } catch (e) {
       note = errorText(e);
     }
@@ -312,7 +312,7 @@
         }}
         title="{(cw
           ? m.ready
-            ? `Send: ${expandCw((set === 'run' ? config.cw.run : config.cw.sp)[i].text, macros)}`
+            ? `Send: ${expandCw((set === 'run' ? config.cw.run : config.cw.sp)[i].text, macros, config.cw)}`
             : 'No CW message: type one under Keyer…'
           : m.ready
             ? `Play ${m.id}`

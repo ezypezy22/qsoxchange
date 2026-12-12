@@ -26,6 +26,7 @@
     tci = false,
     mycall = "",
     cwFirst = false,
+    inline = false,
     onsave,
     onclose,
   }: {
@@ -37,12 +38,16 @@
     mycall?: string;
     /** Open on the CW messages (the entry line is in CW). */
     cwFirst?: boolean;
+    /** A tab of Settings: saved with its own button, and the window stays open. */
+    inline?: boolean;
     onsave: (config: KeyerConfig) => void;
     onclose: () => void;
   } = $props();
 
   let config = $state<KeyerConfig>(untrack(() => $state.snapshot(initial)) as KeyerConfig);
   let info = $state<KeyerInfo | null>(null);
+  /** Just saved (on the Settings tab, which stays open). */
+  let saved = $state(false);
   let status = $state<KeyerStatus>({ playing: null, recording: null, finished: null, error: null });
   let tab = $state<KeySet>("run");
   /** Voice messages or CW. */
@@ -54,7 +59,7 @@
 
   /** A CW message as it would go out: `!` and `{EXCH}` filled with examples. */
   function sample(text: string): string {
-    return expandCw(text, { mycall: mycall || "MYCALL", call: "DX1CALL", nr: "001", exch: "599 001", park: "AU 1961" });
+    return expandCw(text, { mycall: mycall || "MYCALL", call: "DX1CALL", nr: "009", exch: "599 009", park: "AU 1961" }, config.cw);
   }
 
   function testCw(i: number) {
@@ -155,7 +160,7 @@
   }
 </script>
 
-<Modal title="Keyer" {onclose} wide>
+<Modal title="Keyer" {onclose} wide {inline}>
   <div class="form">
     <div class="tabs kinds" role="tablist">
       <button role="tab" aria-selected={kind === "voice"} class:on={kind === "voice"} onclick={() => (kind = "voice")}>Voice (phone)</button>
@@ -185,6 +190,23 @@
         <label class="small">
           Speed
           <span><input type="number" min={CW_MIN_WPM} max={CW_MAX_WPM} step="1" bind:value={config.cw.wpm} /> wpm</span>
+        </label>
+        <label class="small" title="How a serial number's leading zeros are sent, as N1MM does: 009 as TT9, OO9, 009 or just 9">
+          Leading zeros
+          <select bind:value={config.cw.leading_zeros}>
+            <option value="t">T (TT9)</option>
+            <option value="o">O (OO9)</option>
+            <option value="zero">0 (009)</option>
+            <option value="drop">Left out (9)</option>
+          </select>
+        </label>
+        <label class="small" title="The serial number's other digits as cut numbers: 1 A, 5 E, 7 G, 8 D, 9 N, 0 T. 599 is always 5NN.">
+          Cut numbers
+          <select bind:value={config.cw.cut_numbers}>
+            <option value="none">None</option>
+            <option value="zero_nine">0 and 9 (T, N)</option>
+            <option value="all">All (A E G D N T)</option>
+          </select>
         </label>
         <label class="small">
           CQ repeat pause
@@ -346,18 +368,35 @@
   </div>
 
   {#snippet footer()}
-    <button onclick={onclose}>Cancel</button>
-    <button
-      class="primary"
-      onclick={() => {
-        onsave($state.snapshot(config) as KeyerConfig);
-        onclose();
-      }}>Save</button
-    >
+    {#if inline}
+      {#if saved}<span class="saved">Saved</span>{/if}
+      <button
+        class="primary"
+        onclick={() => {
+          onsave($state.snapshot(config) as KeyerConfig);
+          saved = true;
+          setTimeout(() => (saved = false), 2000);
+        }}>Save keyer</button
+      >
+    {:else}
+      <button onclick={onclose}>Cancel</button>
+      <button
+        class="primary"
+        onclick={() => {
+          onsave($state.snapshot(config) as KeyerConfig);
+          onclose();
+        }}>Save</button
+      >
+    {/if}
   {/snippet}
 </Modal>
 
 <style>
+  .saved {
+    align-self: center;
+    color: var(--ok);
+    font-size: 0.85rem;
+  }
   .form {
     display: flex;
     flex-direction: column;
