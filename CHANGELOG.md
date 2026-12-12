@@ -7,6 +7,12 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
+## [26.12.29] - 2026-12-12
+
+### Fixed
+
+- **ARRL 10 Meter: DX stations can work each other.** A contact between two stations outside W/VE/XE was marked invalid; the rules let any station work any other, so it now scores its points and its DXCC multiplier.
+
 ## [26.12.28] - 2026-12-12
 
 ### Added

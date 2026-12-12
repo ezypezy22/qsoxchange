@@ -6,9 +6,9 @@
 # and Mexican stations, a state, province or Mexican state; every other station sends a serial
 # number. Points: 2 on phone, 4 on CW. Multipliers, counted once on each mode: each US state and DC
 # (Hawaii and Alaska count as states), Canadian province or territory, Mexican state, and DXCC
-# country (W, VE and XE aren't countries here, only their states). Two DX stations can't work
-# each other. ITU-region multipliers for maritime mobile stations aren't handled. Needs the country
-# file (cty.csv).
+# country (W, VE and XE aren't countries here, only their states). Any station may work any other,
+# DX to DX included ("All stations may contact any other station", rules version 2.0). ITU-region
+# multipliers for maritime mobile stations aren't handled. Needs the country file (cty.csv).
 id = "arrl-10"
 name = "ARRL 10 Meter"
 region = "North America"
@@ -22,7 +22,7 @@ modes = ["PH", "CW"]
 exchange = ["rst", "serial", "number"]
 number_label = "State (W/VE/XE only)"
 number_rules = "arrl10"
-trade = "no_away_to_away"
+trade = "any"
 
 [rework]
 kind = "never"

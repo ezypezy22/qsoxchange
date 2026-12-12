@@ -695,16 +695,16 @@ fn arrl_10_counts_states_countries_and_modes() {
         with_serial(3, 3, "K1XYZ", "CW", "CT", ""),     // CT on CW is another multiplier, and 4 points
         with_serial(4, 4, "KH6ABC", "PH", "HI", ""),    // Hawaii is a state here
         with_serial(5, 5, "XE1ABC", "PH", "JAL", ""),   // a Mexican state
-        with_serial(6, 6, "JA1ABC", "PH", "", "1"),     // DX to DX doesn't count
+        with_serial(6, 6, "JA1ABC", "PH", "", "1"),     // DX to DX counts: 2 points, and Japan
         with_serial(7, 7, "VE3ABC", "PH", "", ""),      // no state sent: a warning
     ];
     let e = run(&d, &s, &q);
     let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
-    assert_eq!(points, [2.0, 2.0, 4.0, 2.0, 2.0, 0.0, 2.0]);
-    assert_eq!(e.results[5].invalid.as_deref(), Some("Two DX stations can't work each other"));
+    assert_eq!(points, [2.0, 2.0, 4.0, 2.0, 2.0, 2.0, 2.0]);
+    assert!(e.results[5].invalid.is_none() && e.results[5].mult == "Japan", "{:?}", e.results[5]);
     assert!(e.results[6].warning.as_deref().unwrap().contains("state"));
-    // CT (phone), CT (CW), HI, XE JAL: W, VE and XE aren't counted as countries, KH6 neither.
-    assert_eq!(e.score.groups[0].mults, 4);
+    // CT (phone), CT (CW), HI, XE JAL and Japan: W, VE and XE aren't counted as countries, KH6 neither.
+    assert_eq!(e.score.groups[0].mults, 5);
     // A W station works DX stations, which send a serial number, and counts their countries.
     let w = setup("arrl-10", "W1AW", "CT");
     let mut x = qso(1, 1, "JA1ABC", "10m", "PH", "CT", "");

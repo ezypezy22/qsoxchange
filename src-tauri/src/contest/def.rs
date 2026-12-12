@@ -269,7 +269,7 @@ pub enum Trade {
     Cross,
     /// Anyone works anyone (CQ 160).
     Any,
-    /// Only two away stations can't work each other (ARRL 10 Meter).
+    /// Only two away stations can't work each other (WAG: stations outside Germany work only German ones).
     NoAwayToAway,
 }
 
