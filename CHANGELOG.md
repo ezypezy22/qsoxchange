@@ -24,6 +24,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ### Fixed
 
 - **The exchange box shows six characters**: ARRL 10 Meter's "state" and longer codes were cut off.
+- **Closing QSOXchange closes every window at once.** A popped-out chat or panel stayed up while the last backup ran.
 
 ## [26.12.29] - 2026-12-12
 

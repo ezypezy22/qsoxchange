@@ -295,10 +295,16 @@ pub fn run() {
             }
             // Quitting from the menu (⌘Q) doesn't close the window first: ask here too. An exit the app makes
             // itself (closing the window, or after asking) has a code, and goes ahead.
-            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = &event
-                && commands::hold_for_unlogged(app)
-            {
-                api.prevent_exit();
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = &event {
+                if code.is_none() && commands::hold_for_unlogged(app) {
+                    api.prevent_exit();
+                } else {
+                    // Going: every window out of sight at once (the chat or a panel popped out stayed up while the
+                    // last backup ran). Hidden, not closed: closing a page as it goes is what crashed WebKit on macOS.
+                    for w in app.webview_windows().values() {
+                        let _ = w.hide();
+                    }
+                }
             }
             if let tauri::RunEvent::Exit = event {
                 let state = app.state::<AppState>();
