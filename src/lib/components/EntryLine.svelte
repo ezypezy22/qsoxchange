@@ -32,9 +32,11 @@
     type RigStatus,
     type ScpMatches,
     type Spot,
+    type ParkSpot,
   } from "$lib/api";
   import { PARK_REF, parkRefs } from "$lib/exchange";
   import TwinHint from "./TwinHint.svelte";
+  import { spottedPark } from "$lib/huntspot";
   import Countdown from "./Countdown.svelte";
 
   let {
@@ -301,8 +303,34 @@
   });
 
   /** A park spot clicked in a log that isn't a park activation: the park the station's in, logged with it. */
-  let huntPark = $state<{ reference: string; name: string } | null>(null);
+  let huntPark = $state<{ reference: string; name: string; spotted?: string } | null>(null);
   let huntFor = $state("");
+
+  // Hunting: a typed call that's spotted at a park gets its park(s) filled in, from POTA's and ParksnPeaks' spots.
+  // Needs the internet; without it nothing is filled in, and the park can still be typed in the contact afterwards.
+  let spotCache: { at: number; spots: Promise<ParkSpot[]> } | null = null;
+  function currentSpots(): Promise<ParkSpot[]> {
+    if (!spotCache || Date.now() - spotCache.at > 60_000) {
+      spotCache = { at: Date.now(), spots: api.parkSpots().catch(() => []) };
+    }
+    return spotCache.spots;
+  }
+  $effect(() => {
+    const key = callKey;
+    const onBand = band;
+    if (!general || contest.number_rules === "pota" || !plausible || untrack(() => huntFor) === key) return;
+    const timer = setTimeout(async () => {
+      const p = spottedPark(key, await currentSpots(), onBand);
+      if (!p || key !== untrack(() => callKey) || untrack(() => huntFor) === key) return;
+      huntPark = {
+        reference: p.park,
+        name: p.name,
+        spotted: p.onMyBand ? `Spotted at this park on ${p.band}` : `Spotted at this park on ${p.band || "another band"}, not ${onBand}`,
+      };
+      huntFor = key;
+    }, 400);
+    return () => clearTimeout(timer);
+  });
 
   let callKey = $derived(call.trim().toUpperCase());
   /** The name the log or QRZ.com already has for this station, used when left blank. */
@@ -505,6 +533,7 @@
 
   export function clear() {
     huntPark = null;
+    huntFor = "";
     exchSent = false;
     sentCall = "";
     call = "";
@@ -870,16 +899,30 @@
         <input class="mono" bind:this={exchInput} bind:value={rcvdExch} data-text="1" autocomplete="off" />
       </label>
     {/if}
+    {#if hasExch && contest.number_rules === "sota"}
+      <label class="sent" title="Your summit, from the log setup: every contact carries it (MY_SOTA_REF)">
+        My summit
+        <input
+          class="mono"
+          value={setup.sent_number}
+          readonly
+          tabindex="-1"
+          style:width="{Math.max(8, setup.sent_number.length + 2)}ch"
+        />
+      </label>
+    {/if}
     {#if hasExch}
       <label
         class="nr"
         class:coded
-        class:wide={["sweepstakes", "field_day", "cwt", "naqp", "alara", "pota", "cq_ww_rtty"].includes(contest.number_rules)}
+        class:wide={["sweepstakes", "field_day", "cwt", "naqp", "alara", "pota", "sota", "cq_ww_rtty"].includes(contest.number_rules)}
         title={contest.number_rules === "pota"
           ? "The other station's park, for a park-to-park contact: AU-1961 (POTA), VKFF-0195 (WWFF) or both, with a comma. Leave it empty for a hunter."
-          : undefined}
+          : contest.number_rules === "sota"
+            ? "The other station's summit, for a summit-to-summit contact: association/region-number, like W4C/CM-001. Leave it empty for a chaser."
+            : undefined}
       >
-        {contest.number_label}
+        {contest.number_rules === "sota" ? "Their summit" : contest.number_label}
         <input
           class="mono"
           bind:this={exchInput}
@@ -954,8 +997,11 @@
         <TwinHint value={rcvdExch} onadd={(r) => (rcvdExch = [...parkRefs(rcvdExch), r].join(","))} />
       {/if}
       {#if huntPark && huntFor === callKey}
-        <span class="huntpark" title="Logged with the contact, for the POTA and WWFF hunter awards">
-          Park {huntPark.reference}{huntPark.name ? ` · ${huntPark.name}` : ""}
+        <span
+          class="huntpark"
+          title={(huntPark.spotted ? `${huntPark.spotted}. ` : "") + "Logged with the contact, for the POTA and WWFF hunter awards"}
+        >
+          Park {huntPark.reference}{huntPark.name ? ` · ${huntPark.name}` : ""}{huntPark.spotted ? " (from spots)" : ""}
           <button tabindex="-1" onclick={() => (huntPark = null)} aria-label="Not from this park">✕</button>
         </span>
       {/if}

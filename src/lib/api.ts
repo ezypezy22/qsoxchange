@@ -254,6 +254,8 @@ export type QsoRow = Qso &
     iota?: string;
     /** The other station's park(s), POTA's and WWFF's, where the contact has them (a hunter's). */
     park?: string;
+  /** The other station's summit, where the contact has one (a chaser's). */
+  summit?: string;
     /** eQSL says the station that sent its eQSL is Authenticity Guaranteed. */
     eqsl_ag?: boolean;
   };
@@ -454,11 +456,12 @@ export interface QsoInput {
   park?: string;
 }
 
-/** A contact's state, IOTA reference and park(s) as typed in the edit window: blank clears one. */
+/** A contact's state, IOTA reference, park(s) and summit as typed in the edit window: blank clears one. */
 export interface PlaceEdit {
   state: string;
   iota: string;
   park: string;
+  summit: string;
 }
 
 /** Whether a country has been worked before (on a band, in a mode class). */
@@ -742,7 +745,7 @@ export interface KeyerInfo {
 }
 
 /** What the number field holds, for contests whose exchange has a fixed shape. */
-export type NumberRules = "plain" | "cq_zone" | "arrl_dx" | "sweepstakes" | "jidx" | "age" | "cq160" | "iaru" | "arrl10" | "field_day" | "cwt" | "iota" | "yudx" | "pota" | "cq_ww_rtty" | "home" | "naqp" | "alara";
+export type NumberRules = "plain" | "cq_zone" | "arrl_dx" | "sweepstakes" | "jidx" | "age" | "cq160" | "iaru" | "arrl10" | "field_day" | "cwt" | "iota" | "yudx" | "pota" | "sota" | "cq_ww_rtty" | "home" | "naqp" | "alara";
 
 /** A POTA park or WWFF reference: what and where it is. */
 export interface ParkInfo {
@@ -1242,6 +1245,22 @@ export const api = {
   exportPota: (folder: string) => invoke<PotaFile[]>("export_pota", { folder }),
   /** What's known about each park reference, offline: looked up before, or in POTA's downloaded list. */
   parkLookup: (references: string[]) => invoke<(ParkInfo | null)[]>("park_lookup", { references }),
+  /** A position from a USB or Bluetooth GPS, if one is plugged in and has a fix. */
+  gpsFix: () => invoke<{ latitude: number; longitude: number; locator: string; port: string } | null>("gps_fix"),
+  /** This computer's own position, from its location service (a Mac's Location Services); elsewhere "none". */
+  deviceLocation: () =>
+    invoke<
+      | { kind: "fix"; latitude: number; longitude: number; accuracy_m: number }
+      | { kind: "denied" }
+      | { kind: "none" }
+    >("device_location"),
+  /** The parks nearest a position, closest first, from the park lists kept on this computer. */
+  parksNear: (latitude: number, longitude: number) =>
+    invoke<(ParkInfo & { km: number })[]>("parks_near", { latitude, longitude }),
+  /** For each reference, whether the park list that would hold it is kept on this computer. */
+  parksCheckable: (references: string[]) => invoke<boolean[]>("parks_checkable", { references }),
+  /** The 6-character grid locator of a position. */
+  locatorOf: (latitude: number, longitude: number) => invoke<string | null>("locator_of", { latitude, longitude }),
   /** Look the references up online and keep them, with their maps, for the field. */
   parkPrepare: (references: string[]) =>
     invoke<{ reference: string; info: ParkInfo | null; error: string | null }[]>("park_prepare", { references }),
