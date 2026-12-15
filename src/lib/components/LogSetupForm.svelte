@@ -2,7 +2,10 @@
   import { untrack } from "svelte";
   import CodeSuggest from "./CodeSuggest.svelte";
   import TwinHint from "./TwinHint.svelte";
-  import { parkRefs, sentHint, sentNumberProblem } from "$lib/exchange";
+  import ParkCard from "./ParkCard.svelte";
+  import { locate, fromParks, denied as locationDenied } from "$lib/location";
+  import { parkRefs, sentHint, sentNumberProblem, summitRef } from "$lib/exchange";
+  import { api, type ParkInfo } from "$lib/api";
   import { codeMatches, isLocator, isRover, numberMeaning, pad, type Bonus, type ContestDef, type LogSetup } from "$lib/api";
 
   let {
@@ -117,6 +120,168 @@
     defaultOffset();
   }
 
+  /** What you're doing, asked first in a new log: each picks its log type, and a contest shows the list of them. */
+  const ACTIVITIES = [
+    { key: "pota", label: "At a park (activating)", tip: "You're in a park (POTA, WWFF): your park goes with every contact, and their park too for park-to-park" },
+    { key: "sota", label: "On a summit (activating)", tip: "You're on a summit (SOTA): your summit goes with every contact, and their summit too for summit-to-summit" },
+    { key: "everyday", label: "At home (hunting, chasing, DX)", tip: "Everyday logging: working parks and summits from home or anywhere, and DX. The park or summit goes with each contact for the hunter and chaser awards" },
+    { key: "contest", label: "A contest", tip: "Choose the contest from the list" },
+  ] as const;
+  type Activity = (typeof ACTIVITIES)[number]["key"];
+  let activity = $state<Activity>(
+    untrack(() =>
+      setup.contest_id === "pota" || setup.contest_id === "sota"
+        ? setup.contest_id
+        : contests.find((c) => c.id === setup.contest_id)?.general
+          ? "everyday"
+          : "contest",
+    ),
+  );
+
+  function pickActivity(a: Activity) {
+    activity = a;
+    const id = a === "everyday" ? "general" : a === "contest" ? (choices.find((c) => !c.general)?.id ?? "") : a;
+    if (a === "contest" && !contests.find((c) => c.id === setup.contest_id)?.general) return;
+    if (!contests.some((c) => c.id === id)) return;
+    setup.contest_id = id;
+    contestChanged();
+  }
+
+  /** Where the grid locator came from, when QSOXchange filled it in; "" once it's typed. */
+  let gridFrom = $state("");
+  let gridApprox = $state(false);
+  /** Where you are, when it's known (not a park's listed position): for checking the park you type. */
+  let here = $state<{ latitude: number; longitude: number } | null>(null);
+  /** A park's listed position further than this from you is worth a second look (big parks are tens of km across). */
+  const PARK_FAR_KM = 50;
+  /** Typed by hand: from then on it's left alone. */
+  let gridTyped = $state(false);
+  let locating = $state(false);
+  /** The home grid from Settings, as the form opened. */
+  const homeGrid = untrack(() => setup.station.locator);
+  /** Location is turned off for QSOXchange in the system settings. */
+  let gridDenied = $state(false);
+  /** A field log (a park or summit activation), where the home grid is very likely wrong. */
+  let fieldLog = $derived(contest?.number_rules === "pota" || contest?.number_rules === "sota");
+
+  /** Parks near where you are, from the park lists on this computer, for a park log. */
+  let nearParks = $state<(ParkInfo & { km: number })[]>([]);
+  /** Set while the park list is being fetched for the first time. */
+  let listNote = $state("");
+  /** What's wrong with each typed park that isn't known: not in the list, or no list to check it against. */
+  let parkProblems = $state<string[]>([]);
+  /** The park field was filled in from where you are. */
+  let parkSuggested = $state(false);
+
+  /** A new park log needs POTA's park list to name and check parks offline: fetch it once, if it isn't here. */
+  async function ensureParkList() {
+    const status = await api.potaListStatus().catch(() => null);
+    if (!status || status.count > 0) return;
+    listNote = "Getting the POTA and VKFF park lists (once, about 12 MB), to name and check parks offline…";
+    try {
+      await api.potaListDownload();
+      listNote = "";
+    } catch {
+      listNote = "The park lists couldn't be downloaded: parks can't be named or checked until they are (with internet).";
+    }
+  }
+
+  async function suggestParks(latitude: number, longitude: number) {
+    nearParks = await api.parksNear(latitude, longitude).catch(() => []);
+    // An empty park box takes the nearest park, if it's close; the others are offered beside it.
+    const first = nearParks[0];
+    if (first && first.km <= 10 && !setup.sent_number.trim() && contest?.number_rules === "pota") {
+      setup.sent_number = first.reference;
+      parkSuggested = true;
+      checkParks();
+    }
+  }
+
+  function addPark(reference: string) {
+    const refs = parkRefs(setup.sent_number);
+    setup.sent_number = parkSuggested ? reference : [...refs.filter((r) => r !== reference), reference].join(", ");
+    parkSuggested = false;
+    checkParks();
+  }
+
+  async function checkParks() {
+    const refs = parkRefs(setup.sent_number);
+    if (!refs.length) {
+      parkProblems = [];
+      return;
+    }
+    const [infos, checkable] = await Promise.all([
+      api.parkLookup(refs).catch(() => [] as (ParkInfo | null)[]),
+      api.parksCheckable(refs).catch(() => refs.map(() => false)),
+    ]);
+    const km = (a: { latitude: number; longitude: number }, lat: number, lon: number) => {
+      const rad = Math.PI / 180;
+      const h =
+        Math.sin(((lat - a.latitude) * rad) / 2) ** 2 +
+        Math.cos(a.latitude * rad) * Math.cos(lat * rad) * Math.sin(((lon - a.longitude) * rad) / 2) ** 2;
+      return 2 * 6371 * Math.asin(Math.sqrt(h));
+    };
+    parkProblems = refs.flatMap((r, i) => {
+      const info = infos[i];
+      if (info && here && info.latitude != null && info.longitude != null) {
+        const d = km(here, info.latitude, info.longitude);
+        return d > PARK_FAR_KM
+          ? [`${r}'s listed position is ${Math.round(d)} km from where you are: check the park, or that you're there. (A big park can be this far across.)`]
+          : [];
+      }
+      return info
+        ? []
+        : checkable[i]
+          ? [`${r} isn't in the park list: check the number.`]
+          : [`${r} can't be checked yet: the park list isn't on this computer.`];
+    });
+  }
+
+  async function fillGrid(force = false) {
+    if (gridTyped && !force) return;
+    locating = true;
+    try {
+      const parks = contest?.number_rules === "pota" ? parkRefs(setup.sent_number) : [];
+      const at = await locate(parks);
+      gridDenied = locationDenied;
+      if (!at || (gridTyped && !force)) return;
+      // A park's listed position is only near you: it doesn't replace a better one.
+      if (at.approximate && gridFrom && !gridApprox) return;
+      setup.station.locator = at.locator;
+      gridFrom = at.label;
+      gridApprox = at.approximate;
+      if (force) gridTyped = false;
+      if (!at.approximate) here = { latitude: at.latitude, longitude: at.longitude };
+      if (!at.approximate && contest?.number_rules === "pota") await suggestParks(at.latitude, at.longitude);
+      if (!at.approximate && contest?.number_rules === "pota") checkParks();
+    } finally {
+      locating = false;
+    }
+  }
+
+  /** A park typed with no better position yet: the grid from the park's listed position. */
+  async function parkGrid() {
+    if (gridTyped || (gridFrom && !gridApprox) || contest?.number_rules !== "pota") return;
+    const at = await fromParks(parkRefs(setup.sent_number));
+    if (at && !gridTyped) {
+      setup.station.locator = at.locator;
+      gridFrom = at.label;
+      gridApprox = true;
+    }
+  }
+
+  // A new log looks for where you are as it opens; a field log again when it's chosen. A park log first makes sure
+  // the park list is here, so the parks near you can be found and named.
+  $effect(() => {
+    if (!isNew) return;
+    const pota = contest?.number_rules === "pota";
+    void fieldLog;
+    untrack(async () => {
+      if (pota) await ensureParkList();
+      await fillGrid();
+    });
+  });
+
   /** The contest restarts serials at 001 on each band for this category choice. */
   function wantsSeparateSerials(): boolean {
     const when = contest?.serial_per_band_when;
@@ -214,18 +379,51 @@
     setup.sent_number =
       contest?.number_rules === "pota"
         ? parkRefs(setup.sent_number).join(", ")
-        : contest?.number_list || contest?.number_rules !== "plain"
+        : contest?.number_rules === "sota"
+          ? (summitRef(setup.sent_number) ?? setup.sent_number.trim().toUpperCase())
+          : contest?.number_list || contest?.number_rules !== "plain"
           ? setup.sent_number.trim().replace(/\s+/g, " ").toUpperCase()
           : setup.sent_number.trim();
     error = "";
     return $state.snapshot(setup) as LogSetup;
   }
+  /** A new park log with parks to offer or a park typed: its column beside the form. */
+  let showParkSide = $derived(isNew && contest?.number_rules === "pota" && (nearParks.length > 0 || parkRefs(setup.sent_number).length > 0));
+  /** A new log with the station details already filled in shows them as one line, to fit
+   * without scrolling; Change… opens them. */
+  let st = $derived(setup.station);
+  let stationOpen = $state(
+    untrack(() => !(isNew && ["name", "email", "city", "state", "country"].every((k) => String((setup.station as unknown as Record<string, unknown>)[k] ?? "").trim()))),
+  );
 </script>
 
-  <div class="grid">
+  <div class="fit">
+  <div class="grid" class:withpark={showParkSide}>
     <section>
       <h3>{general ? "Log" : "Contest"}</h3>
-      <label>
+      {#if isNew}
+        <div class="activity" role="radiogroup" aria-label="Where are you operating from?">
+          <span>Where are you operating from?</span>
+          {#each ACTIVITIES as a (a.key)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={activity === a.key}
+              class:on={activity === a.key}
+              title={a.tip}
+              onclick={() => pickActivity(a.key)}>{a.label}</button
+            >
+          {/each}
+        </div>
+      {/if}
+      {#if activity === "everyday" && isNew}
+        <p class="hint words">
+          Hunting parks or chasing summits from home: log them here. Click a park spot, or put the park or summit in
+          the contact's edit window, and it goes with the contact for the hunter and chaser awards. Out at a park or on a
+          summit yourself? Pick that instead, even if you also work other parks and summits from there.
+        </p>
+      {/if}
+      <label class:hidden={isNew && activity !== "contest"}>
         Log type
         <select bind:value={setup.contest_id} onchange={contestChanged} disabled={!isNew}>
           <!-- General logging and the generic contest first, then the contests by where they're from. -->
@@ -242,15 +440,33 @@
         </select>
       </label>
       {#if contest?.number_rules === "pota"}
-        <p class="hint">
+        <p class="hint words">
           For activating a park: put its POTA park (AU-1961; several, for an n-fer) and its WWFF reference (VKFF-0195)
-          below, with commas. Each station counts once per band and mode on each UTC day. POTA needs ten contacts at a
+          below, with commas.
+        </p>
+        <details class="more hint words">
+          <summary>More about park activations</summary>
+          Each station counts once per band and mode on each UTC day. POTA needs ten contacts at a
           park in one UTC day (sessions that day add up); VKFF needs ten, and WWFF elsewhere 44, which can be built up over
           several activations. Any mode counts, VHF and UHF simplex too, but not through a repeater, IRLP or EchoLink. You
           and your gear must be inside the park. Type the other station's park in Park for a park-to-park contact.
           Afterwards, Log › Park upload files makes the files for pota.app and for the WWFF (VKFF) log manager: send them
           even with fewer contacts than an activation needs, so the hunters get credit.
+        </details>
+      {:else if contest?.number_rules === "sota"}
+        <p class="hint words">
+          For activating a summit: put its SOTA reference (W4C/CM-001) below. A reference is the association, a slash,
+          the region, a dash and the summit's number in that region: in W4C/CM-001, W4C is the Carolinas association,
+          CM its Central Mountains region and 001 the summit.
         </p>
+        <details class="more hint words">
+          <summary>More about summit activations</summary>
+          Type it with or without the dash and in any case, and it's
+          tidied to that form. A summit is activated, and scores its points, with contacts with four different stations
+          on one UTC day; each station counts once. Type the other station's summit in Their summit for a summit-to-summit
+          contact. You must be inside the activation zone, and not arrive by motor vehicle. Contacts aren't sent to the online logs as they're logged: back home, Upload new
+          contacts sends them, and Export ADIF makes the file for the SOTA database (with MY_SOTA_REF and SOTA_REF).
+        </details>
       {:else if general}
         <p class="hint">
           For everyday operating and chasing DX: no contest period, scoring or dupes. Shows each station's country and
@@ -353,13 +569,43 @@
         </label>
         <label>
           Grid locator *
-          <input class="mono" bind:value={setup.station.locator} maxlength="10" />
+          <span class="gridrow">
+            <input
+              class="mono"
+              bind:value={setup.station.locator}
+              maxlength="10"
+              oninput={() => {
+                gridTyped = true;
+                gridFrom = "";
+              }}
+            />
+            <button
+              type="button"
+              class="locate"
+              disabled={locating}
+              onclick={() => fillGrid(true)}
+              title="Find where you are: this device's location, a GPS plugged in, your last known position, or your park's listed position"
+              >{locating ? "Locating…" : "Locate"}</button
+            >
+          </span>
         </label>
+        {#if gridFrom}
+          <p class="hint words" class:approx={gridApprox}>Grid {gridFrom}.</p>
+        {:else if locating}
+          <p class="hint words">Looking for where you are…</p>
+        {:else if fieldLog && !gridTyped && isNew}
+          <p class="hint words approx">
+            {setup.station.locator && setup.station.locator === homeGrid ? "This is your home grid, from Settings. " : ""}
+            {gridDenied
+              ? "Location is turned off for QSOXchange: turn it on in System Settings › Privacy & Security › Location Services, then press Locate. Or type your grid, or your park."
+              : "No location found: press Locate, or type your grid, or your park and it's worked out from there."}
+          </p>
+        {/if}
       </div>
       {#if contest?.exchange.includes("number")}
         {@const list = contest.number_list}
         <label class:coded={list}>
-          {contest.number_rules === "pota" ? "Your park (or parks)" : `${contest.number_label} (sent)`}
+          {contest.number_rules === "pota" ? "Your park (or parks)" : contest.number_rules === "sota" ? "Your summit" : `${contest.number_label} (sent)`}
           {#if list}
             <input
               class="mono"
@@ -382,12 +628,24 @@
             <input
               class="mono"
               bind:value={setup.sent_number}
-              oninput={() => contest.number_rules !== "plain" && (setup.sent_number = setup.sent_number.toUpperCase())}
+              oninput={() => {
+                parkSuggested = false;
+                if (contest.number_rules !== "plain") setup.sent_number = setup.sent_number.toUpperCase();
+              }}
+              onblur={() => {
+                parkGrid();
+                if (contest?.number_rules === "pota") checkParks();
+              }}
               inputmode={contest.number_rules === "plain" ? "numeric" : "text"}
               placeholder={sentHint[contest.number_rules] ?? ""}
             />
           {/if}
         </label>
+        {#if contest.number_rules === "pota" && isNew}
+          {#if listNote}<p class="hint words">{listNote}</p>{/if}
+          {#if parkSuggested}<p class="hint words approx">The park nearest you, from the park list: check it's the one you're in.</p>{/if}
+          {#each parkProblems as problem (problem)}<p class="hint words approx">{problem}</p>{/each}
+        {/if}
         {#if contest.number_rules === "pota"}
           <TwinHint value={setup.sent_number} onadd={(r) => (setup.sent_number = [...parkRefs(setup.sent_number), r].join(", "))} />
         {/if}
@@ -429,6 +687,25 @@
 
     </section>
 
+    <!-- A new park log: the parks near you and the park's details and map, beside the form where there's room,
+         straight after the park box where there isn't. -->
+    {#if showParkSide}
+    <section class="parkside">
+      <h3>Your park</h3>
+      {#if nearParks.length}
+        <div class="near">
+          <span>Parks near you:</span>
+          {#each nearParks as p (p.reference)}
+            <button type="button" onclick={() => addPark(p.reference)} title="{p.name}, {p.location}: its listed position is {p.km.toFixed(1)} km away">
+              {p.reference} · {p.km < 1 ? "<1" : p.km.toFixed(0)} km · {p.name}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if parkRefs(setup.sent_number).length}<ParkCard side references={parkRefs(setup.sent_number)} />{/if}
+    </section>
+    {/if}
+
     {#if contest?.categories.length || (contest && isRover(contest, setup))}
     <section>
       {#if contest?.categories.length}<h3>Categories</h3>{/if}
@@ -463,6 +740,13 @@
     {/if}
 
     <section>
+      {#if !stationOpen}
+        <div class="folded">
+          <h3>{general ? "Station details" : "Station details (Cabrillo header)"}</h3>
+          <span>{[st.name, [st.city, st.state].filter(Boolean).join(", "), st.country].filter(Boolean).join(" · ")}</span>
+          <button type="button" onclick={() => (stationOpen = true)}>Change…</button>
+        </div>
+      {:else}
       <h3>{general ? "Station details" : "Station details (Cabrillo header)"}</h3>
       <div class="row">
         {#if !general}
@@ -487,6 +771,7 @@
         <label>Location <input bind:value={setup.location} placeholder="e.g. VIC" /></label>
         <label>Soapbox <textarea rows="2" bind:value={setup.soapbox}></textarea></label>
       {/if}
+      {/if}
       {#each bandBonuses as b (b.category)}
         <div class="bands">
           {b.label || `${b.value} x${b.factor} on`}
@@ -506,6 +791,7 @@
       {/each}
     </section>
   </div>
+  </div>
   {#if error}
     <p class="error">{error}</p>
   {/if}
@@ -518,6 +804,44 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
     gap: 20px;
+  }
+  /* A new park log: the form on the left, the park on the right with the station details under it. In a
+     narrow or portrait window, one column: the park straight after the park box. */
+  .fit {
+    container-type: inline-size;
+  }
+  .grid.withpark {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  @container (min-width: 640px) {
+    .grid.withpark {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .grid.withpark > section:first-child {
+      grid-row: span 2;
+    }
+  }
+  .more summary {
+    cursor: pointer;
+    color: var(--label);
+  }
+  .folded {
+    margin: 0;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    font-size: 0.9rem;
+  }
+  .folded h3 {
+    margin: 0;
+  }
+  .folded span {
+    flex: 1;
+    min-width: 0;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   section {
     display: flex;
@@ -542,6 +866,62 @@
     font-size: 0.9rem;
     font-weight: 600;
     text-transform: capitalize;
+  }
+  .activity {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .activity span {
+    width: 100%;
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+  .activity button.on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  }
+  .hidden {
+    display: none;
+  }
+  .gridrow {
+    display: flex;
+    gap: 6px;
+  }
+  .gridrow input {
+    flex: 1;
+    min-width: 9ch;
+  }
+  .locate {
+    text-transform: none;
+    padding: 2px 8px;
+    font-size: 0.8rem;
+  }
+  .near {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    font-size: 0.85rem;
+  }
+  .near span {
+    width: 100%;
+  }
+  /* Two to a row, so the park column fits beside the form without scrolling; hover for the whole name. */
+  .parkside .near button {
+    max-width: calc(50% - 2px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .near button {
+    text-transform: none;
+    font-size: 0.8rem;
+    padding: 2px 6px;
+  }
+  .hint.approx {
+    color: var(--warn, #d9a441);
   }
   label.check {
     flex-direction: row;

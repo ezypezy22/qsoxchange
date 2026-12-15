@@ -328,15 +328,29 @@ struct Places {
     /// The other station's parks, POTA's and WWFF's (US-1234,VKFF-0195): the ones you've hunted.
     #[serde(skip_serializing_if = "String::is_empty")]
     park: String,
+    /// The other station's summit (W4C/CM-001): one you've chased.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    summit: String,
 }
 
-/// The state, IOTA reference and park(s) typed in the edit window: blank clears one.
+/// The state, IOTA reference, park(s) and summit typed in the edit window: blank clears one.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PlaceEdit {
     pub state: String,
     pub iota: String,
     pub park: String,
+    pub summit: String,
+}
+
+/// The other station's summit in a contact's ADIF fields: SOTA_REF, or SIG_INFO when SIG says SOTA.
+fn chased_summit(adif: &std::collections::BTreeMap<String, String>) -> String {
+    let sig_sota = adif.get("SIG").is_some_and(|s| s.trim().eq_ignore_ascii_case("SOTA"));
+    [adif.get("SOTA_REF"), adif.get("SIG_INFO").filter(|_| sig_sota)]
+        .into_iter()
+        .flatten()
+        .find_map(|v| contest::rules::summit_ref(v))
+        .unwrap_or_default()
 }
 
 /// The ADIF fields that say which park the other station was in.
@@ -400,6 +414,14 @@ fn set_places(adif: &mut std::collections::BTreeMap<String, String>, p: &PlaceEd
         Some(refs) => set_hunted_parks(adif, &refs),
         None => return Err("Park: type a park reference such as AU-1961 or VKFF-0195 (several with commas)".into()),
     }
+    if p.summit.trim().is_empty() {
+        adif.remove("SOTA_REF");
+    } else {
+        let Some(summit) = contest::rules::summit_ref(&p.summit) else {
+            return Err("Summit: type a summit reference such as W4C/CM-001".into());
+        };
+        adif.insert("SOTA_REF".into(), summit);
+    }
     Ok(())
 }
 
@@ -415,6 +437,7 @@ fn places(q: &Qso) -> Places {
         state: state_code(field("STATE")),
         iota: iota_ref(field("IOTA")),
         park: hunted_parks(&q.details.adif).join(","),
+        summit: chased_summit(&q.details.adif),
     }
 }
 
@@ -741,6 +764,10 @@ fn next_sent_nr(log: &OpenLog, band: &str) -> String {
 /// A `number` field as stored: listed codes (e.g. shires) in capitals, anything else
 /// just trimmed, since general logs keep free text there.
 fn exch_code(def: &ContestDef, s: &str) -> String {
+    if def.is_sota() {
+        // A summit as W4C/CM-001; one that isn't a summit is kept as typed, and flagged.
+        return contest::rules::summit_ref(s).unwrap_or_else(|| s.trim().to_ascii_uppercase());
+    }
     if def.is_pota() {
         // Parks as US-1234, several (an n-fer) with commas; one that isn't a park is kept as typed, and flagged.
         return contest::rules::park_refs(s).map(|r| r.join(",")).unwrap_or_else(|| s.trim().to_ascii_uppercase());
@@ -1646,9 +1673,9 @@ pub fn log_qso_inner(
             q.details.dxcc = state.cty.guard().lookup(&q.call).map(|c| c.dxcc);
         }
         q.id = log.store.insert(&q)?;
-        // A park activation is usually out of reach of the internet: nothing is sent as it's logged. Upload new
-        // contacts sends them all from home (each online log knows which it has).
-        let app = app.filter(|_| !log.def.is_pota());
+        // A park or summit activation is usually out of reach of the internet: nothing is sent as it's logged.
+        // Upload new contacts sends them all from home (each online log knows which it has).
+        let app = app.filter(|_| !log.def.is_activation());
         let clublog = state.settings.guard().clublog.clone();
         // Without an API key Club Log refuses every contact: don't try (Settings says why).
         if clublog.realtime && clublog.ready() && app.is_some() {
@@ -1713,7 +1740,10 @@ pub fn log_qso_inner(
         // A general log's other rows only change if this contact goes before
         // them (a time entered by hand), which can move a country's NEW badge.
         let newest = log.qsos.last().is_none_or(|last| (last.time, last.id) < (q.time, q.id));
-        if log.def.general && newest {
+        // A park or summit log is general, but it has dupes and warnings (a station worked again on the band and
+        // mode that day, a mistyped park or summit): its new row has to be checked like a contest's.
+        let checked = !log.def.general || log.def.is_activation();
+        if !checked && newest {
             let country = country_of(&cty, &q);
             let new_dxcc = country
                 .as_ref()
@@ -1736,8 +1766,8 @@ pub fn log_qso_inner(
                 }),
             });
         }
-        if !log.def.general && newest {
-            // A contest contact: only it and what its scoring touched go back, not the whole log.
+        if checked && newest {
+            // A contest (or activation) contact: only it and what its scoring touched go back, not the whole log.
             let before = scored_by_id(log, &cty);
             log.qsos.push(q);
             log.changed();
@@ -2104,6 +2134,35 @@ pub fn export_cabrillo(state: State<AppState>, path: String) -> CmdResult<()> {
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
 }
 
+/// Where the station is, from a USB or Bluetooth GPS: its position, grid locator and port. None when no GPS is
+/// plugged in or it has no fix yet.
+#[derive(Serialize)]
+pub struct GpsFix {
+    latitude: f64,
+    longitude: f64,
+    locator: String,
+    port: String,
+}
+
+#[tauri::command]
+pub async fn gps_fix() -> Option<GpsFix> {
+    let fix = tauri::async_runtime::spawn_blocking(|| crate::gps::read_fix(std::time::Duration::from_secs(3))).await.ok()??;
+    Some(GpsFix { locator: crate::geo::locator_from(fix.latitude, fix.longitude, 6)?, latitude: fix.latitude, longitude: fix.longitude, port: fix.port })
+}
+
+/// This computer's own position, from its location service (Location Services on a Mac). Elsewhere it says None,
+/// and the page asks the web view instead.
+#[tauri::command]
+pub async fn device_location(app: tauri::AppHandle) -> crate::here::Here {
+    crate::here::here(&app, std::time::Duration::from_secs(15)).await
+}
+
+/// The 6-character grid locator of a position (from the device's location service, or a park's listed position).
+#[tauri::command]
+pub fn locator_of(latitude: f64, longitude: f64) -> Option<String> {
+    crate::geo::locator_from(latitude, longitude, 6)
+}
+
 /// What's known about each park reference without going online (looked up before, or in POTA's list): one for
 /// each, None where nothing is.
 #[tauri::command(async)]
@@ -2157,6 +2216,27 @@ pub async fn park_spots() -> CmdResult<Vec<crate::parks::ParkSpot>> {
 #[tauri::command(async)]
 pub fn park_map(state: State<AppState>, reference: String) -> Option<crate::parks::ParkMap> {
     state.parks.map(&reference)
+}
+
+/// A park near a position, and how far its listed position is.
+#[derive(Serialize)]
+pub struct NearPark {
+    #[serde(flatten)]
+    info: crate::parks::ParkInfo,
+    km: f64,
+}
+
+/// The parks nearest a position (within 25 km, closest first, at most 6), from the park lists kept on this
+/// computer: nothing goes online.
+#[tauri::command(async)]
+pub fn parks_near(state: State<AppState>, latitude: f64, longitude: f64) -> Vec<NearPark> {
+    state.parks.near(latitude, longitude, 25.0, 6).into_iter().map(|(info, km)| NearPark { info, km }).collect()
+}
+
+/// For each reference, whether the park list that would hold it is kept on this computer.
+#[tauri::command(async)]
+pub fn parks_checkable(state: State<AppState>, references: Vec<String>) -> Vec<bool> {
+    references.iter().map(|r| state.parks.can_check(r)).collect()
 }
 
 #[tauri::command(async)]
@@ -3846,6 +3926,59 @@ mod tests {
         // Typed: a mistake is said, and nothing changes.
         assert!(set_places(&mut adif, &PlaceEdit { state: "M4".into(), ..Default::default() }).unwrap_err().starts_with("State"));
         assert!(set_places(&mut adif, &PlaceEdit { iota: "XX-1".into(), ..Default::default() }).unwrap_err().starts_with("IOTA"));
+    }
+
+    #[test]
+    fn an_activation_logs_new_rows_are_checked_for_dupes_and_warnings() {
+        for (contest, mine, theirs, warning) in [("pota", "US-0034", "", ""), ("sota", "W4C/CM-001", "Mt Mitchell", "not a summit reference")] {
+            let dir = std::env::temp_dir().join(format!("qsox-activation-rows-{}-{contest}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let state = AppState::new(&dir, &dir);
+            let setup: LogSetup = serde_json::from_str(&format!(
+                r#"{{"contest_id":"{contest}","start":"2026-12-15T00:00:00Z","station":{{"callsign":"KQ4WLR"}},"sent_number":"{mine}"}}"#
+            ))
+            .unwrap();
+            let db = Database::create(&dir.join("t.qsodb")).unwrap();
+            let id = db.create_log("Test", &setup).unwrap();
+            start_log(&state, &db, id).unwrap();
+            let input = |call: &str, rcvd: &str| QsoInput {
+                call: call.into(),
+                band: "20m".into(),
+                mode: "SSB".into(),
+                sent_rst: "59".into(),
+                rcvd_rst: "59".into(),
+                rcvd_exch: rcvd.into(),
+                ..Default::default()
+            };
+            let rows = |l: Logged| match l {
+                Logged::Delta { rows, .. } => serde_json::to_value(&rows).unwrap(),
+                Logged::Row { row } => serde_json::json!([row]),
+                Logged::View { view } => serde_json::from_str(view.qsos.get()).unwrap(),
+            };
+            let newest = |v: serde_json::Value| v.as_array().unwrap().iter().max_by_key(|r| r["id"].as_i64()).cloned().unwrap();
+            log_qso_inner(&state, None, input("W4AAA", ""), None, true).unwrap();
+            // The same station on the same band and mode that day: a dupe, shown as soon as it's logged.
+            let again = newest(rows(log_qso_inner(&state, None, input("W4AAA", ""), None, true).unwrap()));
+            assert_eq!(again["dupe"], true, "{contest}: {again}");
+            if !warning.is_empty() {
+                let odd = newest(rows(log_qso_inner(&state, None, input("K4BBB", theirs), None, true).unwrap()));
+                assert!(odd["warning"].as_str().unwrap_or_default().contains(warning), "{contest}: {odd}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chased_summit_is_kept_in_the_adif_and_read_back() {
+        let mut adif = std::collections::BTreeMap::new();
+        set_places(&mut adif, &PlaceEdit { summit: "w4c/cm001".into(), ..Default::default() }).unwrap();
+        assert_eq!(adif["SOTA_REF"], "W4C/CM-001");
+        assert_eq!(chased_summit(&adif), "W4C/CM-001");
+        assert!(set_places(&mut adif, &PlaceEdit { summit: "Mt Mitchell".into(), ..Default::default() }).unwrap_err().starts_with("Summit"));
+        set_places(&mut adif, &PlaceEdit::default()).unwrap();
+        assert!(!adif.contains_key("SOTA_REF"), "blank clears it");
+        // From another logger: SIG SOTA with SIG_INFO.
+        let imported = std::collections::BTreeMap::from([("SIG".to_string(), "sota".to_string()), ("SIG_INFO".to_string(), "VK2/HU-093".to_string())]);
+        assert_eq!(chased_summit(&imported), "VK2/HU-093");
     }
 
     #[test]
