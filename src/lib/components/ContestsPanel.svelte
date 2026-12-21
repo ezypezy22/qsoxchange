@@ -21,7 +21,40 @@
     const t = setInterval(() => (now = new Date()), 60_000);
     return () => clearInterval(t);
   });
-  let cal = $derived(calendar(contests, now, 7));
+  // Filters: a mode, and where the contest is from (a region keeps the worldwide contests too: they're open to it).
+  // Kept on this computer.
+  const FILTER_KEY = "qsoxchange.contests.filter";
+  const MODES = [
+    ["", "Any mode"],
+    ["CW", "CW"],
+    ["PH", "Phone"],
+    ["RY", "RTTY"],
+    ["DG", "Digital"],
+  ] as const;
+  const REGIONS = ["Australia & Oceania", "Asia", "Europe", "North America", "Worldwide"];
+  let mode = $state("");
+  let region = $state("");
+  try {
+    const f = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}") as { mode?: string; region?: string };
+    mode = f.mode ?? "";
+    region = f.region ?? "";
+  } catch {
+    // Not kept: no filter.
+  }
+  function keep() {
+    try {
+      localStorage.setItem(FILTER_KEY, JSON.stringify({ mode, region }));
+    } catch {
+      // Not kept: chosen again next time.
+    }
+  }
+  let shown = $derived(
+    contests.filter(
+      (c) => (!mode || c.modes.includes(mode)) && (!region || c.region === region || (region !== "Worldwide" && c.region === "Worldwide")),
+    ),
+  );
+  let filtered = $derived(!!mode || !!region);
+  let cal = $derived(calendar(shown, now, 7));
 
   const WA7BNM = "https://www.contestcalendar.com/";
   const ARRL = "https://www.arrl.org/contest-calendar";
@@ -35,6 +68,20 @@
 
 <section>
   <h3>Contests</h3>
+  <div class="filters">
+    <select bind:value={mode} onchange={keep} aria-label="Mode" title="Only the contests with this mode">
+      {#each MODES as [v, label] (v)}<option value={v}>{label}</option>{/each}
+    </select>
+    <select
+      bind:value={region}
+      onchange={keep}
+      aria-label="Where from"
+      title="Only the contests from this part of the world, and the worldwide ones, which are open to it too"
+    >
+      <option value="">Anywhere</option>
+      {#each REGIONS as r (r)}<option value={r}>{r === "Worldwide" ? "Worldwide only" : r}</option>{/each}
+    </select>
+  </div>
   <h4>On now</h4>
   {#if cal.on.length}
     <ul>
@@ -56,7 +103,7 @@
       {/each}
     </ul>
   {:else}
-    <p class="muted small">None of the contests QSOXchange knows is on now.</p>
+    <p class="muted small">None of the contests QSOXchange knows is on now{filtered ? " with these filters" : ""}.</p>
   {/if}
   <h4>Coming up <span class="muted">(7 days)</span></h4>
   {#if cal.soon.length}
@@ -80,7 +127,7 @@
       {/each}
     </ul>
   {:else}
-    <p class="muted small">None in the next 7 days.</p>
+    <p class="muted small">None in the next 7 days{filtered ? " with these filters" : ""}.</p>
   {/if}
   <p class="more small">
     Every contest, including those QSOXchange can't log:
@@ -108,6 +155,16 @@
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--label);
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .filters select {
+    flex: 1;
+    min-width: 8em;
+    font-size: 0.78rem;
   }
   h4 {
     margin: 4px 0 0;
