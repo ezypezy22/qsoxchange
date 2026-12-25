@@ -101,7 +101,7 @@
     /** Say something in the toolbar. */
     onnotice?: (text: string, isError?: boolean) => void;
     /** Spot the call on the entry line: the spot box, with its frequency and a comment to start from. */
-    onspotbox?: (spot: { call: string; freq: number | null; comment: string }) => void;
+    onspotbox?: (spot: { call: string; freq: number | null; comment: string; mode: string; reference: string }) => void;
     /** Look a station up, from a spot on the spectrum. */
     onlookup?: (spot: Spot) => void;
     check?: CheckResult | null;
@@ -567,6 +567,9 @@
       call: callKey,
       freq: rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null,
       comment: comment.trim() || mode,
+      mode,
+      // The park the station's at, when the entry line has it (a park spot clicked, or found in the spots).
+      reference: huntPark && huntFor === callKey ? huntPark.reference : "",
     });
     return true;
   }
