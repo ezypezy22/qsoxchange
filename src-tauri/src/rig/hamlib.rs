@@ -219,6 +219,8 @@ fn contain(child: &Child) {
 fn contain(_child: &Child) {}
 
 pub(crate) fn command(exe: &Path) -> Command {
+    // Changed below on Windows and Linux only.
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(unused_mut))]
     let mut cmd = Command::new(exe);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
