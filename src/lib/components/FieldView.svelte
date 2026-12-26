@@ -7,6 +7,7 @@
   import { locate } from "$lib/location";
   import { api, defaultRst, errorText, qsoOf, type CheckResult, type LogView, type ParkSpot, type Qso, type QsoInput, type QsoRow } from "$lib/api";
   import { bandOfKhz, parseFreqKhz } from "$lib/bands";
+  import { startKhz } from "$lib/bandplan";
   import { parkRefs } from "$lib/exchange";
   import { isMobile } from "$lib/platform";
   import { describeFieldCommands, FIELD_HELP, multipleCalls, parseFieldCommand, type FieldCommand } from "$lib/fieldcmd";
@@ -126,10 +127,35 @@
       if (modes.includes(want) && want !== mode) mode = want;
     });
   });
-  /** Tune the radio (when there's one) to what was typed or tapped: a frequency command, or a park spot. */
+  /** Tune the radio (when there's one) to what was typed or tapped: a band, a mode, a frequency, a park spot. Said
+   * as it's done, and said if the radio wouldn't. */
   function tuneRadio(khz: number, m?: string) {
     if (radioKhz == null) return;
-    api.rigTune(khz * 1000, m ?? null).catch((e) => sayHere(`The radio didn't tune: ${errorText(e)}`));
+    const what = `${(khz / 1000).toFixed(3)} MHz${m ? `, ${m}` : ""}`;
+    sayHere(`Radio to ${what}…`);
+    api
+      .rigTune(khz * 1000, m ?? null)
+      .then((tuned) => sayHere(tuned ? `Radio on ${what}.` : "The radio isn't connected now."))
+      .catch((e) => sayHere(`The radio didn't tune to ${what}: ${errorText(e)}`));
+  }
+
+  /** A band chosen: with a radio, it goes there too, back where this log last worked the band, or where the mode
+   * usually starts on it (14.074 for FT8, 14.030 for CW, 14.250 for SSB). */
+  function chooseBand(b: string) {
+    band = b;
+    if (radioKhz == null) return;
+    const last = view.qsos.findLast((q) => q.band === b && q.freq_khz != null);
+    const khz = last?.freq_khz ?? startKhz(b, mode);
+    if (khz != null) tuneRadio(khz, mode);
+    else sayHere(`Tune the radio to ${b} by hand: there's no usual place for ${mode} there.`);
+  }
+
+  /** A mode chosen: with a radio, it changes mode where it is, but for FT8 and FT4, which go to their frequency. */
+  function chooseMode(m: string) {
+    mode = m;
+    if (radioKhz == null) return;
+    const dial = m === "FT8" || m === "FT4" ? startKhz(band, m) : null;
+    tuneRadio(dial ?? radioKhz, m);
   }
 
   // A frequency typed puts the band where it is.
@@ -205,8 +231,10 @@
 
   async function apply(list: FieldCommand[]) {
     for (const c of list) {
-      if (c.kind === "band") band = c.band;
-      else if (c.kind === "mode") mode = c.mode;
+      // A band or mode alone tunes the radio there; with a frequency in the same line, the frequency does.
+      const withFreq = list.some((x) => x.kind === "freq");
+      if (c.kind === "band") withFreq ? (band = c.band) : chooseBand(c.band);
+      else if (c.kind === "mode") withFreq ? (mode = c.mode) : chooseMode(c.mode);
       else if (c.kind === "freq") {
         freqText = String(c.khz);
         band = c.band;
@@ -569,12 +597,12 @@
           <div class="picker">
             <div class="chips" role="radiogroup" aria-label="Band">
               {#each view.contest.bands as b (b)}
-                <button type="button" role="radio" aria-checked={band === b} class:on={band === b} onclick={() => (band = b)}>{b}</button>
+                <button type="button" role="radio" aria-checked={band === b} class:on={band === b} onclick={() => chooseBand(b)}>{b}</button>
               {/each}
             </div>
             <div class="chips" role="radiogroup" aria-label="Mode">
               {#each view.contest.modes as m (m)}
-                <button type="button" role="radio" aria-checked={mode === m} class:on={mode === m} onclick={() => (mode = m)}>{m}</button>
+                <button type="button" role="radio" aria-checked={mode === m} class:on={mode === m} onclick={() => chooseMode(m)}>{m}</button>
               {/each}
             </div>
             <label class="freq">
