@@ -124,7 +124,7 @@
   import { spotAllowed } from "$lib/spotfilter";
   import { rowMax, rowMin, watch, within } from "$lib/tilemin";
   import { bandLock, multiSingle } from "$lib/bandrule";
-  import { checkForUpdate, reviewUpdate, updates } from "$lib/updates.svelte";
+  import { checkForUpdate, restartNow, reviewUpdate, updates } from "$lib/updates.svelte";
 
   /** The operator's database and the logs in it: the start screen and the chooser show these. */
   let database = $state<DatabaseState | null>(null);
@@ -308,11 +308,15 @@
   }
 
   const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
-  /** Look for a new version quietly; one not seen before is mentioned, beside the Update button. */
+  /** Look for a new version quietly; one not seen before (and not skipped) is offered: its notes open, with
+   * Install, Not now and Skip this version. Not in the middle of a contest: there it's only mentioned, beside the
+   * Update button. */
   async function lookForUpdate() {
     const before = updates.available?.version;
     const found = await checkForUpdate(true);
-    if (found && found.version !== before) say(`QSOXchange ${found.version} is out: Update shows what's new`);
+    if (!found || found.version === before) return;
+    if (view && !view.contest.general) say(`QSOXchange ${found.version} is out: Update shows what's new`);
+    else reviewUpdate();
   }
 
   function say(text: string, isError = false) {
@@ -2442,12 +2446,16 @@
         aria-expanded={menuOpen === "more"}
         title="What doesn't fit in the title bar in a window this narrow">More ▾</button
       >
-      {#if updates.available}
+      {#if updates.installed && updates.available}
+        <button class="update" onclick={restartNow} title="QSOXchange {updates.available.version} is installed: restart to start it"
+          >Restart to update</button
+        >
+      {:else if updates.available}
         <button
           class="update"
           onclick={reviewUpdate}
           disabled={updates.installing}
-          title="See what's new in QSOXchange {updates.available.version}, then install it and restart"
+          title="See what's new in QSOXchange {updates.available.version}, then install it"
           >{updates.installing
             ? `Updating${updates.progress != null ? ` ${Math.round(updates.progress * 100)}%` : "…"}`
             : `Update to ${updates.available.version}`}</button

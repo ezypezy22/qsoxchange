@@ -9,6 +9,15 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## [Unreleased]
 
+### Changed
+
+- **Updates: Install, Skip this version, and Restart.** When a new version is found, its notes open with **Install**,
+  **Not now** and **Skip this version** (in a contest log, only the **Update to …** button and a note, so a contest
+  isn't interrupted). A skipped version isn't offered again, the next one is, and **About › Check for updates** still
+  shows it. Install downloads and installs it, and **Restart now** starts it (or **Later**: it starts the next time
+  QSOXchange opens); the title bar's button says **Restart to update** meanwhile. On Windows the installer closes
+  QSOXchange and opens it again itself, as before.
+
 ### Fixed
 
 - **The main window opens where you can see it:** left on a screen that's no longer there (a second screen or a

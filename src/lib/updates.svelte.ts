@@ -1,13 +1,18 @@
 // New versions of QSOXchange: looked for at startup and every few hours (unless turned off in Settings),
-// and from About. Update shows the new version's notes first; Update now downloads and installs it, then
-// the app restarts into the new version.
+// and from About. A new one shows its notes, with Install, Not now and Skip this version. Install downloads and
+// installs it; then Restart now starts the new version (or it starts the next time QSOXchange opens). On Windows the
+// installer closes QSOXchange and opens it again itself.
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { errorText } from "$lib/api";
+import { offered, skippedVersion, skipVersion } from "$lib/updateskip";
 
 /** The Microsoft Store's build (VITE_QSOX_STORE=1 when it's built): the Store updates it, so it never looks to GitHub
  * and never installs an update itself (it couldn't: the Store's install folder is read-only). */
 export const STORE_BUILD = import.meta.env.VITE_QSOX_STORE === "1";
+
+/** Windows: its installer closes QSOXchange to install, and opens it again, so there's no restart to press. */
+export const ON_WINDOWS = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 
 export const updates = $state<{
   /** A newer version, once found. */
@@ -21,7 +26,18 @@ export const updates = $state<{
   error: boolean;
   /** The new version's notes are showing, before it's installed. */
   reviewing: boolean;
-}>({ available: null, checking: false, installing: false, progress: null, message: "", error: false, reviewing: false });
+  /** Installed, waiting for a restart to start it (not on Windows, which restarts by itself). */
+  installed: boolean;
+}>({
+  available: null,
+  checking: false,
+  installing: false,
+  progress: null,
+  message: "",
+  error: false,
+  reviewing: false,
+  installed: false,
+});
 
 /** Show the new version's release notes, with Update now and Not now. */
 export function reviewUpdate() {
@@ -32,7 +48,26 @@ export function reviewUpdate() {
   updates.reviewing = true;
 }
 
-/** Look for a newer version. `quiet` (at startup) says nothing unless one is found. */
+/** Don't offer this version again (the quiet checks won't; a check from About still shows it). */
+export function skipUpdate() {
+  if (!updates.available || updates.installing || updates.installed) return;
+  skipVersion(updates.available.version);
+  updates.available = null;
+  updates.reviewing = false;
+}
+
+/** Start the version just installed. */
+export async function restartNow(): Promise<void> {
+  try {
+    await relaunch();
+  } catch (e) {
+    updates.message = `Couldn't restart QSOXchange: ${errorText(e)}. Close it and open it again to start the new version.`;
+    updates.error = true;
+  }
+}
+
+/** Look for a newer version. `quiet` (at startup) says nothing unless one is found, and passes over a version
+ * that was skipped. */
 export async function checkForUpdate(quiet: boolean): Promise<Update | null> {
   if (STORE_BUILD) {
     if (!quiet) {
@@ -41,11 +76,13 @@ export async function checkForUpdate(quiet: boolean): Promise<Update | null> {
     }
     return null;
   }
-  if (updates.checking || updates.installing) return updates.available;
+  if (updates.checking || updates.installing || updates.installed) return updates.available;
   updates.checking = true;
   if (!quiet) updates.message = "";
   try {
-    const found = await check();
+    const checked = await check();
+    // A skipped version is passed over by the quiet checks; asked from About, it's shown.
+    const found = checked && (!quiet || offered(checked.version, skippedVersion())) ? checked : null;
     updates.available = found;
     if (!quiet) {
       updates.message = found ? `QSOXchange ${found.version} is available.` : "This is the latest version.";
@@ -70,10 +107,10 @@ export async function checkForUpdate(quiet: boolean): Promise<Update | null> {
   }
 }
 
-/** Download and install the version found, then restart into it. */
+/** Download and install the version found; Restart now (or the next start) then runs it. */
 export async function installUpdate(): Promise<void> {
   const update = updates.available;
-  if (STORE_BUILD || !update || updates.installing) return;
+  if (STORE_BUILD || !update || updates.installing || updates.installed) return;
   updates.installing = true;
   updates.progress = null;
   updates.message = `Downloading QSOXchange ${update.version}…`;
@@ -88,8 +125,11 @@ export async function installUpdate(): Promise<void> {
         updates.progress = total ? Math.min(1, got / total) : null;
       } else if (event.event === "Finished") updates.message = "Installing…";
     });
-    // Windows closes the app itself to run the installer; elsewhere, restart into the new version.
-    await relaunch();
+    // Windows closes the app itself to run the installer, and opens it again. Elsewhere the new version is in place:
+    // it starts when QSOXchange restarts, now or later, as the person chooses.
+    updates.installed = true;
+    updates.progress = null;
+    updates.message = `QSOXchange ${update.version} is installed. Restart QSOXchange to start it.`;
   } catch (e) {
     updates.message = `The update didn't install: ${errorText(e)}`;
     updates.error = true;
