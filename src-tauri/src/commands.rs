@@ -2942,6 +2942,12 @@ pub fn share_log(app: AppHandle, state: State<AppState>) -> CmdResult<Vec<String
     Ok(files.into_iter().map(|(f, _)| f).collect())
 }
 
+/// The IC-705's CI-V traffic kept (last messages each way, in hex), for when something won't work.
+#[tauri::command]
+pub fn rig_traffic() -> Vec<String> {
+    crate::rig::icom_traffic()
+}
+
 /// The Icom radios nearby over Bluetooth (and those paired before), for choosing the IC-705 (the Android app).
 #[tauri::command]
 pub async fn ble_scan(app: AppHandle) -> CmdResult<Vec<crate::rig::ble::Device>> {

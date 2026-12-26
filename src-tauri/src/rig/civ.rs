@@ -136,6 +136,10 @@ pub const READ_FREQ: u8 = 0x03;
 pub const READ_MODE: u8 = 0x04;
 pub const SET_FREQ: u8 = 0x05;
 pub const SET_MODE: u8 = 0x06;
+/// To the VFO (from a memory channel, which takes no frequency).
+pub const VFO_MODE: u8 = 0x07;
+/// The selected (00) or unselected (01) VFO's frequency: newer Icoms' own command for it.
+pub const SET_VFO_FREQ: u8 = 0x25;
 pub const LEVEL: u8 = 0x14;
 pub const SEND_CW: u8 = 0x17;
 pub const DATA_MODE: [u8; 2] = [0x1A, 0x06];

@@ -4,9 +4,33 @@
 
 use super::ble;
 use super::civ::{self, Frame};
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
+
+/// The last CI-V bytes each way, for Settings › Radio to show when something won't work (in hex, newest last).
+static TRACE: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+const TRACE_LINES: usize = 60;
+
+fn trace(dir: &str, bytes: &[u8]) {
+    if bytes.is_empty() {
+        return;
+    }
+    let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
+    let line = format!("{} {dir} {}", chrono::Utc::now().format("%H:%M:%S%.3f"), hex.join(" "));
+    let mut t = TRACE.lock().unwrap_or_else(|e| e.into_inner());
+    t.push_back(line);
+    while t.len() > TRACE_LINES {
+        t.pop_front();
+    }
+}
+
+/// The CI-V traffic kept: what was sent (→) and what came back (←).
+pub fn traffic() -> Vec<String> {
+    TRACE.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
+}
 
 /// The name the radio lists us by, among its paired devices.
 const NAME: &str = "QSOXchange";
@@ -20,6 +44,8 @@ pub struct Client {
     to: u8,
     buf: Vec<u8>,
     heard: Heard,
+    /// While polling: the traffic isn't kept, so what tuning, PTT and CW sent and got stays in it.
+    quiet: bool,
 }
 
 /// What the radio has said of itself: its frequency, mode, data mode, and whether it's transmitting.
@@ -83,13 +109,13 @@ impl Client {
             return Err("Choose your IC-705 first: Settings › Radio › Find radio".into());
         }
         ble::connect(app, address.trim()).await?;
-        let mut c = Client { app: app.clone(), to: civ::IC705, buf: Vec::new(), heard: Heard::default() };
+        let mut c = Client { app: app.clone(), to: civ::IC705, buf: Vec::new(), heard: Heard::default(), quiet: false };
         let [hello, name, token] = civ::pairing(id, NAME);
-        // Each answered in turn: the ID, the name (only while pairing), then the token, and access to the CI-V.
+        // The ID, the name and the token, in turn (Android sends each only once the last is written), then access to
+        // the CI-V. The radio answers the name only while pairing, so its answers aren't waited for: that cost
+        // seconds on every connect.
         c.send(&hello).await?;
-        c.until(ANSWER, |_, p| p.iter().any(|(cmd, _)| *cmd == 0x61)).await?;
         c.send(&name).await?;
-        c.until(ANSWER, |_, p| p.iter().any(|(cmd, _)| *cmd == 0x62)).await?;
         c.send(&token).await?;
         let granted = c.until(Duration::from_secs(8), |_, p| p.iter().any(|(cmd, _)| *cmd == civ::ACCESS_GRANTED)).await?;
         if !granted {
@@ -102,6 +128,9 @@ impl Client {
     }
 
     async fn send(&self, bytes: &[u8]) -> Result<(), String> {
+        if !self.quiet {
+            trace("→", bytes);
+        }
         ble::write(&self.app, bytes).await
     }
 
@@ -117,6 +146,9 @@ impl Client {
         let mut pairing = Vec::new();
         loop {
             let (bytes, connected) = ble::read(&self.app).await?;
+            if !self.quiet {
+                trace("←", &bytes);
+            }
             self.buf.extend(bytes);
             let (f, p) = civ::take_frames(&mut self.buf);
             for frame in &f {
@@ -143,6 +175,13 @@ impl Client {
 
     /// The radio's frequency and mode (as Hamlib names them), and whether it's transmitting, asked afresh.
     pub async fn poll(&mut self) -> Result<(u64, String), String> {
+        self.quiet = true;
+        let polled = self.poll_now().await;
+        self.quiet = false;
+        polled
+    }
+
+    async fn poll_now(&mut self) -> Result<(u64, String), String> {
         self.ask(civ::READ_FREQ, &[]).await?;
         self.ask(civ::READ_MODE, &[]).await?;
         self.ask(civ::DATA_MODE[0], &[civ::DATA_MODE[1]]).await?;
@@ -162,16 +201,21 @@ impl Client {
         self.heard.ptt
     }
 
-    /// Wait for the radio to say done (FB) or not (FA) to what was just sent.
-    async fn done(&mut self, what: &str) -> Result<(), String> {
+    /// The radio's answer to what was just sent: done (FB, true), not done (FA, false), or none in time.
+    async fn answer(&mut self) -> Result<Option<bool>, String> {
         let mut said = None;
         self.until(ANSWER, |f, _| {
             said = f.iter().rev().find(|x| x.to == civ::CONTROLLER && (x.cmd == civ::OK || x.cmd == civ::NG)).map(|x| x.cmd);
             said.is_some()
         })
         .await?;
-        match said {
-            Some(civ::NG) => Err(format!("The IC-705 wouldn't {what}")),
+        Ok(said.map(|c| c == civ::OK))
+    }
+
+    /// Wait for the radio to say done (FB) or not (FA) to what was just sent: an error for not.
+    async fn done(&mut self, what: &str) -> Result<(), String> {
+        match self.answer().await? {
+            Some(false) => Err(format!("The IC-705 wouldn't {what}")),
             _ => Ok(()),
         }
     }
@@ -190,8 +234,27 @@ impl Client {
             self.ask(civ::DATA_MODE[0], &[civ::DATA_MODE[1], u8::from(data), if data { 0x01 } else { 0x00 }]).await?;
             let _ = self.done("change its data mode").await;
         }
-        self.ask(civ::SET_FREQ, &civ::freq_bcd(hz)).await?;
-        self.done("tune there").await
+        // The frequency: Icom's command for it (05), and if the radio says no (on a memory channel, which takes no
+        // frequency), to its VFO and again, then the selected VFO's own command (25 00), which the IC-705 has too.
+        let bcd = civ::freq_bcd(hz);
+        self.ask(civ::SET_FREQ, &bcd).await?;
+        if self.answer().await? == Some(true) {
+            return Ok(());
+        }
+        self.ask(civ::VFO_MODE, &[]).await?;
+        let _ = self.answer().await?;
+        self.ask(civ::SET_FREQ, &bcd).await?;
+        if self.answer().await? == Some(true) {
+            return Ok(());
+        }
+        let mut selected = vec![0x00];
+        selected.extend(bcd);
+        self.ask(civ::SET_VFO_FREQ, &selected).await?;
+        match self.answer().await? {
+            Some(true) => Ok(()),
+            Some(false) => Err("The IC-705 wouldn't take the frequency (05 and 25 refused): Settings › Radio shows what it said".into()),
+            None => Err("The IC-705 didn't answer the frequency: Settings › Radio shows what was sent".into()),
+        }
     }
 
     /// Send CW with the radio's own keyer, at `wpm`.

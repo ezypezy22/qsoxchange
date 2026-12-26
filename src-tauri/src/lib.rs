@@ -237,6 +237,7 @@ pub fn run() {
             commands::share_log,
             commands::keep_awake,
             commands::ble_scan,
+            commands::rig_traffic,
             commands::park_lookup,
             commands::parks_near,
             commands::ausparks_status,
