@@ -361,6 +361,11 @@ pub fn run() {
                     open_file::deliver(app, path);
                 }
             }
+            // The Dock icon clicked: the main window back in front, even minimised, hidden or off every screen.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = &event {
+                mainwindow::bring_back(app);
+            }
             // Quitting from the menu (⌘Q) doesn't close the window first: ask here too. An exit the app makes
             // itself (closing the window, or after asking) has a code, and goes ahead.
             if let tauri::RunEvent::ExitRequested { api, code, .. } = &event {
