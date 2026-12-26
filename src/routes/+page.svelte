@@ -2586,6 +2586,7 @@
     <FieldView
       {view}
       radioKhz={rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null}
+      radioMode={rig.connected ? (rig.rig_mode ?? null) : null}
       notice={showNotice ? notice : ""}
       {noticeIsError}
       onlog={logQso}

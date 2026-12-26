@@ -18,6 +18,7 @@
   let {
     view,
     radioKhz = null,
+    radioMode = null,
     notice = "",
     noticeIsError = false,
     onlog,
@@ -31,6 +32,8 @@
   }: {
     view: LogView;
     radioKhz?: number | null;
+    /** The connected radio's mode, as Hamlib names it (USB, CW, PKTUSB…): the log's follows it. */
+    radioMode?: string | null;
     /** The last thing said (logged, an error): shown under the top bar for a moment. */
     notice?: string;
     noticeIsError?: boolean;
@@ -91,6 +94,43 @@
 
   const rst = $derived(defaultRst(mode));
   const freqKhz = $derived(parseFreqKhz(freqText));
+
+  /** A radio connected (the IC-705 over Bluetooth, say): the band, mode and frequency follow it. */
+  $effect(() => {
+    const khz = radioKhz;
+    if (khz == null) return;
+    untrack(() => {
+      freqText = String(khz);
+      const b = bandOfKhz(khz);
+      if (b && view.contest.bands.includes(b)) band = b;
+    });
+  });
+  $effect(() => {
+    const m = radioMode?.toUpperCase();
+    if (!m) return;
+    untrack(() => {
+      const modes = view.contest.modes;
+      const data = m.startsWith("PKT");
+      // A data mode on the radio: the log's data mode, as chosen (FT8, FT4…), or FT8.
+      const want = data
+        ? (["FT8", "FT4", "RTTY", "PSK31", "JS8"].includes(mode) ? mode : "FT8")
+        : m === "USB" || m === "LSB"
+          ? "SSB"
+          : m === "CWR"
+            ? "CW"
+            : m === "RTTYR"
+              ? "RTTY"
+              : m === "DV"
+                ? "DIGITALVOICE"
+                : m;
+      if (modes.includes(want) && want !== mode) mode = want;
+    });
+  });
+  /** Tune the radio (when there's one) to what was typed or tapped: a frequency command, or a park spot. */
+  function tuneRadio(khz: number, m?: string) {
+    if (radioKhz == null) return;
+    api.rigTune(khz * 1000, m ?? null).catch((e) => sayHere(`The radio didn't tune: ${errorText(e)}`));
+  }
 
   // A frequency typed puts the band where it is.
   $effect(() => {
@@ -170,6 +210,8 @@
       else if (c.kind === "freq") {
         freqText = String(c.khz);
         band = c.band;
+        const m = list.find((x) => x.kind === "mode");
+        tuneRadio(c.khz, m?.kind === "mode" ? m.mode : mode);
       } else if (c.kind === "time") nextTime = c.time;
       else if (c.kind === "now") nextTime = null;
       else if (c.kind === "help") help = !help;
@@ -378,6 +420,7 @@
     theirRef = s.reference;
     p2p = true;
     freqText = s.freq_khz.toString();
+    tuneRadio(s.freq_khz, s.mode.toUpperCase());
     const m = s.mode.toUpperCase();
     if (view.contest.modes.includes(m)) mode = m;
     tab = "log";
