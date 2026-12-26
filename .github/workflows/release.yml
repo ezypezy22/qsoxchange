@@ -9,6 +9,9 @@ name: Release
 #     Actions > Release > Run workflow, choose the tag, and set "platforms" to macos.
 #     (Build the Apple Silicon DMG on your own Mac and attach it with `gh release upload`.)
 #   * "all" builds all three, as this workflow used to on every tag.
+#   * The Android app (the APK, for phones and tablets) is built with every tag, after the desktop installers,
+#     and put on the same release. "android" builds only that: on a tag, onto its release; on a branch, as an
+#     artifact of the run.
 #   * The Microsoft Store package (MSIX) is built with Windows: a tag's is submitted to the Store
 #     (msstore), and it's left with the run, under Artifacts, to upload in Partner Center if
 #     that submission was refused. It isn't put on the release: the Store signs it,
@@ -26,12 +29,12 @@ on:
       platforms:
         description: Which installers to build
         type: choice
-        options: [windows-and-linux, macos, all, store]
+        options: [windows-and-linux, macos, all, store, android]
         default: windows-and-linux
 
 jobs:
   build:
-    if: inputs.platforms != 'store'
+    if: inputs.platforms != 'store' && inputs.platforms != 'android'
     permissions:
       contents: write
     strategy:
@@ -130,7 +133,7 @@ jobs:
   # bundled Hamlib, the logos and src-tauri/windows/msix/AppxManifest.xml, packed with makeappx. Upload the .msix
   # from this run's Artifacts in Partner Center; the Store signs it.
   store:
-    if: github.event_name == 'push' || inputs.platforms != 'macos'
+    if: github.event_name == 'push' || (inputs.platforms != 'macos' && inputs.platforms != 'android')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -240,3 +243,100 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "msstore couldn't sign in to Partner Center" }
           msstore publish "${{ steps.msix.outputs.file }}" --appId 9NSB8G11CD1V
           if ($LASTEXITCODE -ne 0) { throw "msstore publish failed" }
+
+  # The Android app, for phones and tablets (64-bit ARM, Android 8 or later): the signed APK, put on the tag's
+  # release beside the desktop installers. After the desktop job, which makes the draft release it goes on.
+  # Signed with the release key: the repository secrets ANDROID_KEYSTORE (the .jks file, base64) and
+  # ANDROID_KEY_PASSWORD. Without them it fails rather than make an APK that can't update the one people have.
+  android:
+    needs: build
+    if: >-
+      always() && needs.build.result != 'failure' && needs.build.result != 'cancelled' &&
+      (github.event_name == 'push' || inputs.platforms == 'android' || inputs.platforms == 'all')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+
+      # Downloads only, not the build: Tauri's and wry's build scripts write the app's Kotlin glue (TauriActivity
+      # and the rest, kept out of git) as they run, and a cached build wouldn't run them.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "./src-tauri -> target"
+          cache-targets: "false"
+
+      - run: npm ci
+
+      - name: Set version from tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = process.env.VERSION.replace(/^v/, "");
+            for (const f of ["package.json", "src-tauri/tauri.conf.json"]) {
+              const j = JSON.parse(fs.readFileSync(f, "utf8"));
+              j.version = v;
+              fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
+            }
+            const c = "src-tauri/Cargo.toml";
+            fs.writeFileSync(c, fs.readFileSync(c, "utf8").replace(/^version = ".*"$/m, `version = "${v}"`));
+          '
+
+      - name: The signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::Set the ANDROID_KEYSTORE and ANDROID_KEY_PASSWORD secrets (see the README's Android section)"
+            exit 1
+          fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Build the APK
+        env:
+          QSOX_ANDROID_KEYSTORE: ${{ runner.temp }}/release.jks
+          QSOX_ANDROID_KEY_ALIAS: qsoxchange
+          QSOX_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android build --apk --target aarch64
+          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "QSOXchange_${v}_android-arm64.apk"
+          echo "APK=QSOXchange_${v}_android-arm64.apk" >> "$GITHUB_ENV"
+
+      - name: Put it on the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" "$APK" --clobber
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref_type != 'tag'
+        with:
+          name: QSOXchange-android
+          path: ${{ env.APK }}
+          if-no-files-found: error
+
+      - name: Forget the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

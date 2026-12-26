@@ -26,8 +26,9 @@ const notes = `## QSOXchange ${v}
 | **Windows** | \`QSOXchange_${v}_x64-setup.exe\` (or the \`.msi\`) |
 | **Linux** | \`QSOXchange_${v}_amd64.AppImage\`, \`.deb\` or \`QSOXchange-${v}-1.x86_64.rpm\` |
 | **macOS** | \`QSOXchange_${v}_universal.dmg\`, if it's been built for this version |
+| **Android** phone or tablet | \`QSOXchange_${v}_android-arm64.apk\` (Android 8 or later) |
 
-Windows may show a SmartScreen warning: choose **More info, Run anyway**. On macOS, the first time, right-click the app and choose **Open**.
+Windows may show a SmartScreen warning: choose **More info, Run anyway**. On macOS, the first time, right-click the app and choose **Open**. On Android, open the APK on the phone and allow installing from your browser (or Files) when it asks; a newer one installs over it, keeping your logs.
 
 ### What's new
 
