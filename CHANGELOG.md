@@ -53,6 +53,9 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   now, as well as passwords, keys and tokens, and your user name in folder paths shows as `~`. A key or password is
   also hidden wherever else it turns up, such as in a service's error quoting what it was sent. Your callsign, grid
   square, state and country are still in it, as they help with sorting out problems.
+- **A field computer doesn't upload as you log** (#14): once it's paired with a main logger, its contacts aren't sent
+  to QRZ, Club Log, eQSL or LoTW as they're logged, in any log, as in a park or summit activation. The main logger
+  uploads them when they arrive, so each goes up once, from one place. **Upload new contacts** still works there.
 
 ### Fixed
 

@@ -2073,6 +2073,12 @@ pub fn log_qso(app: AppHandle, state: State<AppState>, input: QsoInput) -> CmdRe
 
 /// Log a contact. `operator` is who made it, when someone other than the host did; `local` is whether it was
 /// made at this computer's own radio, which is what spots it on the radio.
+/// Whether this computer is a field computer (paired with a main logger, over the network or by file): its contacts go
+/// home in a hand-off, and the main logger uploads them, so nothing is uploaded from here as it's logged (#14).
+fn sends_home(state: &AppState) -> bool {
+    state.database.guard().as_ref().is_some_and(|db| crate::handoff::paired_with(db).ok().flatten().is_some())
+}
+
 pub fn log_qso_inner(
     state: &AppState,
     app: Option<&AppHandle>,
@@ -2080,6 +2086,8 @@ pub fn log_qso_inner(
     operator: Option<&str>,
     local: bool,
 ) -> CmdResult<Logged> {
+    // Before the log: never the database and the log at once.
+    let field_computer = sends_home(state);
     with_log(state, |log| {
         if !callsign::is_plausible(&input.call) {
             return Err(format!("'{}' is not a valid callsign", input.call.trim()));
@@ -2101,8 +2109,9 @@ pub fn log_qso_inner(
         }
         log.store.insert(&mut q)?;
         // A park or summit activation is usually out of reach of the internet: nothing is sent as it's logged.
-        // Upload new contacts sends them all from home (each online log knows which it has).
-        let app = app.filter(|_| !log.def.is_activation());
+        // Upload new contacts sends them all from home (each online log knows which it has). Nor from a field
+        // computer, in any log: the main logger uploads what it's sent, once, so it isn't uploaded from both.
+        let app = app.filter(|_| !log.def.is_activation() && !field_computer);
         let clublog = state.settings.guard().clublog.clone();
         // Without an API key Club Log refuses every contact: don't try (Settings says why).
         if clublog.realtime && clublog.ready() && app.is_some() {
@@ -5115,6 +5124,33 @@ mod tests {
         // Typed: a mistake is said, and nothing changes.
         assert!(set_places(&mut adif, &PlaceEdit { state: "M4".into(), ..Default::default() }).unwrap_err().starts_with("State"));
         assert!(set_places(&mut adif, &PlaceEdit { iota: "XX-1".into(), ..Default::default() }).unwrap_err().starts_with("IOTA"));
+    }
+
+    #[test]
+    fn a_field_computer_leaves_the_uploads_to_its_main_logger() {
+        let dir = std::env::temp_dir().join(format!("qsox-sends-home-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::new(&dir, &dir);
+        assert!(!sends_home(&state), "no database open");
+        let db = Database::create(&dir.join("laptop.qsodb")).unwrap();
+        *state.database.guard() = Some(db);
+        assert!(!sends_home(&state), "a computer that isn't paired uploads as it logs, as before");
+        let (key, _) = crate::handoff::new_key().unwrap();
+        crate::handoff::set_paired_with(
+            state.database.guard().as_ref().unwrap(),
+            &crate::handoff::PairedWith {
+                desktop_id: String::new(),
+                desktop_name: String::new(),
+                device_name: "Field laptop".into(),
+                key,
+                address: String::new(),
+                desktop_key: String::new(),
+                paired: "2026-12-26T00:00:00Z".into(),
+            },
+        )
+        .unwrap();
+        assert!(sends_home(&state), "paired, even by file: the main logger uploads");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

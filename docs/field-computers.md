@@ -76,6 +76,10 @@ through. Uploads happen in the background, so the field computer doesn't wait fo
 
 If a service is set up but not "as they're logged", use that service's **Upload new contacts**, as for any log.
 
+A field computer itself doesn't upload as you log, whatever its own Settings say: once it's paired, its contacts wait for the
+main logger, so each goes up once, from one place. **Upload new contacts** still works on it, if you ever want to upload from
+there; the main logger then skips the contacts already marked as sent.
+
 ## Lists kept up to date
 
 A field computer needs some lists offline: POTA's, VKFF's and AUSParks' park lists (to name and check parks), the
