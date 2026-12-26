@@ -174,6 +174,29 @@
     if (!list.some((c) => ["spot", "undo", "help", "share"].includes(c.kind))) sayHere(`Now: ${describeFieldCommands(list)}.`);
   }
 
+  /** The screen kept on through an activation (as long as QSOXchange is in front): a choice kept on this device. */
+  const AWAKE_KEY = "qsoxchange.field.awake";
+  let awake = $state(
+    (() => {
+      try {
+        return localStorage.getItem(AWAKE_KEY) !== "0";
+      } catch {
+        return true;
+      }
+    })(),
+  );
+  $effect(() => {
+    const on = awake;
+    try {
+      localStorage.setItem(AWAKE_KEY, on ? "1" : "0");
+    } catch {
+      // Not kept: it's on again next time.
+    }
+    api.keepAwake(on).catch(() => {});
+  });
+  // Out of the field view (a computer trying it, say): the screen sleeps as it would.
+  onMount(() => () => void api.keepAwake(false).catch(() => {}));
+
   /** The log's files to another app (email, Drive, a browser for the POTA upload page). */
   let sharing = $state(false);
   let shared = $state("");
@@ -289,6 +312,7 @@
       undoTimer = setTimeout(() => (undo = null), 8000);
       call = theirRef = sentRst = rcvdRst = name = comment = "";
       nextTime = null;
+      p2p = more = false;
       check = null;
       callInput?.focus();
     } catch (err) {
@@ -310,6 +334,7 @@
   function workSpot(s: ParkSpot) {
     call = s.activator.toUpperCase();
     theirRef = s.reference;
+    p2p = true;
     freqText = s.freq_khz.toString();
     const m = s.mode.toUpperCase();
     if (view.contest.modes.includes(m)) mode = m;
@@ -318,7 +343,19 @@
   }
 
   // The newest first; an activation is a few hundred contacts at most, but a big general log is cut short.
-  const recent = $derived(view.qsos.slice(-300).reverse());
+  const recent = $derived(view.qsos.slice(-300));
+  // The newest kept in sight: at the foot of the list, just above the entry.
+  let listEl: HTMLOListElement | undefined = $state();
+  $effect(() => {
+    void view.qsos.length;
+    void tab;
+    tick().then(() => listEl && (listEl.scrollTop = listEl.scrollHeight));
+  });
+  /** The band, mode and frequency buttons, shown from their pill. */
+  let picker = $state(false);
+  /** Their park (or summit) box, for a park-to-park: shown from the P2P pill, or while it has something in it. */
+  let p2p = $state(false);
+  const showRef = $derived(p2p || !!theirRef.trim());
   const today = $derived(new Date().toISOString().slice(0, 10));
   const onDay = $derived(view.qsos.filter((q) => !q.dupe && q.time.startsWith(today)).length);
   const parksWorked = $derived(new Set(view.qsos.flatMap((q) => parkRefs(q.park || (pota ? q.rcvd_exch : "")))));
@@ -360,10 +397,104 @@
 
   <div class="body">
     <section class="main" aria-label="Log a contact">
-      <form class="card" bind:this={cardEl} onsubmit={log}>
-        <div class="row">
+      <!-- The contacts, oldest first, the newest just above the entry (and kept in sight as they're logged). -->
+      <ol class="qsos" aria-label="Contacts" bind:this={listEl}>
+        {#each recent as q, i (q.id)}
+          <li>
+            <button class:dupe={q.dupe} onclick={() => onedit(q)}>
+              <span class="n muted">{view.qsos.length - recent.length + i + 1}</span>
+              <span class="t mono muted">{hhmm(q.time)}z</span>
+              <span class="b mono muted">{q.band}</span>
+              <span class="c mono">{q.call}</span>
+              {#if activation && q.rcvd_exch}<span class="p2p mono">{q.rcvd_exch}</span>{/if}
+              {#if q.sent_rst || q.rcvd_rst}<span class="r mono muted">{q.sent_rst} {q.rcvd_rst}</span>{/if}
+            </button>
+          </li>
+        {:else}
+          <li class="empty muted">No contacts yet. The first one's the hardest.</li>
+        {/each}
+      </ol>
+
+      {#if said}<div class="said" aria-live="polite">{said}</div>{/if}
+      {#if undo}
+        <div class="undo">
+          <span>Logged <b class="mono">{undo.call}</b></span>
+          <button onclick={undoLast}>Undo</button>
+        </div>
+      {/if}
+      {#if help}
+        <div class="help">
+          <dl>
+            {#each FIELD_HELP as [what, does] (what)}<dt class="mono">{what}</dt><dd>{does}</dd>{/each}
+          </dl>
+          <button type="button" onclick={() => (help = false)}>Close</button>
+        </div>
+      {/if}
+
+      <!-- The entry, docked at the foot, in thumb's reach (and just above the keyboard while typing). -->
+      <form class="dock" bind:this={cardEl} onsubmit={log}>
+        <div class="pills">
+          <button type="button" class="pill" class:set={!!nextTime} onclick={() => (nextTime ? (nextTime = null) : (help = !help))} title={nextTime ? "Back to now" : "Commands"}>
+            <span aria-hidden="true">⏱</span> {nextTime ? `${hhmm(nextTime)}z ×` : `${utc}z`}
+          </button>
+          <button type="button" class="pill" class:open={picker} onclick={() => (picker = !picker)} aria-expanded={picker}>
+            <span aria-hidden="true">📻</span> {band} · {mode}{freqKhz ? ` · ${(freqKhz / 1000).toFixed(3)}` : ""}
+          </button>
+          {#if activation}
+            <button type="button" class="pill" class:open={showRef} onclick={() => (p2p = !showRef)} aria-pressed={showRef}>
+              <span aria-hidden="true">{pota ? "🌲" : "⛰"}</span> {pota ? "P2P" : "S2S"}
+            </button>
+          {/if}
+          <button type="button" class="pill" class:open={more} onclick={() => (more = !more)} aria-pressed={more}>
+            <span aria-hidden="true">📝</span> Name, note
+          </button>
+        </div>
+
+        {#if picker}
+          <div class="picker">
+            <div class="chips" role="radiogroup" aria-label="Band">
+              {#each view.contest.bands as b (b)}
+                <button type="button" role="radio" aria-checked={band === b} class:on={band === b} onclick={() => (band = b)}>{b}</button>
+              {/each}
+            </div>
+            <div class="chips" role="radiogroup" aria-label="Mode">
+              {#each view.contest.modes as m (m)}
+                <button type="button" role="radio" aria-checked={mode === m} class:on={mode === m} onclick={() => (mode = m)}>{m}</button>
+              {/each}
+            </div>
+            <label class="freq">
+              <span>kHz</span>
+              <input class="mono" bind:value={freqText} inputmode="decimal" placeholder={radioKhz ? String(radioKhz) : "14285"} autocomplete="off" />
+            </label>
+          </div>
+        {/if}
+        {#if more}
+          <div class="row">
+            <label class="grow"><span>Name</span><input bind:value={name} placeholder={shown?.known_name ?? ""} autocomplete="off" /></label>
+            <label class="grow"><span>Comment</span><input bind:value={comment} autocomplete="off" /></label>
+          </div>
+        {/if}
+
+        <div class="status" aria-live="polite">
+          {#if error}
+            <span class="bad">{error}</span>
+          {:else if cmds}
+            <span class="cmd">↵ {describeFieldCommands(cmds, new Date(now))}</span>
+          {:else if shown}
+            {#if shown.result.dupe}<span class="bad">Dupe: worked on {band} {mode} already</span>
+            {:else if shown.previous.length}<span class="warn">Worked {shown.previous.length}× before</span>{/if}
+            {#if country}<span>{country}</span>{/if}
+            {#if shown.known_name}<b>{shown.known_name}</b>{/if}
+            {#if shown.result.distance_km != null}<span class="muted">{Math.round(shown.result.distance_km)} km</span>{/if}
+            {#if shown.result.warning}<span class="warn">{shown.result.warning}</span>{/if}
+          {:else}
+            <span class="muted">{call ? " " : "A call, or a command (? for the list)"}</span>
+          {/if}
+        </div>
+
+        <div class="entry">
           <label class="callbox">
-            <span>Call</span>
+            <span>Their call</span>
             <input
               bind:this={callInput}
               class="mono call"
@@ -377,55 +508,6 @@
               placeholder="VK2ABC"
             />
           </label>
-          {#if activation}
-            <label class="refbox">
-              <span>{pota ? "Their park" : "Their summit"}</span>
-              <input
-                class="mono"
-                value={theirRef}
-                oninput={tidyRef}
-                autocapitalize="characters"
-                autocomplete="off"
-                spellcheck="false"
-                enterkeyhint="send"
-                placeholder={pota ? "P2P" : "S2S"}
-              />
-            </label>
-          {/if}
-        </div>
-
-        <div class="status" aria-live="polite">
-          {#if error}
-            <span class="bad">{error}</span>
-          {:else if cmds}
-            <span class="cmd">↵ {describeFieldCommands(cmds, new Date(now))}</span>
-          {:else if shown}
-            {#if shown.result.dupe}<span class="bad">Dupe: worked on {band} {mode} already</span>
-            {:else if shown.previous.length}<span class="warn">Worked {shown.previous.length}× before</span>{/if}
-            {#if shown.known_name}<span>{shown.known_name}</span>{/if}
-            {#if country}<span class="muted">{country}</span>{/if}
-            {#if shown.result.distance_km != null}<span class="muted">{Math.round(shown.result.distance_km)} km</span>{/if}
-            {#if shown.result.warning}<span class="warn">{shown.result.warning}</span>{/if}
-          {:else}
-            <span class="muted">{call ? " " : "Type a call, or a command (? for the list)"}</span>
-          {/if}
-        </div>
-        {#if nextTime}
-          <div class="pill">
-            <span>Next contact at <b class="mono">{hhmm(nextTime)}Z</b>{nextTime.slice(0, 10) !== today ? ` on ${nextTime.slice(0, 10)}` : ""}</span>
-            <button type="button" onclick={() => (nextTime = null)} aria-label="Back to now">×</button>
-          </div>
-        {/if}
-        {#if help}
-          <div class="help">
-            <dl>
-              {#each FIELD_HELP as [what, does] (what)}<dt class="mono">{what}</dt><dd>{does}</dd>{/each}
-            </dl>
-            <button type="button" onclick={() => (help = false)}>Close</button>
-          </div>
-        {/if}
-
-        <div class="row">
           <label class="rst">
             <span>Sent</span>
             <input class="mono" bind:value={sentRst} inputmode="numeric" placeholder={rst} autocomplete="off" />
@@ -434,64 +516,26 @@
             <span>Rcvd</span>
             <input class="mono" bind:value={rcvdRst} inputmode="numeric" placeholder={rst} autocomplete="off" />
           </label>
-          <label class="freq">
-            <span>kHz</span>
-            <input class="mono" bind:value={freqText} inputmode="decimal" placeholder={radioKhz ? String(radioKhz) : "14285"} autocomplete="off" />
-          </label>
-        </div>
-
-        <div class="chips" role="radiogroup" aria-label="Band">
-          {#each view.contest.bands as b (b)}
-            <button type="button" role="radio" aria-checked={band === b} class:on={band === b} onclick={() => (band = b)}>{b}</button>
-          {/each}
-        </div>
-        <div class="chips" role="radiogroup" aria-label="Mode">
-          {#each view.contest.modes as m (m)}
-            <button type="button" role="radio" aria-checked={mode === m} class:on={mode === m} onclick={() => (mode = m)}>{m}</button>
-          {/each}
-        </div>
-
-        {#if more}
-          <div class="row">
-            <label class="grow"><span>Name</span><input bind:value={name} placeholder={shown?.known_name ?? ""} autocomplete="off" /></label>
-          </div>
-          <div class="row">
-            <label class="grow"><span>Comment</span><input bind:value={comment} autocomplete="off" /></label>
-          </div>
-        {/if}
-
-        <div class="actions">
-          <button type="button" class="ghost" onclick={() => (more = !more)}>{more ? "Less" : "Name, comment…"}</button>
-          <button type="submit" class="log" class:apply={!!cmds} disabled={!call.trim() || busy}
-            >{cmds ? (cmds.some((c) => c.kind === "spot") ? "Spot" : "Apply") : "Log"}</button
+          {#if activation && showRef}
+            <label class="refbox">
+              <span>{pota ? "Their park" : "Summit"}</span>
+              <input
+                class="mono"
+                value={theirRef}
+                oninput={tidyRef}
+                autocapitalize="characters"
+                autocomplete="off"
+                spellcheck="false"
+                enterkeyhint="send"
+                placeholder={pota ? "AU-1961" : "VK2/HU-001"}
+              />
+            </label>
+          {/if}
+          <button type="submit" class="log" class:apply={!!cmds} disabled={!call.trim() || busy} aria-label={cmds ? "Apply" : "Log"}
+            >{cmds ? (cmds.some((c) => c.kind === "spot") ? "Spot" : "Go") : "⬆"}</button
           >
         </div>
       </form>
-
-      {#if said}<div class="said" aria-live="polite">{said}</div>{/if}
-      {#if undo}
-        <div class="undo">
-          <span>Logged <b class="mono">{undo.call}</b></span>
-          <button onclick={undoLast}>Undo</button>
-        </div>
-      {/if}
-
-      <ol class="qsos" aria-label="Contacts, newest first">
-        {#each recent as q, i (q.id)}
-          <li>
-            <button class:dupe={q.dupe} onclick={() => onedit(q)}>
-              <span class="n muted">{view.qsos.length - i}</span>
-              <span class="t mono muted">{hhmm(q.time)}</span>
-              <span class="c mono">{q.call}</span>
-              <span class="bm">{q.band} {q.mode}</span>
-              {#if q.sent_rst || q.rcvd_rst}<span class="r mono muted">{q.sent_rst}/{q.rcvd_rst}</span>{/if}
-              {#if activation && q.rcvd_exch}<span class="p2p mono">{q.rcvd_exch}</span>{/if}
-            </button>
-          </li>
-        {:else}
-          <li class="empty muted">No contacts yet. The first one's the hardest.</li>
-        {/each}
-      </ol>
     </section>
 
     <section class="side" aria-label={side === "spots" ? "Park spots" : "Activation"}>
@@ -508,6 +552,12 @@
           <SummitPanel {view} />
         {:else}
           <p class="muted pad">This log isn't a park or summit activation: start one with ＋.</p>
+        {/if}
+        {#if side !== "spots"}
+          <label class="awake">
+            <input type="checkbox" bind:checked={awake} />
+            <span><b>Keep the screen on</b><span class="muted"> while QSOXchange is in front: no unlocking between contacts. Off saves the battery.</span></span>
+          </label>
         {/if}
         {#if side !== "spots" && view.qsos.length}
           <div class="share">
@@ -640,8 +690,7 @@
   .main {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 12px;
+    overflow: hidden;
   }
   /* A phone shows one pane at a time. */
   .field[data-tab="log"] .side,
@@ -652,15 +701,6 @@
     display: none;
   }
 
-  .card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-  }
   .row {
     display: flex;
     gap: 10px;
@@ -742,54 +782,11 @@
     color: var(--primary-fg);
     font-weight: 700;
   }
-  .actions {
-    display: flex;
-    gap: 10px;
-  }
-  .ghost {
-    min-height: 52px;
-    padding: 0 14px;
-    background: transparent;
-    border: 1px solid var(--border);
-    color: var(--muted);
-    border-radius: 8px;
-  }
-  .log {
-    flex: 1;
-    min-height: 52px;
-    font-size: 1.2rem;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    background: var(--primary);
-    border: 1px solid var(--primary-border);
-    color: var(--primary-fg);
-    border-radius: 8px;
-  }
-  .log:disabled {
-    opacity: 0.45;
-  }
 
   .cmd {
     color: var(--accent);
     font-weight: 600;
   }
-  .log.apply {
-    background: var(--panel-2);
-    color: var(--accent);
-    border-color: var(--accent);
-  }
-  .pill {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 4px 4px 4px 12px;
-    border: 1px solid var(--warn);
-    color: var(--warn);
-    border-radius: 8px;
-  }
-  .pill button,
   .help button {
     min-height: 40px;
     min-width: 40px;
@@ -844,6 +841,27 @@
     border: 1px solid var(--primary-border);
     color: var(--primary-fg);
   }
+  .awake {
+    display: flex;
+    flex-direction: row;
+    gap: 12px;
+    align-items: flex-start;
+    margin: 10px 0 0;
+    padding: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-size: 0.9rem;
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--fg);
+  }
+  .awake input {
+    width: 24px;
+    height: 24px;
+    min-height: 0;
+    flex: none;
+  }
   .said-small {
     color: var(--ok);
   }
@@ -852,6 +870,95 @@
     background: var(--panel-2);
     border: 1px solid var(--border);
     border-radius: 8px;
+  }
+  .b {
+    width: 3em;
+    font-size: 0.9rem;
+  }
+  .said,
+  .undo,
+  .help {
+    margin: 6px 10px 0;
+  }
+  /* The entry at the foot: pills, what's known of the call, and the boxes with the Log button. */
+  .dock {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px 12px;
+    background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+    border-top: 2px solid var(--accent);
+  }
+  .pills {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .pills::-webkit-scrollbar {
+    display: none;
+  }
+  .pill {
+    flex: none;
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 30%, var(--panel-2));
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    color: var(--fg);
+    font-size: 0.95rem;
+    font-weight: 600;
+    box-shadow: none;
+    white-space: nowrap;
+  }
+  .pill.open {
+    background: var(--primary);
+    color: var(--primary-fg);
+  }
+  .pill.set {
+    border-color: var(--warn);
+    color: var(--warn);
+  }
+  .picker {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .picker .freq {
+    max-width: 12em;
+  }
+  .entry {
+    display: flex;
+    gap: 8px;
+    align-items: flex-end;
+  }
+  .entry .rst {
+    flex: 0 0 3.6em;
+  }
+  .entry .rst input {
+    padding: 10px 6px;
+    text-align: center;
+  }
+  .log {
+    flex: none;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    font-size: 1.5rem;
+    font-weight: 800;
+    background: var(--primary);
+    border: 1px solid var(--primary-border);
+    color: var(--primary-fg);
+    box-shadow: none;
+  }
+  .log:disabled {
+    opacity: 0.45;
+  }
+  .log.apply {
+    font-size: 0.95rem;
+    background: var(--panel-2);
+    color: var(--accent);
+    border-color: var(--accent);
   }
   .undo {
     display: flex;
@@ -873,12 +980,13 @@
   }
 
   .qsos {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     list-style: none;
     margin: 0;
     padding: 0;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    overflow: hidden;
   }
   .qsos li + li {
     border-top: 1px solid var(--border);
@@ -886,10 +994,10 @@
   .qsos button {
     display: flex;
     align-items: baseline;
-    gap: 10px;
+    gap: 12px;
     width: 100%;
-    min-height: 48px;
-    padding: 10px 12px;
+    min-height: 40px;
+    padding: 6px 14px;
     background: var(--panel);
     border: none;
     color: var(--fg);
@@ -914,9 +1022,6 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .bm {
-    font-size: 0.85rem;
   }
   .r {
     font-size: 0.85rem;

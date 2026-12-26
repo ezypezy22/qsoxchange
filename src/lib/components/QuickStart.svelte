@@ -47,6 +47,10 @@
   let call = $state(untrack(() => callsign.toUpperCase()));
   let refText = $state("");
   let grid = $state("");
+  /** A grid typed by hand: kept, whatever park is chosen. */
+  let gridTyped = $state(false);
+  /** Where the grid came from, when it's the park's rather than the GPS's. */
+  let gridFrom = $state("");
   let located = $state<Located | null>(null);
   let locating = $state(false);
   let near = $state<(ParkInfo & { km: number })[]>([]);
@@ -126,6 +130,33 @@
     let next = now.includes(ref) ? now.filter((r) => r !== ref) : [...now.filter((r) => !(isWwff(r) && isWwff(ref))), ref];
     refText = next.join(", ");
   }
+
+  /** The grid follows the park chosen: its listed position's grid, unless the GPS puts you in the park already (its
+   * fix is more exact than the park's middle) or a grid was typed. Away from the park (a GPS fix at home, or none),
+   * the GPS's grid would be home's. */
+  $effect(() => {
+    const first = refs[0];
+    if (!first || untrack(() => gridTyped)) return;
+    const here = untrack(() => near.find((n) => n.reference === first) ?? near.find((n) => refs.includes(n.reference)));
+    const fix = untrack(() => located);
+    if (here && fix?.source === "device" && here.km < 1) {
+      grid = fix.locator;
+      gridFrom = "";
+      return;
+    }
+    let current = true;
+    (async () => {
+      const info = here ?? (await api.parkLookup([first]).catch(() => []))[0] ?? null;
+      let g = info?.grid && isLocator(info.grid) ? info.grid : "";
+      if (!g && info?.latitude != null && info.longitude != null) g = (await api.locatorOf(info.latitude, info.longitude).catch(() => null)) ?? "";
+      if (!g) g = (await fromParks(refs).catch(() => null))?.locator ?? "";
+      if (current && g && !gridTyped) {
+        grid = g;
+        gridFrom = `From ${info?.reference ?? first}'s listed position: check it, a park can cover several squares.`;
+      }
+    })();
+    return () => (current = false);
+  });
 
   // The same park in the other programs (POTA, VKFF, AUSParks): offered for a two-fer or three-fer.
   $effect(() => {
@@ -281,10 +312,17 @@
       </label>
       <label class="grow">
         <span>Grid</span>
-        <input class="mono" bind:value={grid} autocomplete="off" spellcheck="false" placeholder={kind === "pota" ? "From the park" : "QF56od"} />
+        <input
+          class="mono"
+          bind:value={grid}
+          oninput={() => ((gridTyped = true), (gridFrom = ""))}
+          autocomplete="off"
+          spellcheck="false"
+          placeholder={kind === "pota" ? "From the park" : "QF56od"}
+        />
       </label>
     </div>
-    {#if located}<p class="muted small-note">{located.label}</p>{/if}
+    {#if gridFrom}<p class="warn small-note">{gridFrom}</p>{:else if located}<p class="muted small-note">{located.label}</p>{/if}
 
     {#if error}<p class="bad">{error}</p>{/if}
   </div>
@@ -535,6 +573,9 @@
   .small-note {
     margin: -8px 0 0;
     font-size: 0.85rem;
+  }
+  .warn {
+    color: var(--warn);
   }
   .bad {
     color: var(--bad);
