@@ -365,17 +365,21 @@ pub struct PnpConfig {
     pub api_key: String,
 }
 
-/// A spot of yourself, activating a park: where, on what, and a word for the hunters.
+/// A spot of an activator at a park, yourself or a station you hear: where, on what, and a word for the hunters.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SelfSpot {
     pub activator: String,
+    /// Who's spotting: empty when it's the activator spotting themselves.
+    #[serde(default)]
+    pub spotter: String,
     pub reference: String,
     pub freq_khz: f64,
     pub mode: String,
     pub comment: String,
 }
 
-/// Spot yourself: a POTA park to POTA, a WWFF reference to ParksnPeaks. What happened, as a sentence.
+/// Spot an activator (yourself, or a station you hear): a POTA park to POTA, a WWFF reference to ParksnPeaks. What
+/// happened, as a sentence.
 pub async fn spot(s: &SelfSpot, pnp: &PnpConfig) -> Result<String, String> {
     let client = crate::commands::shared_http();
     let reference = rules::park_ref(&s.reference).ok_or_else(|| format!("{} isn't a park reference", s.reference))?;
@@ -383,6 +387,10 @@ pub async fn spot(s: &SelfSpot, pnp: &PnpConfig) -> Result<String, String> {
     if activator.is_empty() {
         return Err("Set your callsign in the log setup first".into());
     }
+    let spotter = match s.spotter.trim().to_ascii_uppercase() {
+        own if own.is_empty() => activator.clone(),
+        own => own,
+    };
     let freq = format!("{:.1}", s.freq_khz);
     if rules::is_wwff(&reference) {
         if pnp.user_id.trim().is_empty() || pnp.api_key.trim().is_empty() {
@@ -392,7 +400,7 @@ pub async fn spot(s: &SelfSpot, pnp: &PnpConfig) -> Result<String, String> {
             "userID": pnp.user_id.trim(),
             "APIKey": pnp.api_key.trim(),
             "activator": activator,
-            "spotter": activator,
+            "spotter": spotter,
             "reference": reference,
             "frequency": freq,
             "mode": s.mode,
@@ -409,7 +417,7 @@ pub async fn spot(s: &SelfSpot, pnp: &PnpConfig) -> Result<String, String> {
         // As pota.app's own page posts it: no account, the spotter is you.
         let body = serde_json::json!({
             "activator": activator,
-            "spotter": activator,
+            "spotter": spotter,
             "frequency": freq,
             "reference": reference,
             "mode": s.mode,

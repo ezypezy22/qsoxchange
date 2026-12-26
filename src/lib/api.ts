@@ -1571,8 +1571,9 @@ export const api = {
   contestHistory: () => invoke<ContestRun[]>("contest_history"),
   /** The contacts made from a park across every log (each station once per band, mode and UTC day). */
   parkContactsTotal: (reference: string) => invoke<number>("park_contacts_total", { reference }),
-  /** Spot yourself for each reference (POTA's to POTA, WWFF's to ParksnPeaks): a sentence for each, ✗ for a failure. */
-  parkSpot: (spots: { activator: string; reference: string; freq_khz: number; mode: string; comment: string }[]) =>
+  /** Spot an activator for each reference (POTA's to POTA, WWFF's to ParksnPeaks): a sentence for each, ✗ for a
+   * failure. `spotter` is who's spotting, when it isn't the activator themselves. */
+  parkSpot: (spots: { activator: string; spotter?: string; reference: string; freq_khz: number; mode: string; comment: string }[]) =>
     invoke<string[]>("park_spot", { spots }),
   potaListStatus: () => invoke<{ count: number; updated: string | null }>("pota_list_status"),
   potaListDownload: () => invoke<{ count: number; updated: string | null }>("pota_list_download"),

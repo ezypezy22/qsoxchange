@@ -38,6 +38,12 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 - **Contests panel filters:** show only the contests with a mode (CW, Phone, RTTY or Digital), and only those from a
   part of the world (Australia & Oceania, Asia, Europe, North America), with the worldwide contests open to it, or
   the worldwide ones alone. Kept on this computer.
+- **Spot an activator from any log.** **Spot a station** has a **POTA/SOTA activation** box: tick it and type the
+  park or summit (US-0034, VKFF-0195, AUS-0133, W4C/CM-001), and the cluster spot starts with it ("POTA US-0034 …"),
+  as hunters filter for. A POTA park is spotted on pota.app too, and a VKFF park on ParksnPeaks (with your user ID
+  and API key), as you. A summit or AUSParks park goes to the cluster only, as SOTAwatch and AUSParks take spots
+  only signed in to their websites. The box starts ticked when the park is known: a park spot clicked, a park found
+  in the spots, or a hunter's or chaser's contact spotted from the log.
 
 ### Changed
 

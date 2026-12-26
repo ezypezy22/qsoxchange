@@ -293,7 +293,16 @@
   /** Post a contact's station to the DX cluster: its call, at the frequency it was worked on, with its mode as the comment. */
   /** Spot a contact from the log: the spot box, with its call, frequency and mode, for a comment before it goes. */
   function spotFromLog(row: QsoRow) {
-    spotBox = { call: row.call, freq: row.freq_khz ?? null, comment: row.mode, quick: true, worked: row.time };
+    spotBox = {
+      call: row.call,
+      freq: row.freq_khz ?? null,
+      comment: row.mode,
+      quick: true,
+      worked: row.time,
+      mode: row.mode,
+      // A hunter's or chaser's contact: the park or summit the station was at, ready to spot as an activation.
+      reference: row.summit || (row.park ?? "").split(",")[0]?.trim() || "",
+    };
   }
 
   const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -313,7 +322,15 @@
   /** The station being looked up, from a right-click on a spot. */
   let lookupSpot = $state<Spot | null>(null);
   /** The box to spot a station by typing it: started from the call on the entry line and the radio's frequency. */
-  let spotBox = $state<{ call: string; freq: number | null; comment?: string; quick?: boolean; worked?: string } | null>(null);
+  let spotBox = $state<{
+    call: string;
+    freq: number | null;
+    comment?: string;
+    quick?: boolean;
+    worked?: string;
+    mode?: string;
+    reference?: string;
+  } | null>(null);
   function openSpotBox() {
     spotBox = { call: typedCall.trim().toUpperCase(), freq: rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null };
   }
@@ -3083,10 +3100,13 @@
       comment={spotBox.comment}
       quick={spotBox.quick}
       worked={spotBox.worked ?? null}
+      mode={spotBox.mode ?? ""}
+      reference={spotBox.reference ?? ""}
+      spotter={myCall()}
       connected={clusterStatus.connected}
-      onsent={(line) => {
+      onsent={(said, problem) => {
         spotBox = null;
-        say(`Spotted: ${line}`);
+        say(`Spotted: ${said}`, problem);
         refocus();
       }}
       onclose={() => {
