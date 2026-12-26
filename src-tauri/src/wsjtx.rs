@@ -105,6 +105,17 @@ pub struct WsjtxDecode {
 
 pub const DECODE_EVENT: &str = "wsjtx-decode";
 
+/// The station chosen in WSJT-X or JTDX to work next (its DX Call, and grid if it has one), when that changes: for the
+/// entry line's Call box, so its heading and details show at once. An empty call: nothing chosen now.
+pub const DX_CALL_EVENT: &str = "wsjtx-dx-call";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WsjtxDxCall {
+    pub program: String,
+    pub call: String,
+    pub grid: String,
+}
+
 /// Who sent a decoded message, and their grid if it has one: "CQ DX VK2YI QF56", "K1ABC VK2YI -10".
 fn sender(message: &str) -> Option<(String, String)> {
     let words: Vec<&str> = message.split_whitespace().collect();
@@ -121,6 +132,18 @@ fn sender(message: &str) -> Option<(String, String)> {
     let call = call_at(at)?;
     let grid = words.get(at + 1).filter(|g| is_grid(g)).map(|g| g.to_string()).unwrap_or_default();
     Some((call, grid))
+}
+
+/// The station chosen in a Status message, tidied: its call if it's a callsign (else empty), and its grid square if it
+/// has a real one.
+fn chosen_call(dx_call: &str, dx_grid: &str) -> (String, String) {
+    let call = callsign::normalize(dx_call);
+    if !callsign::is_plausible(&call) {
+        return (String::new(), String::new());
+    }
+    let grid = dx_grid.trim().to_ascii_uppercase();
+    let grid = if is_grid(grid.get(..4).unwrap_or("")) { geo::normalize_locator(&grid) } else { String::new() };
+    (call, grid)
 }
 
 fn is_grid(g: &str) -> bool {
@@ -174,8 +197,9 @@ enum Message {
     Closed(String),
     /// A contact was logged: the program, and the contact as an ADIF record.
     Logged(String, String),
-    /// Where a program is: its dial frequency in Hz and its mode.
-    Status(String, u64, String),
+    /// Where a program is: its dial frequency in Hz, its mode, and the station chosen to work (its DX Call and DX Grid,
+    /// empty when none is, or from a version that doesn't send them).
+    Status { id: String, hz: u64, mode: String, dx_call: String, dx_grid: String },
     /// A message a program has just decoded, and its signal report.
     Decoded(String, String, i32),
     Other,
@@ -193,7 +217,26 @@ fn decode(datagram: &[u8]) -> Option<Message> {
         HEARTBEAT => Message::Heartbeat(id),
         CLOSE => Message::Closed(id),
         LOGGED_ADIF => Message::Logged(id, r.utf8()?),
-        STATUS => Message::Status(id, r.u64()?, r.utf8()?),
+        STATUS => {
+            let (hz, mode) = (r.u64()?, r.utf8()?);
+            // DX Call, then Report, Tx Mode, Tx Enabled, Transmitting, Decoding, Rx DF, Tx DF, DE Call, DE Grid and
+            // DX Grid, as WSJT-X's NetworkMessage.hpp lays them out (JTDX sends the same). A shorter one still counts.
+            let dx_call = r.utf8().unwrap_or_default();
+            let mut dx_grid = || -> Option<String> {
+                r.utf8()?;
+                r.utf8()?;
+                r.flag()?;
+                r.flag()?;
+                r.flag()?;
+                r.u32()?;
+                r.u32()?;
+                r.utf8()?;
+                r.utf8()?;
+                r.utf8()
+            };
+            let dx_grid = dx_grid().unwrap_or_default();
+            Message::Status { id, hz, mode, dx_call, dx_grid }
+        }
         DECODE => {
             let new = r.flag()?;
             let _time = r.u32()?;
@@ -393,6 +436,8 @@ async fn listen_wsjtx(app: AppHandle, shared: Shared, socket: std::net::UdpSocke
     let mut backoff = Backoff::default();
     // The band and mode each program says it's on.
     let mut on: std::collections::HashMap<String, (String, String)> = Default::default();
+    // The station each program has chosen to work, as last said.
+    let mut chosen_now: std::collections::HashMap<String, (String, String)> = Default::default();
     loop {
         let n = match socket.recv_from(&mut buf).await {
             Ok((n, _)) => {
@@ -408,14 +453,25 @@ async fn listen_wsjtx(app: AppHandle, shared: Shared, socket: std::net::UdpSocke
             Some(Message::Heartbeat(id)) => hear(&app, &shared, Some(id)),
             Some(Message::Closed(_)) => hear(&app, &shared, None),
             Some(Message::Logged(id, adif)) => logged(&app, &shared, &adif, &id),
-            Some(Message::Status(id, hz, mode)) => match bands::from_khz(hz as f64 / 1000.0) {
-                Some(band) => {
-                    on.insert(id, (band.name.to_string(), mode));
+            Some(Message::Status { id, hz, mode, dx_call, dx_grid }) => {
+                // A station chosen to work (a call clicked in WSJT-X or JTDX): said once, when it changes.
+                let chosen = chosen_call(&dx_call, &dx_grid);
+                if chosen_now.get(&id) != Some(&chosen) {
+                    let _ = app.emit(
+                        DX_CALL_EVENT,
+                        WsjtxDxCall { program: id.clone(), call: chosen.0.clone(), grid: chosen.1.clone() },
+                    );
+                    chosen_now.insert(id.clone(), chosen);
                 }
-                None => {
-                    on.remove(&id);
+                match bands::from_khz(hz as f64 / 1000.0) {
+                    Some(band) => {
+                        on.insert(id, (band.name.to_string(), mode));
+                    }
+                    None => {
+                        on.remove(&id);
+                    }
                 }
-            },
+            }
             Some(Message::Decoded(id, message, snr)) => {
                 if let (Some((band, mode)), Some((call, grid))) = (on.get(&id), sender(&message)) {
                     let country = app.state::<crate::commands::AppState>().cty.guard().lookup(&call);
@@ -614,7 +670,26 @@ mod tests {
         let mut status = datagram(STATUS, "WSJT-X", &[]);
         status.extend_from_slice(&14_074_000u64.to_be_bytes());
         utf8(&mut status, "FT8");
-        assert_eq!(decode(&status), Some(Message::Status("WSJT-X".into(), 14_074_000, "FT8".into())));
+        // An older version, with only the frequency and mode.
+        let status_of = |dx_call: &str, dx_grid: &str| Message::Status {
+            id: "WSJT-X".into(),
+            hz: 14_074_000,
+            mode: "FT8".into(),
+            dx_call: dx_call.into(),
+            dx_grid: dx_grid.into(),
+        };
+        assert_eq!(decode(&status), Some(status_of("", "")));
+        // As WSJT-X 2.x and JTDX send it: the DX Call and, further on, its grid.
+        utf8(&mut status, "JA1ABC");
+        utf8(&mut status, "-10");
+        utf8(&mut status, "FT8");
+        status.extend_from_slice(&[1, 0, 0]);
+        status.extend_from_slice(&1500u32.to_be_bytes());
+        status.extend_from_slice(&1200u32.to_be_bytes());
+        utf8(&mut status, "VK3IK");
+        utf8(&mut status, "QF22");
+        utf8(&mut status, "PM95");
+        assert_eq!(decode(&status), Some(status_of("JA1ABC", "PM95")));
         let mut heard = datagram(DECODE, "WSJT-X", &[]);
         heard.push(1);
         heard.extend_from_slice(&0u32.to_be_bytes());
@@ -625,6 +700,14 @@ mod tests {
         utf8(&mut heard, "CQ DX JA1ABC PM95");
         heard.extend_from_slice(&[0, 0]);
         assert_eq!(decode(&heard), Some(Message::Decoded("WSJT-X".into(), "CQ DX JA1ABC PM95".into(), -12)));
+    }
+
+    #[test]
+    fn a_chosen_station_is_tidied() {
+        assert_eq!(chosen_call(" ja1abc ", "pm95"), ("JA1ABC".to_string(), "PM95".to_string()));
+        assert_eq!(chosen_call("VE3/W4EEE", "RR73"), ("VE3/W4EEE".to_string(), String::new()), "a sign-off isn't a grid");
+        assert_eq!(chosen_call("", "PM95"), (String::new(), String::new()), "nothing chosen");
+        assert_eq!(chosen_call("CQ", ""), (String::new(), String::new()));
     }
 
     #[test]

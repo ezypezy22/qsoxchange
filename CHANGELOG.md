@@ -44,6 +44,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   and API key), as you. A summit or AUSParks park goes to the cluster only, as SOTAwatch and AUSParks take spots
   only signed in to their websites. The box starts ticked when the park is known: a park spot clicked, a park found
   in the spots, or a hunter's or chaser's contact spotted from the log.
+- **A call clicked in WSJT-X or JTDX goes in the Call box** (#35), with its grid if it sent one, so its heading, the
+  rotator's **Turn** and its details show at once. A different call you've typed is left alone.
 
 ### Changed
 
@@ -60,6 +62,9 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   other off each time. It stops, says so, and offers **Log in as KQ4WLR-1 here** (the next free number on your call),
   which keeps that name for next time. Where you're heard (the Reverse Beacon Network and PSK Reporter) still
   listens for your callsign, without the -1.
+- **Rotator with PstRotator:** the compass follows the antenna as it turns (#35). An answer PstRotator sent late was
+  read as the answer to the next question, so each was further behind and the compass caught up only once the turn
+  stopped.
 
 ## [26.12.40] - 2026-12-21
 

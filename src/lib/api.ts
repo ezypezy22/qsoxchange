@@ -1206,6 +1206,14 @@ export interface WsjtxDecode {
 
 export const WSJTX_DECODE_EVENT = "wsjtx-decode";
 
+/** The station chosen in WSJT-X or JTDX to work next (a call clicked there), when it changes; an empty call: none now. */
+export interface WsjtxDxCall {
+  program: string;
+  call: string;
+  grid: string;
+}
+export const WSJTX_DX_CALL_EVENT = "wsjtx-dx-call";
+
 /** A contact WSJT-X logged. */
 export interface WsjtxQso {
   time: string;

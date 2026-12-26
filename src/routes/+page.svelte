@@ -40,6 +40,8 @@
     WSJTX_QSO_EVENT,
     WSJTX_DECODE_EVENT,
     type WsjtxDecode,
+    WSJTX_DX_CALL_EVENT,
+    type WsjtxDxCall,
     ADIF_BACKUP_ERROR_EVENT,
     WSJTX_STATUS_EVENT,
     type WsjtxQso,
@@ -910,6 +912,8 @@
         null,
       );
     });
+    // A call clicked in WSJT-X or JTDX: into the Call box, for its heading (and the rotator) and details.
+    const unlistenDxCall = listen<WsjtxDxCall>(WSJTX_DX_CALL_EVENT, (e) => entry?.useDigitalCall(e.payload.call, e.payload.grid));
     const unlistenWsjtx = listen<WsjtxQso>(WSJTX_QSO_EVENT, (e) => logWsjtx(e.payload));
     api.wsjtxStatus().then((s) => (wsjtx = s)).catch(() => {});
     const unlistenWsjtxStatus = listen<WsjtxStatus>(WSJTX_STATUS_EVENT, (e) => (wsjtx = e.payload));
@@ -1022,6 +1026,7 @@
       unlistenOnline.then((f) => f());
       unlistenWsjtx.then((f) => f());
       unlistenDecode.then((f) => f());
+      unlistenDxCall.then((f) => f());
       unlistenAdifBackup.then((f) => f());
       clearInterval(ticker);
       remoteHandlers.changed = remoteHandlers.reload = remoteHandlers.closed = remoteHandlers.lost = undefined;
