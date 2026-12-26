@@ -759,7 +759,7 @@ export interface ImportResult {
   view: LogView;
 }
 
-export type RigKind = "none" | "hamlib" | "rigctld" | "flrig" | "tci" | "flex";
+export type RigKind = "none" | "hamlib" | "rigctld" | "flrig" | "tci" | "flex" | "ic705";
 
 export interface FlexRadio {
   ip: string;
@@ -783,6 +783,15 @@ export interface RigConfig {
   /** Hamlib: run rigctld on `share_port` (this computer only), so WSJT-X or JTDX can use the radio too. */
   share: boolean;
   share_port: number;
+  /** IC-705 over Bluetooth (the Android app): the radio's Bluetooth address, and its name as found. */
+  ble_address: string;
+  ble_name: string;
+}
+
+/** A radio found over Bluetooth. */
+export interface BleRadio {
+  address: string;
+  name: string;
 }
 
 export type RotatorKind = "none" | "hamlib" | "rotctld" | "pst_rotator";
@@ -1560,6 +1569,8 @@ export const api = {
   /** Hand the open log's files (a park's upload files, and the whole log as ADIF) to another app: Android's share
    * sheet. Returns their names. */
   shareLog: () => invoke<string[]>("share_log"),
+  /** Icom radios nearby over Bluetooth, and those paired before (the Android app): for choosing the IC-705. */
+  bleScan: () => invoke<BleRadio[]>("ble_scan"),
   /** Keep the screen on while QSOXchange is in front (a phone or tablet), or let it sleep again. */
   keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
   /** What's known about each park reference, offline: looked up before, or in POTA's downloaded list. */
