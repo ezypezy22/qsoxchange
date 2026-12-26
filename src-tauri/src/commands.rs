@@ -981,12 +981,21 @@ pub fn get_settings(state: State<AppState>) -> Settings {
     state.settings.guard().clone()
 }
 
+/// What the page's copy of the settings can't change, since only the app does, and the page's may be from before:
+/// the chat keys, the database used last (a page loaded before the first database was made would forget it), and the
+/// old single log still to import.
+fn keep_app_owned(state: &AppState, settings: &mut Settings) {
+    let kept = state.settings.guard();
+    settings.chat.keys = kept.chat.keys.clone();
+    settings.database = kept.database.clone();
+    settings.last_log = kept.last_log.clone();
+}
+
 #[tauri::command(async)]
 pub fn save_settings(app: AppHandle, state: State<AppState>, mut settings: Settings) -> CmdResult<()> {
     // New settings, perhaps a new token: Club Log may be tried again.
     clublog::reset_refused();
-    // The chat keys are the chat's to change: a page holding older settings can't undo them.
-    settings.chat.keys = state.settings.guard().chat.keys.clone();
+    keep_app_owned(&state, &mut settings);
     // A cleared chat server goes back to the default (turning chat off is the tick box).
     if settings.chat.server.trim().is_empty() {
         settings.chat.server = crate::settings::DEFAULT_CHAT_SERVER.into();
@@ -5150,6 +5159,21 @@ mod tests {
         )
         .unwrap();
         assert!(sends_home(&state), "paired, even by file: the main logger uploads");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn settings_saved_from_a_page_loaded_before_the_database_keep_it() {
+        let dir = std::env::temp_dir().join(format!("qsox-keep-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::new(&dir, &dir);
+        // The page loaded its settings at start, with no database yet; then one was made.
+        let mut page = state.settings.guard().clone();
+        state.remember_database(&dir.join("QSOXchange.qsodb"));
+        page.station.callsign = "VK2YI".into();
+        keep_app_owned(&state, &mut page);
+        assert_eq!(page.database, Some(dir.join("QSOXchange.qsodb").display().to_string()));
+        assert_eq!(page.station.callsign, "VK2YI", "the page's own changes stay");
         std::fs::remove_dir_all(&dir).ok();
     }
 
