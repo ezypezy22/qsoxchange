@@ -1,7 +1,8 @@
 //! Bringing the main window back when it's out of sight: minimised, hidden, or left on a screen that isn't there any
 //! more (restored where it was on a second screen, or a Sidecar iPad, since unplugged). The main window has no frame of
-//! its own (the page draws its title bar), and on macOS such a window can be hard to find again, so: the window popped
-//! out (the chat, say) has Show main window, and at start it's put back on a screen if it was restored off every one.
+//! its own (the page draws its title bar), and on macOS such a window can be hard to find again, so: the Dock icon brings
+//! it back, the window popped out (the chat, say) has Show main window, and at start it's put back on a screen if it was
+//! restored off every one.
 
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow};
 
