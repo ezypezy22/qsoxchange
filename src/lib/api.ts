@@ -1571,6 +1571,8 @@ export const api = {
   shareLog: () => invoke<string[]>("share_log"),
   /** Icom radios nearby over Bluetooth, and those paired before (the Android app): for choosing the IC-705. */
   bleScan: () => invoke<BleRadio[]>("ble_scan"),
+  /** The IC-705's CI-V traffic kept (tuning, PTT, CW and pairing, in hex, newest last). */
+  rigTraffic: () => invoke<string[]>("rig_traffic"),
   /** Keep the screen on while QSOXchange is in front (a phone or tablet), or let it sleep again. */
   keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
   /** What's known about each park reference, offline: looked up before, or in POTA's downloaded list. */

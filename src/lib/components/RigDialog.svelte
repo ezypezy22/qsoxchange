@@ -50,6 +50,16 @@
       bleLooking = false;
     }
   }
+  /** The IC-705's CI-V traffic, shown while its section is open (again every two seconds). */
+  let traffic = $state<string[]>([]);
+  let trafficOpen = $state(false);
+  $effect(() => {
+    if (!trafficOpen) return;
+    const load = () => api.rigTraffic().then((t) => (traffic = t)).catch(() => {});
+    load();
+    const id = setInterval(load, 2000);
+    return () => clearInterval(id);
+  });
   function pickBle(r: BleRadio) {
     config.ble_address = r.address;
     config.ble_name = r.name || "IC-705";
@@ -256,6 +266,18 @@
         and Connect here, and accept QSOXchange on the radio. From then on it connects by itself. QSOXchange follows the
         radio's frequency and mode, keys it, and sends CW with its keyer (in CW, with break-in on).
       </p>
+      <details class="traffic" bind:open={trafficOpen}>
+        <summary>CI-V traffic (for when something won't work)</summary>
+        <p class="hint">
+          What QSOXchange sent the radio (→) and what came back (←) when tuning, keying or sending CW, newest last: FB is
+          the radio's yes, FA its no. A screenshot of this shows where it stopped.
+        </p>
+        {#if traffic.length}
+          <pre class="mono">{traffic.join("\n")}</pre>
+        {:else}
+          <p class="hint">Nothing yet: tune from QSOXchange (a band, a mode or a frequency), then look again.</p>
+        {/if}
+      </details>
     {:else if config.kind !== "none"}
       <div class="row">
         <label>Host <input bind:value={config.host} /></label>
@@ -353,6 +375,20 @@
     flex-direction: column;
     gap: 3px;
     font-size: 0.85rem;
+  }
+  .traffic pre {
+    max-height: 18em;
+    overflow: auto;
+    font-size: 0.75rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: var(--readout-bg);
+    padding: 8px;
+    border-radius: 6px;
+  }
+  .traffic summary {
+    cursor: pointer;
+    color: var(--label);
   }
   .radios {
     display: flex;

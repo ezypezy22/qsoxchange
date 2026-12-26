@@ -20,6 +20,11 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const STATUS_EVENT: &str = "rig-status";
 
+/// The IC-705's CI-V traffic kept, for Settings › Radio.
+pub fn icom_traffic() -> Vec<String> {
+    icom::traffic()
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RigKind {
