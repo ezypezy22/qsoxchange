@@ -191,10 +191,19 @@ of git, or on a build server with `QSOX_ANDROID_KEYSTORE`, `QSOX_ANDROID_KEY_ALI
 `QSOX_ANDROID_KEY_PASSWORD`; without one, the release APK is unsigned. Keep the key and its password backed up:
 an update installs over an older copy only if it's signed with the same key.
 
+The release workflow builds the APK with every tag and puts it on the release. It takes the key from two
+repository secrets, made once from the key file and its password:
+
+```sh
+base64 -i ~/.android/qsoxchange-release.jks | gh secret set ANDROID_KEYSTORE
+grep '^password=' src-tauri/gen/android/keystore.properties | cut -d= -f2- | gh secret set ANDROID_KEY_PASSWORD
+```
+
 ### Releases
 
-Pushing a `v*` tag builds the Windows and Linux installers
+Pushing a `v*` tag builds the Windows and Linux installers and the Android APK
 ([`release.yml`](.github/workflows/release.yml)) and attaches them to a draft release.
+`gh workflow run release.yml --ref <tag> -f platforms=android` builds the APK again on its own.
 `gh workflow run release.yml --ref <tag> -f platforms=macos` adds the universal macOS build.
 
 The release also carries the update files and `latest.json`, which installed copies read from
