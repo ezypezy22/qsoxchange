@@ -320,6 +320,11 @@ impl PstRotator {
 
     /// Where it points, or None if it didn't say.
     async fn position(&self) -> Result<Option<f64>, String> {
+        // Answers that came after an earlier question had stopped waiting are older than where it points now: read
+        // first, each answer would be one question behind, and further behind with every late one, so the compass
+        // lagged the turn and caught up only once it stopped. They're dropped, and only the answer to this one is read.
+        let mut stale = [0u8; 512];
+        while self.socket.try_recv_from(&mut stale).is_ok() {}
         self.send("<PST>AZ?</PST>").await?;
         let mut buf = [0u8; 512];
         let deadline = Instant::now() + Duration::from_millis(1500);
@@ -611,6 +616,29 @@ impl Rotator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pstrotator_answers_left_over_are_not_taken_for_where_it_points() {
+        // A pretend PstRotator, on a free port, answering AZ? with where it points now, to the next port up.
+        let pst = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = pst.local_addr().unwrap().port();
+        let Ok(rot) = PstRotator::connect("127.0.0.1", port).await else {
+            return; // The next port up is in use here: nothing to test with.
+        };
+        let reply_to = SocketAddr::from((Ipv4Addr::LOCALHOST, port + 1));
+        // Two late answers from earlier, while it was turning, waiting to be read.
+        pst.send_to(b"AZ:100", reply_to).await.unwrap();
+        pst.send_to(b"AZ:120", reply_to).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let answer = tokio::spawn(async move {
+            let mut buf = [0u8; 64];
+            let (n, _) = pst.recv_from(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], b"<PST>AZ?</PST>");
+            pst.send_to(b"AZ:140", reply_to).await.unwrap();
+        });
+        assert_eq!(rot.position().await.unwrap(), Some(140.0), "where it points now, not an earlier answer");
+        answer.await.unwrap();
+    }
 
     #[test]
     fn headings() {

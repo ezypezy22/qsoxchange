@@ -630,7 +630,20 @@
     if (wanted && following && (await tuning)) mode = wanted;
   }
 
+  /** The call (and grid) last put in from WSJT-X or JTDX, so the next one there replaces it, but not a call typed here. */
+  let fromDigital = { call: "", grid: "" };
+  /** A station chosen in WSJT-X or JTDX (a call clicked there): it goes in the Call box, with its grid if it sent one,
+   * so its heading and details show at once. A different call typed here is left alone. */
+  export function useDigitalCall(chosen: string, grid: string) {
+    const typed = call.trim().toUpperCase();
+    if (!chosen || (typed && typed !== fromDigital.call)) return;
+    call = chosen.toUpperCase();
+    if (grid && (!rcvdLoc.trim() || rcvdLoc.trim().toUpperCase() === fromDigital.grid.toUpperCase())) rcvdLoc = grid;
+    fromDigital = { call: call, grid };
+  }
+
   export function clear() {
+    fromDigital = { call: "", grid: "" };
     huntPark = null;
     huntFor = "";
     spotOffer = null;
