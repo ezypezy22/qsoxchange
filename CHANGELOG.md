@@ -13,6 +13,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 - **The main window opens where you can see it:** left on a screen that's no longer there (a second screen or a
   Sidecar iPad, since unplugged), it opened out of sight. It's put back on the main screen at start.
+- **Show main window, in a window popped out** (the chat, a panel): it brings the main window back in front, out of
+  the Dock and onto a screen, for when it's gone out of sight on a Mac.
 
 ## [26.12.41] - 2026-12-26
 

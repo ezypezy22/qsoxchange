@@ -97,6 +97,13 @@
   </svg>
   Pop back in
 </button>
+<!-- The main window can be hard to find again on a Mac (minimised, or left on a screen since unplugged): here it is. -->
+<button class="back" onclick={() => api.showMainWindow()} title="Bring the main QSOXchange window back in front">
+  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+    <path d="M2 3h12v10H2zM2 6h12" fill="none" stroke="currentColor" stroke-width="1.5" />
+  </svg>
+  Show main window
+</button>
 
 {#if view}
   <ScorePanel
