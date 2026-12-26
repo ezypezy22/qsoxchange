@@ -7,6 +7,13 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
+## [Unreleased]
+
+### Fixed
+
+- **The main window opens where you can see it:** left on a screen that's no longer there (a second screen or a
+  Sidecar iPad, since unplugged), it opened out of sight. It's put back on the main screen at start.
+
 ## [26.12.41] - 2026-12-26
 
 ### Added

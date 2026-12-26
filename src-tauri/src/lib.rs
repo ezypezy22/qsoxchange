@@ -28,6 +28,7 @@ mod import;
 mod keyer;
 mod lock;
 mod lotw;
+mod mainwindow;
 mod migrate;
 mod mirror;
 mod model;
@@ -108,6 +109,8 @@ pub fn run() {
             // The title bar shows which version is running.
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.set_title(&format!("QSOXchange {}", app.package_info().version));
+                // Restored where it was: on a screen since unplugged, it'd open out of sight.
+                mainwindow::keep_on_screen(&main);
             }
             let config_dir = app.path().app_config_dir()?;
             // From here on, messages and any crash are kept for the diagnostics report.
