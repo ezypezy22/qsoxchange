@@ -125,6 +125,9 @@
   import { rowMax, rowMin, watch, within } from "$lib/tilemin";
   import { bandLock, multiSingle } from "$lib/bandrule";
   import { checkForUpdate, restartNow, reviewUpdate, updates } from "$lib/updates.svelte";
+  import { fieldView } from "$lib/platform";
+  import FieldView from "$lib/components/FieldView.svelte";
+  import QuickStart from "$lib/components/QuickStart.svelte";
 
   /** The operator's database and the logs in it: the start screen and the chooser show these. */
   let database = $state<DatabaseState | null>(null);
@@ -965,8 +968,9 @@
         contests = list.contests;
         contestErrors = list.errors;
         settings = loaded;
-        // A new install: the setup guide first.
-        if (!settings.welcome_done) welcomeWizard = true;
+        // A new install: the setup guide first. Not in the field view, whose quick start asks for the call, and the
+        // rest (logbooks, the cluster, backups) can wait for Settings.
+        if (!settings.welcome_done && !fieldView) welcomeWizard = true;
         version = ver;
         rig = rigNow;
         clusterStatus = clusterNow;
@@ -988,12 +992,14 @@
           if (last) await openLogById(last.id);
         }
         api.startupMark(view ? `log shown (${view.qsos.length} contacts)` : "ready");
+        started = true;
         // The chat in its own window, as Settings › Chat asks: once this window is up, so the two
         // don't start at once.
         if (settings.welcome_done && settings.chat.enabled && settings.chat.pop_out !== false) setTimeout(() => popOut("chat", true), 1500);
         refocus();
       } catch (e) {
         say(errorText(e), true);
+        started = true;
       }
       refreshLookupFiles();
       // DXpeditions spotted before the app opened, for the notice (no older than it shows).
@@ -1178,6 +1184,22 @@
     } catch (e) {
       say(errorText(e), true);
     }
+  }
+
+  /** The field view's quick start, over the log (＋), or in place of the log chooser when no log is open. */
+  let quickStart = $state(false);
+  /** "Another kind of log": the chooser (and the full New log) instead of the quick start, until a log is open. */
+  let quickHidden = $state(false);
+  /** The last log is back (or there was none to bring back): until then the quick start would only flash up. */
+  let started = $state(false);
+  let showQuick = $derived(fieldView && started && !quickHidden && (!view || quickStart));
+
+  async function quickCreate(setup: LogSetup, name: string) {
+    // Out in the field there's no choosing a database: the one used last, or a new one in the usual place.
+    if (!database?.path) await openDatabase(database?.last_path ?? null, true);
+    if (!database?.path) return;
+    await createLog(setup, name);
+    if (view?.name === name) quickStart = false;
   }
 
   async function createLog(setup: LogSetup, name: string) {
@@ -2416,6 +2438,7 @@
 <svelte:window onkeydown={onWindowKeydown} />
 
 <div class="app">
+  {#if !fieldView}
   <!-- The window has no frame: the header is its title bar, dragged by any part that isn't a control. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header class:minimal={viewMode.mode === "minimal"} onmousedown={dragTitleBar} ondblclick={maximiseTitleBar}>
@@ -2542,9 +2565,38 @@
     </button>
     <WindowControls />
   </header>
+  {/if}
 
 
-  {#if view}
+  {#if showQuick}
+    <QuickStart
+      {contests}
+      callsign={settings?.station.callsign ?? ""}
+      makeSetup={(c) => newLogSetup(c)}
+      onstart={quickCreate}
+      onother={() => {
+        quickHidden = true;
+        quickStart = false;
+        if (database?.path) openLog();
+      }}
+      oncancel={view ? () => (quickStart = false) : undefined}
+    />
+  {/if}
+  {#if view && fieldView}
+    <FieldView
+      {view}
+      radioKhz={rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null}
+      notice={showNotice ? notice : ""}
+      {noticeIsError}
+      onlog={logQso}
+      onedit={(r) => (editRow = r)}
+      ondelete={deleteQso}
+      onpark={joined ? undefined : moveTo}
+      onmenu={(e) => toggleMenu("log", e)}
+      onsettings={openSetup}
+      onnew={() => ((quickStart = true), (quickHidden = false))}
+    />
+  {:else if view}
     <main style:grid-template-columns={noSide ? "minmax(0, 1fr)" : `minmax(0, 1fr) 8px ${sideWidth}px`}>
       <div class="left" class:moving={!!leftDragging} bind:this={leftColumn}>
         <RoleBanner {view} />
@@ -2715,7 +2767,7 @@
         {@render scorePanel(false)}
       {/key}
     </main>
-  {:else}
+  {:else if !showQuick}
     <section class="welcome">
       <h1><Brand size={52} /></h1>
       <p class="tagline">Contest and DX logging for amateur radio</p>
@@ -3969,6 +4021,8 @@
     justify-content: center;
     gap: 10px;
     text-align: center;
+    /* A database's full path (an Android one is long) wraps rather than widening the page. */
+    overflow-wrap: anywhere;
     padding: 24px;
   }
   .welcome h1 {

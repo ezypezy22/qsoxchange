@@ -1,0 +1,992 @@
+<script lang="ts">
+  import { onMount, tick, untrack } from "svelte";
+  import ActivationPanel from "./ActivationPanel.svelte";
+  import SummitPanel from "./SummitPanel.svelte";
+  import ParkSpots from "./ParkSpots.svelte";
+  import { api, defaultRst, errorText, type CheckResult, type LogView, type ParkSpot, type QsoInput, type QsoRow } from "$lib/api";
+  import { bandOfKhz, parseFreqKhz } from "$lib/bands";
+  import { parkRefs } from "$lib/exchange";
+  import { isMobile } from "$lib/platform";
+  import { describeFieldCommands, FIELD_HELP, parseFieldCommand, type FieldCommand } from "$lib/fieldcmd";
+  import { isAusParks } from "$lib/exchange";
+
+  /** The log on a phone or tablet, out in the field: a big entry card (call, their park or summit, reports, band and
+   * mode), the contacts newest first, and the activation's progress and the park spots beside them on a tablet, or a
+   * tab away on a phone. The same logging, checks and panels as the desktop's, laid out for a thumb. */
+  let {
+    view,
+    radioKhz = null,
+    notice = "",
+    noticeIsError = false,
+    onlog,
+    onedit,
+    ondelete,
+    onpark,
+    onmenu,
+    onsettings,
+    onnew,
+  }: {
+    view: LogView;
+    radioKhz?: number | null;
+    /** The last thing said (logged, an error): shown under the top bar for a moment. */
+    notice?: string;
+    noticeIsError?: boolean;
+    onlog: (input: QsoInput) => Promise<void>;
+    onedit: (row: QsoRow) => void;
+    ondelete: (id: number) => Promise<void>;
+    /** Move to other parks (or another summit): the references sent from the next contact on. */
+    onpark?: (code: string) => void;
+    /** The Log menu (new, open, export, share), opened under the button. */
+    onmenu: (e: MouseEvent) => void;
+    onsettings: () => void;
+    /** Start another activation (the quick start). */
+    onnew?: () => void;
+  } = $props();
+
+  const pota = $derived(view.contest.number_rules === "pota");
+  const sota = $derived(view.contest.number_rules === "sota");
+  const activation = $derived(pota || sota);
+  const mine = $derived(pota ? parkRefs(view.setup.sent_number) : sota ? [view.setup.sent_number] : []);
+
+  /** Band, mode and frequency kept between logs: a new activation starts where the last one was. */
+  const LAST_KEY = "qsoxchange.field.last";
+  function lastUsed(): { band?: string; mode?: string; freq?: string } {
+    try {
+      return JSON.parse(localStorage.getItem(LAST_KEY) ?? "{}");
+    } catch {
+      return {};
+    }
+  }
+  const kept = lastUsed();
+  const pick = (want: string | undefined, from: string[], fallback: string) =>
+    want && from.includes(want) ? want : from.includes(fallback) ? fallback : (from[0] ?? fallback);
+
+  // What's typed. Band and mode start where the last contact was (in this log, or the last one).
+  let call = $state("");
+  let theirRef = $state("");
+  let sentRst = $state("");
+  let rcvdRst = $state("");
+  let name = $state("");
+  let comment = $state("");
+  let more = $state(false);
+  let band = $state(untrack(() => pick(view.qsos.at(-1)?.band ?? kept.band, view.contest.bands, "20m")));
+  let mode = $state(untrack(() => pick(view.qsos.at(-1)?.mode ?? kept.mode, view.contest.modes, "SSB")));
+  let freqText = $state(untrack(() => view.qsos.at(-1)?.freq_khz?.toString() ?? kept.freq ?? ""));
+  $effect(() => {
+    const last = { band, mode, freq: freqText };
+    try {
+      localStorage.setItem(LAST_KEY, JSON.stringify(last));
+    } catch {
+      // Not kept: the next log starts on 20m.
+    }
+  });
+  let busy = $state(false);
+  let error = $state("");
+  let callInput: HTMLInputElement | undefined = $state();
+
+  const rst = $derived(defaultRst(mode));
+  const freqKhz = $derived(parseFreqKhz(freqText));
+
+  // A frequency typed puts the band where it is.
+  $effect(() => {
+    const b = freqKhz != null ? bandOfKhz(freqKhz) : null;
+    if (b && untrack(() => view.contest.bands.includes(b))) band = b;
+  });
+
+  /** Calls are typed fast with one thumb: capitals, and a full stop for the slash (VK2ABC.P). Not in a frequency
+   * (14.074, .247), which has no letters, or a spot's comment. Spaces stay, between commands (14.074 FT8). */
+  function tidyCall(e: Event & { currentTarget: HTMLInputElement }) {
+    const el = e.currentTarget;
+    const at = el.selectionStart;
+    const text = el.value.toUpperCase();
+    // Word by word: in "7.144 CW" the frequency keeps its point; in "VK2ABC.P" the call gets its slash.
+    call = /^(SPOT|SPME)/.test(text) ? text : text.replace(/\S+/g, (w) => (/[A-Z]/.test(w) ? w.replace(/\./g, "/") : w));
+    error = "";
+    el.value = call;
+    if (at != null) el.setSelectionRange(at, at);
+  }
+  function tidyRef(e: Event & { currentTarget: HTMLInputElement }) {
+    theirRef = e.currentTarget.value.toUpperCase();
+  }
+
+  function input(): QsoInput {
+    return {
+      time: nextTime,
+      call: call.trim(),
+      band,
+      mode,
+      freq_khz: freqKhz,
+      sent_rst: sentRst.trim() || rst,
+      rcvd_rst: rcvdRst.trim() || rst,
+      rcvd_nr: "",
+      rcvd_exch: theirRef.trim(),
+      sent_exch: "",
+      rcvd_locator: check?.known_locator ?? "",
+      name: name.trim() || check?.known_name || "",
+      qth: "",
+      comment: comment.trim(),
+    };
+  }
+
+  // A UTC clock: a field log is kept in UTC, and the phone shows local time.
+  let now = $state(Date.now());
+  onMount(() => {
+    const id = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(id);
+  });
+
+  /** The next contact's time, set by a command (1432Z, -5m): it's logged at that time, then it's back to now. */
+  let nextTime = $state<string | null>(null);
+  let help = $state(false);
+  /** What a command did (or a spot said), for a while. */
+  let said = $state("");
+  let saidTimer: ReturnType<typeof setTimeout> | undefined;
+  function sayHere(text: string) {
+    said = text;
+    clearTimeout(saidTimer);
+    saidTimer = setTimeout(() => (said = ""), 10_000);
+  }
+
+  const lastFreq = $derived(view.qsos.findLast((q) => q.freq_khz != null)?.freq_khz ?? null);
+  /** What's typed, read as commands (20m, CW, 14.074, 1432Z, SPOT…), or null for a call. */
+  const cmds = $derived(
+    parseFieldCommand(call, { bands: view.contest.bands, modes: view.contest.modes, freqKhz: freqKhz ?? radioKhz ?? lastFreq, now: new Date(now) }),
+  );
+
+  async function apply(list: FieldCommand[]) {
+    for (const c of list) {
+      if (c.kind === "band") band = c.band;
+      else if (c.kind === "mode") mode = c.mode;
+      else if (c.kind === "freq") {
+        freqText = String(c.khz);
+        band = c.band;
+      } else if (c.kind === "time") nextTime = c.time;
+      else if (c.kind === "now") nextTime = null;
+      else if (c.kind === "help") help = !help;
+      else if (c.kind === "undo") {
+        const last = view.qsos.reduce<QsoRow | null>((a, q) => (!a || q.id > a.id ? q : a), null);
+        if (!last) return sayHere("There's no contact to take out.");
+        await ondelete(last.id);
+        sayHere(`Took out ${last.call} (${hhmm(last.time)}).`);
+      } else if (c.kind === "spot") await spot(c.comment);
+      else if (c.kind === "share") await share();
+    }
+    if (!list.some((c) => ["spot", "undo", "help", "share"].includes(c.kind))) sayHere(`Now: ${describeFieldCommands(list)}.`);
+  }
+
+  /** The log's files to another app (email, Drive, a browser for the POTA upload page). */
+  let sharing = $state(false);
+  let shared = $state("");
+  async function share() {
+    sharing = true;
+    try {
+      const names = await api.shareLog();
+      shared = `Shared ${names.length === 1 ? names[0] : `${names.length} files: ${names.join(", ")}`}.`;
+    } catch (e) {
+      shared = errorText(e);
+    } finally {
+      sharing = false;
+      sayHere(shared);
+    }
+  }
+  const shareWhat = $derived(
+    pota
+      ? `The upload files for ${mine.filter((r) => !isAusParks(r)).join(" and ") || "your park"} (one for each park and UTC day), and the whole log as ADIF.`
+      : sota
+        ? "The whole log as ADIF: what the SOTA database, or your own logbook, takes."
+        : "The whole log as ADIF, for your own logbook.",
+  );
+
+  /** Spot yourself on each reference (POTA's to POTA, WWFF's to ParksnPeaks), on the frequency and mode on the card. */
+  async function spot(text: string) {
+    if (sota) return sayHere("Summit spotting isn't in QSOXchange yet: spot yourself on SOTAwatch.");
+    const refs = mine.filter((r) => !isAusParks(r));
+    if (!pota || !refs.length) return sayHere("Only a park activation can be spotted from here.");
+    const khz = freqKhz ?? radioKhz ?? lastFreq;
+    if (!khz) return sayHere("Type the frequency first (like 14.285), then SPOT.");
+    sayHere(`Spotting ${refs.join(", ")} on ${khz} kHz ${mode}…`);
+    try {
+      const out = await api.parkSpot(
+        refs.map((reference) => ({ activator: view.setup.station.callsign, reference, freq_khz: khz, mode, comment: text })),
+      );
+      sayHere(out.join(" "));
+    } catch (e) {
+      sayHere(`Not spotted: ${errorText(e)}`);
+    }
+  }
+
+  // The call checked as it's typed: a dupe, worked before, where it is.
+  let check = $state<CheckResult | null>(null);
+  let checkedFor = $state("");
+  let seq = 0;
+  $effect(() => {
+    const c = call.trim();
+    void band;
+    void mode;
+    void theirRef;
+    if (c.length < 3 || untrack(() => cmds)) {
+      check = null;
+      checkedFor = "";
+      return;
+    }
+    const n = ++seq;
+    const timer = setTimeout(() => {
+      api
+        .checkQso(untrack(input))
+        .then((r) => {
+          if (n === seq) {
+            check = r;
+            checkedFor = c;
+          }
+        })
+        .catch(() => {});
+    }, 200);
+    return () => clearTimeout(timer);
+  });
+  const shown = $derived(checkedFor === call.trim() ? check : null);
+  const country = $derived(shown?.dx?.country.country ?? shown?.place?.country ?? "");
+
+  /** The last contact logged here, for a moment: Undo takes it out again. */
+  let undo = $state<{ id: number; call: string } | null>(null);
+  let undoTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function log(e?: Event) {
+    e?.preventDefault();
+    const c = call.trim();
+    if (!c || busy) return;
+    if (cmds) {
+      busy = true;
+      try {
+        await apply(cmds);
+      } finally {
+        busy = false;
+        call = "";
+        callInput?.focus();
+      }
+      return;
+    }
+    if (/^[.,]\d/.test(c)) {
+      error = "Type the whole frequency first (like 7.144): then .074 changes the kHz.";
+      return;
+    }
+    if (/\s/.test(c)) {
+      error = "That isn't a call or a command: type ? for the commands.";
+      return;
+    }
+    if (shown?.result.invalid) {
+      error = shown.result.invalid;
+      return;
+    }
+    busy = true;
+    error = "";
+    try {
+      const before = new Set(view.qsos.map((q) => q.id));
+      await onlog(input());
+      await tick();
+      const added = view.qsos.find((q) => !before.has(q.id) && q.call === c);
+      clearTimeout(undoTimer);
+      undo = added ? { id: added.id, call: c } : null;
+      undoTimer = setTimeout(() => (undo = null), 8000);
+      call = theirRef = sentRst = rcvdRst = name = comment = "";
+      nextTime = null;
+      check = null;
+      callInput?.focus();
+    } catch (err) {
+      error = errorText(err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function undoLast() {
+    if (!undo) return;
+    const { id } = undo;
+    undo = null;
+    clearTimeout(undoTimer);
+    await ondelete(id);
+  }
+
+  /** A park spot tapped: the activator's call, park, band and frequency on the card (for a park-to-park). */
+  function workSpot(s: ParkSpot) {
+    call = s.activator.toUpperCase();
+    theirRef = s.reference;
+    freqText = s.freq_khz.toString();
+    const m = s.mode.toUpperCase();
+    if (view.contest.modes.includes(m)) mode = m;
+    tab = "log";
+    callInput?.focus();
+  }
+
+  // The newest first; an activation is a few hundred contacts at most, but a big general log is cut short.
+  const recent = $derived(view.qsos.slice(-300).reverse());
+  const today = $derived(new Date().toISOString().slice(0, 10));
+  const onDay = $derived(view.qsos.filter((q) => !q.dupe && q.time.startsWith(today)).length);
+  const parksWorked = $derived(new Set(view.qsos.flatMap((q) => parkRefs(q.park || (pota ? q.rcvd_exch : "")))));
+
+  const utc = $derived(new Date(now).toISOString().slice(11, 16));
+
+  // The band and mode chosen kept in sight in their rows (20m is off the edge of a phone's).
+  let cardEl: HTMLFormElement | undefined = $state();
+  $effect(() => {
+    void band;
+    void mode;
+    tick().then(() => cardEl?.querySelectorAll(".chips .on").forEach((c) => c.scrollIntoView({ block: "nearest", inline: "center" })));
+  });
+
+  /** On a phone, one pane at a time; on a tablet, the log and the side pane (activation or spots) together. */
+  let tab = $state<"log" | "activation" | "spots">("log");
+  const side = $derived(tab === "spots" ? "spots" : "activation");
+  const hhmm = (t: string) => t.slice(11, 16);
+</script>
+
+<div class="field" class:mobile={isMobile} data-tab={tab}>
+  <header>
+    <button class="icon" onclick={onmenu} aria-label="Log menu" title="New, open, export and share logs">☰</button>
+    <div class="who">
+      <span class="mycall mono">{view.setup.station.callsign || "No call"}</span>
+      {#if mine.length}
+        <span class="refs mono" title={mine.join(" · ")}>{mine[0]}{#if mine.length > 1}<span class="more"> +{mine.length - 1}</span>{/if}</span>
+      {:else}
+        <span class="refs">{view.name}</span>
+      {/if}
+    </div>
+    {#if onnew}<button class="icon" onclick={onnew} aria-label="Start another activation" title="Start another activation">＋</button>{/if}
+    <span class="count" title="Contacts today (UTC)"><b>{onDay}</b> today</span>
+    <span class="utc mono" title="UTC">{utc}<small>Z</small></span>
+    <button class="icon" onclick={onsettings} aria-label="Settings" title="Settings">⚙</button>
+  </header>
+
+  {#if notice}<div class="notice" class:error={noticeIsError}>{notice}</div>{/if}
+
+  <div class="body">
+    <section class="main" aria-label="Log a contact">
+      <form class="card" bind:this={cardEl} onsubmit={log}>
+        <div class="row">
+          <label class="callbox">
+            <span>Call</span>
+            <input
+              bind:this={callInput}
+              class="mono call"
+              value={call}
+              oninput={tidyCall}
+              autocapitalize="characters"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              enterkeyhint="send"
+              placeholder="VK2ABC"
+            />
+          </label>
+          {#if activation}
+            <label class="refbox">
+              <span>{pota ? "Their park" : "Their summit"}</span>
+              <input
+                class="mono"
+                value={theirRef}
+                oninput={tidyRef}
+                autocapitalize="characters"
+                autocomplete="off"
+                spellcheck="false"
+                enterkeyhint="send"
+                placeholder={pota ? "P2P" : "S2S"}
+              />
+            </label>
+          {/if}
+        </div>
+
+        <div class="status" aria-live="polite">
+          {#if error}
+            <span class="bad">{error}</span>
+          {:else if cmds}
+            <span class="cmd">↵ {describeFieldCommands(cmds, new Date(now))}</span>
+          {:else if shown}
+            {#if shown.result.dupe}<span class="bad">Dupe: worked on {band} {mode} already</span>
+            {:else if shown.previous.length}<span class="warn">Worked {shown.previous.length}× before</span>{/if}
+            {#if shown.known_name}<span>{shown.known_name}</span>{/if}
+            {#if country}<span class="muted">{country}</span>{/if}
+            {#if shown.result.distance_km != null}<span class="muted">{Math.round(shown.result.distance_km)} km</span>{/if}
+            {#if shown.result.warning}<span class="warn">{shown.result.warning}</span>{/if}
+          {:else}
+            <span class="muted">{call ? " " : "Type a call, or a command (? for the list)"}</span>
+          {/if}
+        </div>
+        {#if nextTime}
+          <div class="pill">
+            <span>Next contact at <b class="mono">{hhmm(nextTime)}Z</b>{nextTime.slice(0, 10) !== today ? ` on ${nextTime.slice(0, 10)}` : ""}</span>
+            <button type="button" onclick={() => (nextTime = null)} aria-label="Back to now">×</button>
+          </div>
+        {/if}
+        {#if help}
+          <div class="help">
+            <dl>
+              {#each FIELD_HELP as [what, does] (what)}<dt class="mono">{what}</dt><dd>{does}</dd>{/each}
+            </dl>
+            <button type="button" onclick={() => (help = false)}>Close</button>
+          </div>
+        {/if}
+
+        <div class="row">
+          <label class="rst">
+            <span>Sent</span>
+            <input class="mono" bind:value={sentRst} inputmode="numeric" placeholder={rst} autocomplete="off" />
+          </label>
+          <label class="rst">
+            <span>Rcvd</span>
+            <input class="mono" bind:value={rcvdRst} inputmode="numeric" placeholder={rst} autocomplete="off" />
+          </label>
+          <label class="freq">
+            <span>kHz</span>
+            <input class="mono" bind:value={freqText} inputmode="decimal" placeholder={radioKhz ? String(radioKhz) : "14285"} autocomplete="off" />
+          </label>
+        </div>
+
+        <div class="chips" role="radiogroup" aria-label="Band">
+          {#each view.contest.bands as b (b)}
+            <button type="button" role="radio" aria-checked={band === b} class:on={band === b} onclick={() => (band = b)}>{b}</button>
+          {/each}
+        </div>
+        <div class="chips" role="radiogroup" aria-label="Mode">
+          {#each view.contest.modes as m (m)}
+            <button type="button" role="radio" aria-checked={mode === m} class:on={mode === m} onclick={() => (mode = m)}>{m}</button>
+          {/each}
+        </div>
+
+        {#if more}
+          <div class="row">
+            <label class="grow"><span>Name</span><input bind:value={name} placeholder={shown?.known_name ?? ""} autocomplete="off" /></label>
+          </div>
+          <div class="row">
+            <label class="grow"><span>Comment</span><input bind:value={comment} autocomplete="off" /></label>
+          </div>
+        {/if}
+
+        <div class="actions">
+          <button type="button" class="ghost" onclick={() => (more = !more)}>{more ? "Less" : "Name, comment…"}</button>
+          <button type="submit" class="log" class:apply={!!cmds} disabled={!call.trim() || busy}
+            >{cmds ? (cmds.some((c) => c.kind === "spot") ? "Spot" : "Apply") : "Log"}</button
+          >
+        </div>
+      </form>
+
+      {#if said}<div class="said" aria-live="polite">{said}</div>{/if}
+      {#if undo}
+        <div class="undo">
+          <span>Logged <b class="mono">{undo.call}</b></span>
+          <button onclick={undoLast}>Undo</button>
+        </div>
+      {/if}
+
+      <ol class="qsos" aria-label="Contacts, newest first">
+        {#each recent as q, i (q.id)}
+          <li>
+            <button class:dupe={q.dupe} onclick={() => onedit(q)}>
+              <span class="n muted">{view.qsos.length - i}</span>
+              <span class="t mono muted">{hhmm(q.time)}</span>
+              <span class="c mono">{q.call}</span>
+              <span class="bm">{q.band} {q.mode}</span>
+              {#if q.sent_rst || q.rcvd_rst}<span class="r mono muted">{q.sent_rst}/{q.rcvd_rst}</span>{/if}
+              {#if activation && q.rcvd_exch}<span class="p2p mono">{q.rcvd_exch}</span>{/if}
+            </button>
+          </li>
+        {:else}
+          <li class="empty muted">No contacts yet. The first one's the hardest.</li>
+        {/each}
+      </ol>
+    </section>
+
+    <section class="side" aria-label={side === "spots" ? "Park spots" : "Activation"}>
+      <div class="seg">
+        <button class:on={side === "activation"} onclick={() => (tab = "activation")}>Activation</button>
+        <button class:on={side === "spots"} onclick={() => (tab = "spots")}>Spots</button>
+      </div>
+      <div class="sidebody">
+        {#if side === "spots"}
+          <ParkSpots {band} worked={(r) => parksWorked.has(r)} onwork={workSpot} />
+        {:else if pota}
+          <ActivationPanel {view} {radioKhz} {onpark} />
+        {:else if sota}
+          <SummitPanel {view} />
+        {:else}
+          <p class="muted pad">This log isn't a park or summit activation: start one with ＋.</p>
+        {/if}
+        {#if side !== "spots" && view.qsos.length}
+          <div class="share">
+            <div>
+              <b>When you're done</b>
+              <p class="muted">{shareWhat} Send them by email, save them to Drive, or open the upload page from there.</p>
+              {#if shared}<p class="said-small">{shared}</p>{/if}
+            </div>
+            <button onclick={share} disabled={sharing}>{sharing ? "Getting them ready…" : "Share log files"}</button>
+          </div>
+        {/if}
+      </div>
+    </section>
+  </div>
+
+  <nav class="tabs" aria-label="Show">
+    <button class:on={tab === "log"} onclick={() => (tab = "log")}>Log</button>
+    <button class:on={tab === "activation"} onclick={() => (tab = "activation")}>{activation ? "Activation" : "Info"}</button>
+    <button class:on={tab === "spots"} onclick={() => (tab = "spots")}>Spots</button>
+  </nav>
+</div>
+
+<style>
+  .field {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--fg);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* Android draws the page under its status bar and gesture bar, and doesn't always say how tall they are. */
+  .field.mobile {
+    padding-top: max(env(safe-area-inset-top), 28px);
+  }
+  .field.mobile .tabs {
+    padding-bottom: max(env(safe-area-inset-bottom), 18px);
+  }
+  .field.mobile .main {
+    padding-bottom: max(env(safe-area-inset-bottom), 18px);
+  }
+  .mono {
+    font-family: ui-monospace, "SF Mono", "Roboto Mono", Menlo, monospace;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--panel);
+    border-bottom: 2px solid var(--accent);
+  }
+  .icon {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 1.3rem;
+    background: transparent;
+    box-shadow: none;
+    border: none;
+    color: var(--fg);
+  }
+  .who {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+    line-height: 1.15;
+  }
+  .mycall {
+    font-weight: 700;
+    color: var(--accent);
+    font-size: 1.05rem;
+  }
+  .refs {
+    font-size: 0.85rem;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .refs .more {
+    color: var(--accent);
+  }
+  .count {
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .count b {
+    color: var(--fg);
+    font-size: 1.1rem;
+  }
+  .utc {
+    padding: 4px 8px;
+    background: var(--readout-bg);
+    color: var(--readout-fg);
+    border-radius: var(--radius);
+    box-shadow: var(--readout-inset);
+    font-size: 1.05rem;
+  }
+  .utc small {
+    color: var(--readout-dim);
+  }
+  .notice {
+    padding: 6px 12px;
+    font-size: 0.9rem;
+    background: var(--panel-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .notice.error {
+    color: var(--bad);
+  }
+
+  .body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .main,
+  .side {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+  }
+  /* A phone shows one pane at a time. */
+  .field[data-tab="log"] .side,
+  .field:not([data-tab="log"]) .main {
+    display: none;
+  }
+  .side .seg {
+    display: none;
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .row {
+    display: flex;
+    gap: 10px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 0.75rem;
+    color: var(--label);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    min-width: 0;
+  }
+  label input {
+    font-size: 1.15rem;
+    padding: 10px;
+    min-height: 48px;
+    width: 100%;
+    box-sizing: border-box;
+    border-radius: 8px;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  .callbox {
+    flex: 3;
+  }
+  .refbox {
+    flex: 2;
+  }
+  input.call {
+    font-size: 1.7rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .rst {
+    flex: 1;
+  }
+  .freq {
+    flex: 1.6;
+  }
+  .grow {
+    flex: 1;
+  }
+  .status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    min-height: 1.4em;
+    font-size: 0.95rem;
+  }
+  .bad {
+    color: var(--bad);
+    font-weight: 600;
+  }
+  .warn {
+    color: var(--warn);
+  }
+  .chips {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .chips button {
+    flex: none;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 20px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    font-size: 0.95rem;
+  }
+  .chips button.on {
+    background: var(--primary);
+    border-color: var(--primary-border);
+    color: var(--primary-fg);
+    font-weight: 700;
+  }
+  .actions {
+    display: flex;
+    gap: 10px;
+  }
+  .ghost {
+    min-height: 52px;
+    padding: 0 14px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 8px;
+  }
+  .log {
+    flex: 1;
+    min-height: 52px;
+    font-size: 1.2rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    background: var(--primary);
+    border: 1px solid var(--primary-border);
+    color: var(--primary-fg);
+    border-radius: 8px;
+  }
+  .log:disabled {
+    opacity: 0.45;
+  }
+
+  .cmd {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .log.apply {
+    background: var(--panel-2);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .pill {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 4px 4px 12px;
+    border: 1px solid var(--warn);
+    color: var(--warn);
+    border-radius: 8px;
+  }
+  .pill button,
+  .help button {
+    min-height: 40px;
+    min-width: 40px;
+    background: transparent;
+    box-shadow: none;
+    border: none;
+    color: inherit;
+    font-size: 1.1rem;
+  }
+  .help {
+    padding: 8px 12px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .help dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 14px;
+    margin: 0 0 4px;
+  }
+  .help dt {
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  .help dd {
+    margin: 0;
+  }
+  .help button {
+    color: var(--muted);
+    font-size: 0.95rem;
+  }
+  .share {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 10px 0 0;
+    padding: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .share p {
+    margin: 4px 0 0;
+    font-size: 0.9rem;
+  }
+  .share button {
+    min-height: 48px;
+    border-radius: 8px;
+    font-weight: 700;
+    background: var(--primary);
+    border: 1px solid var(--primary-border);
+    color: var(--primary-fg);
+  }
+  .said-small {
+    color: var(--ok);
+  }
+  .said {
+    padding: 8px 12px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .undo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: var(--highlight);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+  }
+  .undo button {
+    min-height: 40px;
+    padding: 0 16px;
+    background: transparent;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    border-radius: 6px;
+    font-weight: 700;
+  }
+
+  .qsos {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .qsos li + li {
+    border-top: 1px solid var(--border);
+  }
+  .qsos button {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    background: var(--panel);
+    border: none;
+    color: var(--fg);
+    text-align: left;
+    font-size: 1rem;
+  }
+  .qsos button:active {
+    background: var(--hover);
+  }
+  .qsos button.dupe .c {
+    text-decoration: line-through;
+    color: var(--muted);
+  }
+  .n {
+    width: 2.2em;
+    text-align: right;
+    font-size: 0.8rem;
+  }
+  .c {
+    font-weight: 700;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bm {
+    font-size: 0.85rem;
+  }
+  .r {
+    font-size: 0.85rem;
+  }
+  .p2p {
+    font-size: 0.8rem;
+    color: var(--ok);
+  }
+  .empty {
+    padding: 24px 12px;
+    text-align: center;
+    background: var(--panel);
+  }
+  .pad {
+    padding: 16px;
+  }
+
+  .tabs {
+    display: flex;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .tabs button,
+  .seg button {
+    flex: 1;
+    min-height: 52px;
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    font-size: 0.95rem;
+    font-weight: 600;
+    border-top: 3px solid transparent;
+  }
+  .tabs button.on,
+  .seg button.on {
+    color: var(--accent);
+    border-top-color: var(--accent);
+  }
+
+  /* A tablet (or a phone on its side, wide enough): the log and the side pane together, no tab bar. */
+  @media (min-width: 900px) {
+    .body {
+      grid-template-columns: minmax(0, 1fr) minmax(320px, 40%);
+    }
+    .field .main,
+    .field .side {
+      display: block;
+    }
+    .main {
+      display: flex !important;
+    }
+    .side {
+      border-left: 1px solid var(--border);
+      display: flex !important;
+      flex-direction: column;
+    }
+    .side .seg {
+      display: flex;
+      position: sticky;
+      top: 0;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      z-index: 1;
+    }
+    .sidebody {
+      padding: 8px;
+    }
+    .tabs {
+      display: none;
+    }
+  }
+</style>
