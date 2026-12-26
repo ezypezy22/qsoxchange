@@ -2942,6 +2942,12 @@ pub fn share_log(app: AppHandle, state: State<AppState>) -> CmdResult<Vec<String
     Ok(files.into_iter().map(|(f, _)| f).collect())
 }
 
+/// The Icom radios nearby over Bluetooth (and those paired before), for choosing the IC-705 (the Android app).
+#[tauri::command]
+pub async fn ble_scan(app: AppHandle) -> CmdResult<Vec<crate::rig::ble::Device>> {
+    crate::rig::ble::scan(&app).await
+}
+
 /// Keep the screen on through an activation (a phone or tablet; nothing on a computer).
 #[tauri::command(async)]
 pub fn keep_awake(app: AppHandle, on: bool) -> CmdResult<()> {
