@@ -495,4 +495,23 @@
     border-color: var(--bad);
     color: var(--bg);
   }
+  /* A phone: a CW key's message on a line of its own under its label, so neither runs off the edge. */
+  @media (max-width: 700px) {
+    .key input {
+      min-width: 0;
+    }
+    .key.cwkey {
+      grid-template-columns: 2.6em minmax(0, 1fr) auto;
+    }
+    .key.cwkey input.mono {
+      grid-column: 2 / -1;
+      grid-row: 2;
+    }
+    .key {
+      grid-template-columns: 2.6em minmax(0, 1fr) auto auto auto;
+    }
+    .row > label {
+      min-width: 0;
+    }
+  }
 </style>
