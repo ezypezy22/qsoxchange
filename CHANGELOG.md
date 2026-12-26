@@ -18,6 +18,16 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   QSOXchange opens); the title bar's button says **Restart to update** meanwhile. On Windows the installer closes
   QSOXchange and opens it again itself, as before.
 
+### Fixed
+
+- **The main window opens where you can see it:** left on a screen that's no longer there (a second screen or a
+  Sidecar iPad, since unplugged), it opened out of sight. It's put back on the main screen at start.
+- **Show main window, in a window popped out** (the chat, a panel): it brings the main window back in front, out of
+  the Dock and onto a screen, for when it's gone out of sight on a Mac.
+- **On a Mac, clicking QSOXchange in the Dock brings the main window back**, as it does for other apps: out of the
+  Dock if it was minimised, shown, onto a screen, and in front. It did nothing before, so a main window gone out of
+  sight, with the chat popped out still up, had no way back.
+
 ## [26.12.41] - 2026-12-26
 
 ### Added

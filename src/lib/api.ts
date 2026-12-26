@@ -1583,6 +1583,8 @@ export const api = {
    * failure. `spotter` is who's spotting, when it isn't the activator themselves. */
   parkSpot: (spots: { activator: string; spotter?: string; reference: string; freq_khz: number; mode: string; comment: string }[]) =>
     invoke<string[]>("park_spot", { spots }),
+  /** Bring the main window back in front (from a window popped out): out of the Dock, shown, on a screen. */
+  showMainWindow: () => invoke<void>("show_main_window"),
   potaListStatus: () => invoke<{ count: number; updated: string | null }>("pota_list_status"),
   potaListDownload: () => invoke<{ count: number; updated: string | null }>("pota_list_download"),
   /** Returns how many contacts were exported. */

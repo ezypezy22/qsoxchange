@@ -28,6 +28,7 @@ mod import;
 mod keyer;
 mod lock;
 mod lotw;
+mod mainwindow;
 mod migrate;
 mod mirror;
 mod model;
@@ -108,6 +109,8 @@ pub fn run() {
             // The title bar shows which version is running.
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.set_title(&format!("QSOXchange {}", app.package_info().version));
+                // Restored where it was: on a screen since unplugged, it'd open out of sight.
+                mainwindow::keep_on_screen(&main);
             }
             let config_dir = app.path().app_config_dir()?;
             // From here on, messages and any crash are kept for the diagnostics report.
@@ -181,6 +184,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            mainwindow::show_main_window,
             commands::list_contests,
             commands::startup_mark,
             commands::get_settings,
@@ -356,6 +360,11 @@ pub fn run() {
                 if let Some(path) = open_file::log_path_in(paths) {
                     open_file::deliver(app, path);
                 }
+            }
+            // The Dock icon clicked: the main window back in front, even minimised, hidden or off every screen.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = &event {
+                mainwindow::bring_back(app);
             }
             // Quitting from the menu (⌘Q) doesn't close the window first: ask here too. An exit the app makes
             // itself (closing the window, or after asking) has a code, and goes ahead.
