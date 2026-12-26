@@ -3,11 +3,13 @@
   import ActivationPanel from "./ActivationPanel.svelte";
   import SummitPanel from "./SummitPanel.svelte";
   import ParkSpots from "./ParkSpots.svelte";
-  import { api, defaultRst, errorText, type CheckResult, type LogView, type ParkSpot, type QsoInput, type QsoRow } from "$lib/api";
+  import PlaceMap from "./PlaceMap.svelte";
+  import { locate } from "$lib/location";
+  import { api, defaultRst, errorText, qsoOf, type CheckResult, type LogView, type ParkSpot, type Qso, type QsoInput, type QsoRow } from "$lib/api";
   import { bandOfKhz, parseFreqKhz } from "$lib/bands";
   import { parkRefs } from "$lib/exchange";
   import { isMobile } from "$lib/platform";
-  import { describeFieldCommands, FIELD_HELP, parseFieldCommand, type FieldCommand } from "$lib/fieldcmd";
+  import { describeFieldCommands, FIELD_HELP, multipleCalls, parseFieldCommand, type FieldCommand } from "$lib/fieldcmd";
   import { isAusParks } from "$lib/exchange";
 
   /** The log on a phone or tablet, out in the field: a big entry card (call, their park or summit, reports, band and
@@ -25,6 +27,7 @@
     onmenu,
     onsettings,
     onnew,
+    onsave,
   }: {
     view: LogView;
     radioKhz?: number | null;
@@ -41,6 +44,8 @@
     onsettings: () => void;
     /** Start another activation (the quick start). */
     onnew?: () => void;
+    /** A contact changed (a NOTE added to it): as the edit window saves it. */
+    onsave?: (qso: Qso, was: Qso) => Promise<void>;
   } = $props();
 
   const pota = $derived(view.contest.number_rules === "pota");
@@ -99,8 +104,10 @@
     const el = e.currentTarget;
     const at = el.selectionStart;
     const text = el.value.toUpperCase();
-    // Word by word: in "7.144 CW" the frequency keeps its point; in "VK2ABC.P" the call gets its slash.
-    call = /^(SPOT|SPME)/.test(text) ? text : text.replace(/\S+/g, (w) => (/[A-Z]/.test(w) ? w.replace(/\./g, "/") : w));
+    // A note or a spot's comment as typed, after its command word; a call in capitals. Word by word: in "7.144 CW"
+    // the frequency keeps its point; in "VK2ABC.P" the call gets its slash.
+    const words = /^(NOTES?|SPOT|SPOTME|SPME)\s/.exec(text);
+    call = words ? words[1] + el.value.slice(words[1].length) : text.replace(/\S+/g, (w) => (/[A-Z]/.test(w) ? w.replace(/\./g, "/") : w));
     error = "";
     el.value = call;
     if (at != null) el.setSelectionRange(at, at);
@@ -153,6 +160,9 @@
     parseFieldCommand(call, { bands: view.contest.bands, modes: view.contest.modes, freqKhz: freqKhz ?? radioKhz ?? lastFreq, now: new Date(now) }),
   );
 
+  /** Several calls typed at once, with commas: each logged as its own contact. */
+  const severalCalls = $derived(cmds ? null : multipleCalls(call));
+
   async function apply(list: FieldCommand[]) {
     for (const c of list) {
       if (c.kind === "band") band = c.band;
@@ -168,10 +178,16 @@
         if (!last) return sayHere("There's no contact to take out.");
         await ondelete(last.id);
         sayHere(`Took out ${last.call} (${hhmm(last.time)}).`);
+      } else if (c.kind === "note") {
+        const last = view.qsos.reduce<QsoRow | null>((a, q) => (!a || q.id > a.id ? q : a), null);
+        if (!last || !onsave) return sayHere("There's no contact to put the note on yet.");
+        const was = qsoOf(last);
+        await onsave({ ...was, comment: was.comment ? `${was.comment}; ${c.text}` : c.text }, was);
+        sayHere(`Noted on ${last.call}: “${c.text}”.`);
       } else if (c.kind === "spot") await spot(c.comment);
       else if (c.kind === "share") await share();
     }
-    if (!list.some((c) => ["spot", "undo", "help", "share"].includes(c.kind))) sayHere(`Now: ${describeFieldCommands(list)}.`);
+    if (!list.some((c) => ["spot", "undo", "help", "share", "note"].includes(c.kind))) sayHere(`Now: ${describeFieldCommands(list)}.`);
   }
 
   /** The screen kept on through an activation (as long as QSOXchange is in front): a choice kept on this device. */
@@ -247,7 +263,7 @@
     void band;
     void mode;
     void theirRef;
-    if (c.length < 3 || untrack(() => cmds)) {
+    if (c.length < 3 || untrack(() => cmds) || c.includes(",")) {
       check = null;
       checkedFor = "";
       return;
@@ -269,8 +285,8 @@
   const shown = $derived(checkedFor === call.trim() ? check : null);
   const country = $derived(shown?.dx?.country.country ?? shown?.place?.country ?? "");
 
-  /** The last contact logged here, for a moment: Undo takes it out again. */
-  let undo = $state<{ id: number; call: string } | null>(null);
+  /** The last contacts logged here (one, or several typed at once), for a moment: Undo takes them out again. */
+  let undo = $state<{ ids: number[]; call: string } | null>(null);
   let undoTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function log(e?: Event) {
@@ -285,6 +301,32 @@
         busy = false;
         call = "";
         callInput?.focus();
+      }
+      return;
+    }
+    const several = multipleCalls(c);
+    if (several) {
+      busy = true;
+      error = "";
+      try {
+        const before = new Set(view.qsos.map((q) => q.id));
+        // Each its own contact, at the same time, band, mode and reports.
+        const base = { ...input(), name: "", rcvd_locator: "" };
+        for (const one of several) await onlog({ ...base, call: one });
+        await tick();
+        const added = view.qsos.filter((q) => !before.has(q.id)).map((q) => q.id);
+        clearTimeout(undoTimer);
+        undo = added.length ? { ids: added, call: several.join(", ") } : null;
+        undoTimer = setTimeout(() => (undo = null), 8000);
+        call = theirRef = sentRst = rcvdRst = name = comment = "";
+        nextTime = null;
+        p2p = more = false;
+        check = null;
+        callInput?.focus();
+      } catch (err) {
+        error = errorText(err);
+      } finally {
+        busy = false;
       }
       return;
     }
@@ -308,7 +350,7 @@
       await tick();
       const added = view.qsos.find((q) => !before.has(q.id) && q.call === c);
       clearTimeout(undoTimer);
-      undo = added ? { id: added.id, call: c } : null;
+      undo = added ? { ids: [added.id], call: c } : null;
       undoTimer = setTimeout(() => (undo = null), 8000);
       call = theirRef = sentRst = rcvdRst = name = comment = "";
       nextTime = null;
@@ -324,10 +366,10 @@
 
   async function undoLast() {
     if (!undo) return;
-    const { id } = undo;
+    const { ids } = undo;
     undo = null;
     clearTimeout(undoTimer);
-    await ondelete(id);
+    for (const id of ids) await ondelete(id);
   }
 
   /** A park spot tapped: the activator's call, park, band and frequency on the card (for a park-to-park). */
@@ -371,8 +413,38 @@
   });
 
   /** On a phone, one pane at a time; on a tablet, the log and the side pane (activation or spots) together. */
-  let tab = $state<"log" | "activation" | "spots">("log");
-  const side = $derived(tab === "spots" ? "spots" : "activation");
+  let tab = $state<"log" | "activation" | "spots" | "map">("log");
+  const side = $derived(tab === "spots" ? "spots" : tab === "map" ? "map" : "activation");
+
+  /** The activation's place for the map: its first park or silo with a position, or its summit. */
+  let place = $state<{ latitude: number; longitude: number; label: string } | null>(null);
+  let placeChecked = $state(false);
+  /** Where you are, looked for when the map's shown. */
+  let me = $state<{ latitude: number; longitude: number } | null>(null);
+  $effect(() => {
+    if (side !== "map") return;
+    const refs = [...mine];
+    let current = true;
+    (async () => {
+      let found: typeof place = null;
+      if (sota && refs[0]) {
+        const s = await api.summitLookup(refs[0]).catch(() => null);
+        if (s) found = { latitude: s.latitude, longitude: s.longitude, label: `${s.reference} ${s.name}` };
+      } else {
+        const infos = await api.parkLookup(refs).catch(() => []);
+        const i = infos.findIndex((p) => p?.latitude != null && p.longitude != null);
+        const info = i >= 0 ? infos[i] : null;
+        if (info) found = { latitude: info.latitude!, longitude: info.longitude!, label: `${info.reference} ${info.name}` };
+      }
+      if (current) {
+        place = found;
+        placeChecked = true;
+      }
+      const here = await locate().catch(() => null);
+      if (current && here) me = { latitude: here.latitude, longitude: here.longitude };
+    })();
+    return () => (current = false);
+  });
   const hhmm = (t: string) => t.slice(11, 16);
 </script>
 
@@ -480,6 +552,8 @@
             <span class="bad">{error}</span>
           {:else if cmds}
             <span class="cmd">↵ {describeFieldCommands(cmds, new Date(now))}</span>
+          {:else if severalCalls}
+            <span class="cmd">↵ Log {severalCalls.length} contacts: {severalCalls.join(", ")}</span>
           {:else if shown}
             {#if shown.result.dupe}<span class="bad">Dupe: worked on {band} {mode} already</span>
             {:else if shown.previous.length}<span class="warn">Worked {shown.previous.length}× before</span>{/if}
@@ -532,7 +606,7 @@
             </label>
           {/if}
           <button type="submit" class="log" class:apply={!!cmds} disabled={!call.trim() || busy} aria-label={cmds ? "Apply" : "Log"}
-            >{cmds ? (cmds.some((c) => c.kind === "spot") ? "Spot" : "Go") : "⬆"}</button
+            >{cmds ? (cmds.some((c) => c.kind === "spot") ? "Spot" : "Go") : severalCalls ? `×${severalCalls.length}` : "⬆"}</button
           >
         </div>
       </form>
@@ -542,9 +616,20 @@
       <div class="seg">
         <button class:on={side === "activation"} onclick={() => (tab = "activation")}>Activation</button>
         <button class:on={side === "spots"} onclick={() => (tab = "spots")}>Spots</button>
+        <button class:on={side === "map"} onclick={() => (tab = "map")}>Map</button>
       </div>
       <div class="sidebody">
-        {#if side === "spots"}
+        {#if side === "map"}
+          <div class="pad">
+            {#if place}
+              <PlaceMap latitude={place.latitude} longitude={place.longitude} label={place.label} {me} />
+            {:else if placeChecked}
+              <p class="muted">
+                {mine.length ? `${mine.join(", ")}: no position known yet. With internet, Refresh details (in the Activation tab's park card, or the log setup) keeps it for the field.` : "This log has no park, silo or summit to show."}
+              </p>
+            {/if}
+          </div>
+        {:else if side === "spots"}
           <ParkSpots {band} worked={(r) => parksWorked.has(r)} onwork={workSpot} />
         {:else if pota}
           <ActivationPanel {view} {radioKhz} {onpark} />
@@ -553,13 +638,13 @@
         {:else}
           <p class="muted pad">This log isn't a park or summit activation: start one with ＋.</p>
         {/if}
-        {#if side !== "spots"}
+        {#if side === "activation"}
           <label class="awake">
             <input type="checkbox" bind:checked={awake} />
             <span><b>Keep the screen on</b><span class="muted"> while QSOXchange is in front: no unlocking between contacts. Off saves the battery.</span></span>
           </label>
         {/if}
-        {#if side !== "spots" && view.qsos.length}
+        {#if side === "activation" && view.qsos.length}
           <div class="share">
             <div>
               <b>When you're done</b>
@@ -577,6 +662,7 @@
     <button class:on={tab === "log"} onclick={() => (tab = "log")}>Log</button>
     <button class:on={tab === "activation"} onclick={() => (tab = "activation")}>{activation ? "Activation" : "Info"}</button>
     <button class:on={tab === "spots"} onclick={() => (tab = "spots")}>Spots</button>
+    <button class:on={tab === "map"} onclick={() => (tab = "map")}>Map</button>
   </nav>
 </div>
 

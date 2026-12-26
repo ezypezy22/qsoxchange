@@ -50,6 +50,7 @@ mod shared;
 mod settings;
 mod settings_backup;
 mod store;
+mod summits;
 mod tts;
 mod wsjtx;
 
@@ -251,6 +252,11 @@ pub fn run() {
             commands::park_spot,
             commands::park_spots,
             commands::park_twins,
+            commands::map_at,
+            commands::summits_status,
+            commands::summits_download,
+            commands::summits_near,
+            commands::summit_lookup,
             commands::pota_list_status,
             commands::pota_list_download,
             commands::export_adif,
