@@ -14,6 +14,10 @@
     type SettingsTab,
   } from "./LookupSettings.svelte";
   import { DEFAULT_CHAT_SERVER } from "$lib/api";
+  import { isMobile } from "$lib/platform";
+
+  /** Not on a phone or tablet: a rotator, an antenna switch and WSJT-X are a computer's. */
+  const NOT_MOBILE: SettingsTab[] = ["rotator", "antenna", "wsjtx"];
   import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, ContestDef, EqslConfig, LogSetup, LogView, LotwConfig, QrzConfig, Settings, WsjtxConfig } from "$lib/api";
 
   /** App-wide settings on the Lookups tab. */
@@ -73,7 +77,7 @@
   let section = $derived<SettingsSection>(tab === "integrations" || tab === "log" ? integration : tab);
   let tabs = $derived<["log" | SettingsTab, string][]>([
     ...(hasLog ? [["log", "Log setup"] as ["log", string]] : []),
-    ...(hasLookups ? SECTIONS : []),
+    ...(hasLookups ? SECTIONS.filter(([id]) => !isMobile || !NOT_MOBILE.includes(id)) : []),
   ]);
 
   let form = $state<LogSetupForm>();
@@ -283,5 +287,39 @@
   .tabs button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
+  }
+  /* A phone: the tabs in one row that scrolls sideways, and the pane as tall as the screen allows (the window
+   * scrolls it). */
+  @media (max-width: 700px) {
+    .tabs {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      position: sticky;
+      top: -14px;
+      z-index: 1;
+    }
+    .tabs button {
+      flex: none;
+      padding: 12px 14px;
+      white-space: nowrap;
+    }
+    .tabs::-webkit-scrollbar,
+    .subtabs::-webkit-scrollbar {
+      display: none;
+    }
+    .subtabs {
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .subtabs button {
+      flex: none;
+      padding: 10px 12px;
+      white-space: nowrap;
+    }
+    .pane {
+      height: auto;
+      overflow: visible;
+    }
   }
 </style>

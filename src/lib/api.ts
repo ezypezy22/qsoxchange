@@ -1541,6 +1541,9 @@ export const api = {
   exportCabrillo: (path: string) => invoke<void>("export_cabrillo", { path }),
   /** Write the files POTA takes (one for each park and UTC day) into `folder`. */
   exportPota: (folder: string) => invoke<PotaFile[]>("export_pota", { folder }),
+  /** Hand the open log's files (a park's upload files, and the whole log as ADIF) to another app: Android's share
+   * sheet. Returns their names. */
+  shareLog: () => invoke<string[]>("share_log"),
   /** What's known about each park reference, offline: looked up before, or in POTA's downloaded list. */
   parkLookup: (references: string[]) => invoke<(ParkInfo | null)[]>("park_lookup", { references }),
   /** A position from a USB or Bluetooth GPS, if one is plugged in and has a fix. */

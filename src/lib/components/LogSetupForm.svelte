@@ -400,11 +400,12 @@
     )
       .filter(([, v]) => !v.trim())
       .map(([k]) => k);
-    if (missing.length) {
+    // Only a contest's Cabrillo header needs them: a park, a summit or everyday logging can do without.
+    if (!general && missing.length) {
       error = `Enter your ${missing.join(", ")}.`;
       return null;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(st.email.trim())) {
+    if ((!general || st.email.trim()) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(st.email.trim())) {
       error = "Enter a valid email address.";
       return null;
     }
@@ -433,6 +434,8 @@
   /** A new log with the station details already filled in shows them as one line, to fit
    * without scrolling; Change… opens them. */
   let st = $derived(setup.station);
+  /** The mark on what a contest's Cabrillo header needs: nothing's needed in a general log. */
+  let req = $derived(general ? "" : " *");
   let stationOpen = $state(
     untrack(() => !(isNew && ["name", "email", "city", "state", "country"].every((k) => String((setup.station as unknown as Record<string, unknown>)[k] ?? "").trim()))),
   );
@@ -806,20 +809,20 @@
         {#if !general}
           <label>Operators <input class="mono" bind:value={setup.station.operators} placeholder="VK3ABC VK3XYZ" /></label>
         {/if}
-        <label>Name * <input bind:value={setup.station.name} /></label>
+        <label>Name{req} <input bind:value={setup.station.name} /></label>
       </div>
       <div class="row">
-        <label>Email * <input type="email" bind:value={setup.station.email} /></label>
+        <label>Email{req} <input type="email" bind:value={setup.station.email} /></label>
         <label>Club <input bind:value={setup.station.club} /></label>
       </div>
       <label>Address <input bind:value={setup.station.address} /></label>
       <div class="row">
-        <label>City * <input bind:value={setup.station.city} /></label>
-        <label>State * <input bind:value={setup.station.state} /></label>
+        <label>City{req} <input bind:value={setup.station.city} /></label>
+        <label>State{req} <input bind:value={setup.station.state} /></label>
       </div>
       <div class="row">
         <label>Postcode <input bind:value={setup.station.postcode} /></label>
-        <label>Country * <input bind:value={setup.station.country} /></label>
+        <label>Country{req} <input bind:value={setup.station.country} /></label>
       </div>
       {#if !general}
         <label>Location <input bind:value={setup.location} placeholder="e.g. VIC" /></label>

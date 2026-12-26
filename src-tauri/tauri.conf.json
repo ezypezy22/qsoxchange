@@ -77,6 +77,9 @@
         }
       }
     ],
+    "android": {
+      "minSdkVersion": 26
+    },
     "macOS": {
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist",

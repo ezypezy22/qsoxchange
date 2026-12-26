@@ -68,7 +68,7 @@ impl ClubLogConfig {
 
 fn client(timeout: Duration) -> Result<reqwest::Client, String> {
     // Club Log asks every program to say who it is, and bans those that don't.
-    reqwest::Client::builder()
+    crate::http::builder()
         .user_agent(crate::commands::qrz_agent())
         .timeout(timeout)
         .build()

@@ -91,7 +91,7 @@ fn client_id(provider: &str) -> &'static str {
 }
 
 fn http() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::http::builder()
         .user_agent(crate::commands::qrz_agent())
         .timeout(Duration::from_secs(300))
         .build()

@@ -61,6 +61,7 @@ pub fn keep_on_screen<R: Runtime>(window: &WebviewWindow<R>) {
 /// Bring the main window back in front: out of the Dock, shown, on a screen, and focused.
 pub fn bring_back<R: Runtime>(app: &AppHandle<R>) {
     if let Some(main) = app.get_webview_window("main") {
+        #[cfg(desktop)]
         let _ = main.unminimize();
         let _ = main.show();
         keep_on_screen(&main);

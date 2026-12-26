@@ -1,0 +1,84 @@
+// The field view's call-box commands: `npm test`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { describeFieldCommands, parseFieldCommand, type FieldContext } from "../src/lib/fieldcmd.ts";
+
+const ctx: FieldContext = {
+  bands: ["160m", "80m", "40m", "20m", "15m", "10m", "6m", "2m", "70cm"],
+  modes: ["SSB", "CW", "FT8", "FT4", "AM", "FM"],
+  freqKhz: 14285,
+  now: new Date("2026-12-26T08:30:00Z"),
+};
+const parse = (t: string, c: Partial<FieldContext> = {}) => parseFieldCommand(t, { ...ctx, ...c });
+
+test("a call is never a command", () => {
+  for (const call of ["VK2ABC", "vk3abc/p", "ZL1XYZ", "4M5A", "2E0ABC", "K1A", "VK2YI/QRP"]) assert.equal(parse(call), null, call);
+});
+
+test("bands and modes, in any case, only the log's", () => {
+  assert.deepEqual(parse("20m"), [{ kind: "band", band: "20m" }]);
+  assert.deepEqual(parse("70CM"), [{ kind: "band", band: "70cm" }]);
+  assert.deepEqual(parse("cw"), [{ kind: "mode", mode: "CW" }]);
+  assert.deepEqual(parse("ft8"), [{ kind: "mode", mode: "FT8" }]);
+  // Not a band this log takes.
+  assert.equal(parse("12m"), null);
+  assert.equal(parse("RTTY"), null);
+});
+
+test("frequencies in kHz or MHz pick their band; numbers out of every band aren't frequencies", () => {
+  assert.deepEqual(parse("14.074"), [{ kind: "freq", khz: 14074, band: "20m" }]);
+  assert.deepEqual(parse("7144"), [{ kind: "freq", khz: 7144, band: "40m" }]);
+  assert.deepEqual(parse("14285.5"), [{ kind: "freq", khz: 14285.5, band: "20m" }]);
+  assert.deepEqual(parse("146.5"), [{ kind: "freq", khz: 146500, band: "2m" }]);
+  assert.equal(parse("599"), null);
+  assert.equal(parse("59"), null);
+  // A band the log doesn't take (30m).
+  assert.equal(parse("10.136"), null);
+});
+
+test(".247 changes only what's after the MHz", () => {
+  assert.deepEqual(parse(".247"), [{ kind: "freq", khz: 14247, band: "20m" }]);
+  assert.deepEqual(parse(".0745", { freqKhz: 7144 }), [{ kind: "freq", khz: 7074.5, band: "40m" }]);
+  assert.equal(parse(".247", { freqKhz: null }), null);
+});
+
+test("times: today in UTC, yesterday if still to come, or that long ago", () => {
+  assert.deepEqual(parse("0815Z"), [{ kind: "time", time: "2026-12-26T08:15:00.000Z" }]);
+  assert.deepEqual(parse("@0815"), [{ kind: "time", time: "2026-12-26T08:15:00.000Z" }]);
+  assert.deepEqual(parse("08:15"), [{ kind: "time", time: "2026-12-26T08:15:00.000Z" }]);
+  // 23:50 hasn't come yet today: it was last night.
+  assert.deepEqual(parse("2350z"), [{ kind: "time", time: "2026-12-25T23:50:00.000Z" }]);
+  assert.deepEqual(parse("-5m"), [{ kind: "time", time: "2026-12-26T08:25:00.000Z" }]);
+  assert.deepEqual(parse("-90"), [{ kind: "time", time: "2026-12-26T07:00:00.000Z" }]);
+  assert.deepEqual(parse("-2h"), [{ kind: "time", time: "2026-12-26T06:30:00.000Z" }]);
+  assert.deepEqual(parse("now"), [{ kind: "now" }]);
+  assert.equal(parse("2575Z"), null);
+  // A bare 0815 is neither a time nor a frequency.
+  assert.equal(parse("0815"), null);
+});
+
+test("several in one line, or none if any word isn't one", () => {
+  assert.deepEqual(parse("14.074 ft8"), [
+    { kind: "freq", khz: 14074, band: "20m" },
+    { kind: "mode", mode: "FT8" },
+  ]);
+  assert.deepEqual(parse("40m CW -10m").map((c) => c.kind), ["band", "mode", "time"]);
+  assert.equal(parse("20m VK2ABC"), null);
+});
+
+test("spotting, undo and help", () => {
+  assert.deepEqual(parse("spot"), [{ kind: "spot", comment: "" }]);
+  assert.deepEqual(parse("SPOTME QRP 5W into a dipole"), [{ kind: "spot", comment: "QRP 5W into a dipole" }]);
+  assert.deepEqual(parse("spme"), [{ kind: "spot", comment: "" }]);
+  assert.deepEqual(parse("QRT"), [{ kind: "spot", comment: "QRT" }]);
+  assert.deepEqual(parse("undo"), [{ kind: "undo" }]);
+  assert.deepEqual(parse("share"), [{ kind: "share" }]);
+  assert.deepEqual(parse("?"), [{ kind: "help" }]);
+  assert.deepEqual(parse("help"), [{ kind: "help" }]);
+});
+
+test("said before they're applied", () => {
+  assert.equal(describeFieldCommands(parse("14.074 FT8")!, ctx.now), "14.074 MHz (20m), FT8");
+  assert.equal(describeFieldCommands(parse("2350z")!, ctx.now), "next contact at 23:50Z on 2026-12-25");
+  assert.equal(describeFieldCommands(parse("spot QRP")!, ctx.now), "spot yourself: “QRP”");
+});

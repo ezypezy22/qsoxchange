@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import Modal from "./Modal.svelte";
+  import { isMobile } from "$lib/platform";
   import {
     api,
     errorText,
@@ -184,6 +185,19 @@
       changed ? { state: places.state.trim(), iota: places.iota.trim(), park: places.park.trim(), summit: places.summit.trim() } : undefined,
     );
   }
+
+  /** On a phone, Delete takes a second tap: a thumb finds it too easily in a pile-up. */
+  let confirming = $state(false);
+  let confirmTimer: ReturnType<typeof setTimeout> | undefined;
+  function del() {
+    if (isMobile && !confirming) {
+      confirming = true;
+      clearTimeout(confirmTimer);
+      confirmTimer = setTimeout(() => (confirming = false), 4000);
+      return;
+    }
+    ondelete(qso.id);
+  }
 </script>
 
 <Modal title={`Edit QSO with ${row.call}`} {onclose}>
@@ -277,7 +291,7 @@
   </div>
 
   {#snippet footer()}
-    <button class="danger" onclick={() => ondelete(qso.id)}>Delete</button>
+    <button class="danger" onclick={del}>{confirming ? "Tap again to delete" : "Delete"}</button>
     <span class="spacer"></span>
     <button onclick={onclose}>Cancel</button>
     <button class="primary" onclick={save}>Save</button>
@@ -345,6 +359,19 @@
   }
   .spacer {
     flex: 1;
+  }
+  /* A phone: three boxes in a row is too tight for a thumb; two, and the QSL grid's boxes take what's left. */
+  @media (max-width: 500px) {
+    .row.three {
+      grid-template-columns: 1fr 1fr;
+    }
+    .qsl {
+      grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .qsl select {
+      min-width: 0;
+      width: 100%;
+    }
   }
   .warn {
     margin: 0;

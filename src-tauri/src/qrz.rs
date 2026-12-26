@@ -355,7 +355,7 @@ pub async fn fetch_log(key: &str, agent: &str, progress: &(dyn Fn(String) + Send
     if key.is_empty() {
         return Err("Enter your QRZ Logbook API key in Settings".into());
     }
-    let client = reqwest::Client::new();
+    let client = crate::http::client();
     let mut records = Vec::new();
     let mut after: u64 = 0;
     loop {

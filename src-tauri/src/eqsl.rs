@@ -55,7 +55,7 @@ impl EqslConfig {
 }
 
 fn client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::http::builder()
         .user_agent(crate::commands::qrz_agent())
         .timeout(timeout)
         .build()
