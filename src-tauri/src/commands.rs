@@ -2012,7 +2012,14 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
         let (result, results, dx) = if log.def.general {
             // Nothing to score: skip evaluating what could be a very long log.
             let dx = (!call.is_empty()).then(|| dx_check(log, &cty, &draft)).flatten();
-            (QsoResult::default(), vec![QsoResult::default(); log.qsos.len()], dx)
+            // A park or summit log is general, but it has dupes and warnings, said as the call is typed (as
+            // they are when it's logged).
+            let result = if log.def.is_activation() {
+                engine::check(&log.def, &log.setup, &log.qsos, &draft, &cty)
+            } else {
+                QsoResult::default()
+            };
+            (result, vec![QsoResult::default(); log.qsos.len()], dx)
         } else {
             let result = engine::check(&log.def, &log.setup, &log.qsos, &draft, &cty);
             // The log's own scoring is kept from the last change.
@@ -5212,6 +5219,9 @@ mod tests {
             // The same station on the same band and mode that day: a dupe, shown as soon as it's logged.
             let again = newest(rows(log_qso_inner(&state, None, input("W4AAA", ""), None, true).unwrap()));
             assert_eq!(again["dupe"], true, "{contest}: {again}");
+            // And said as it's typed, before it's logged a third time; on another band it counts.
+            assert!(check_qso_inner(&state, input("W4AAA", "")).unwrap().result.dupe, "{contest}");
+            assert!(!check_qso_inner(&state, QsoInput { band: "40m".into(), ..input("W4AAA", "") }).unwrap().result.dupe, "{contest}");
             if !warning.is_empty() {
                 let odd = newest(rows(log_qso_inner(&state, None, input("K4BBB", theirs), None, true).unwrap()));
                 assert!(odd["warning"].as_str().unwrap_or_default().contains(warning), "{contest}: {odd}");
