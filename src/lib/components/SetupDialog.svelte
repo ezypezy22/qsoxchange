@@ -16,7 +16,8 @@
   import { DEFAULT_CHAT_SERVER } from "$lib/api";
   import { isMobile } from "$lib/platform";
 
-  /** Not on a phone or tablet: a rotator, an antenna switch and WSJT-X are a computer's. */
+  /** Not on a phone or tablet: a rotator, an antenna switch and WSJT-X are a computer's, and so is LoTW (below), whose
+   * uploads go through TQSL, which Android can't run: they go from the computer the activation's ADIF goes back to. */
   const NOT_MOBILE: SettingsTab[] = ["rotator", "antenna", "wsjtx"];
   import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, ContestDef, EqslConfig, LogSetup, LogView, LotwConfig, QrzConfig, Settings, WsjtxConfig } from "$lib/api";
 
@@ -185,7 +186,7 @@
       <div hidden={tab === "log" || isDevice(tab) || tab === "devices"}>
         {#if tab === "integrations"}
           <div class="subtabs" role="tablist" aria-label="Integrations">
-            {#each INTEGRATIONS as [id, label] (id)}
+            {#each INTEGRATIONS.filter(([id]) => !isMobile || id !== "lotw") as [id, label] (id)}
               <button role="tab" aria-selected={integration === id} class:on={integration === id} onclick={() => (integration = id)} title={INTEGRATION_TIPS[id]}
                 >{label}</button
               >
