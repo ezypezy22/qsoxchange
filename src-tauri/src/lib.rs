@@ -184,6 +184,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            mainwindow::show_main_window,
             commands::list_contests,
             commands::startup_mark,
             commands::get_settings,

@@ -1,8 +1,9 @@
-//! Keeping the main window where it can be seen: it's restored where it was, and left on a screen that isn't there any
-//! more (a second screen, or a Sidecar iPad, since unplugged) it would open out of sight. At start it's put back on a
-//! screen if it was restored off every one.
+//! Bringing the main window back when it's out of sight: minimised, hidden, or left on a screen that isn't there any
+//! more (restored where it was on a second screen, or a Sidecar iPad, since unplugged). The main window has no frame of
+//! its own (the page draws its title bar), and on macOS such a window can be hard to find again, so: the window popped
+//! out (the chat, say) has Show main window, and at start it's put back on a screen if it was restored off every one.
 
-use tauri::{PhysicalPosition, PhysicalSize, Runtime, WebviewWindow};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow};
 
 /// A rectangle on the desktop, in physical pixels: x, y, width, height.
 pub type Rect = (i32, i32, u32, u32);
@@ -54,6 +55,22 @@ pub fn keep_on_screen<R: Runtime>(window: &WebviewWindow<R>) {
         let _ = window.set_size(PhysicalSize::new(w, h));
     }
     let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+/// Bring the main window back in front: out of the Dock, shown, on a screen, and focused.
+pub fn bring_back<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.show();
+        keep_on_screen(&main);
+        let _ = main.set_focus();
+    }
+}
+
+/// From a window popped out (the chat, a panel, mission control): bring the main window back.
+#[tauri::command]
+pub fn show_main_window(app: AppHandle) {
+    bring_back(&app);
 }
 
 #[cfg(test)]
