@@ -1480,6 +1480,14 @@
   }
   .row label {
     flex: 1;
+    min-width: 0;
+  }
+  /* Boxes shrink to share the row, rather than push it past a narrow window's edge (a phone's). */
+  .row label input,
+  .row label select {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
   }
   .row label.host {
     flex: 2;
