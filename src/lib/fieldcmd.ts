@@ -10,6 +10,7 @@
 //   NOW                    the next contact's time back to now
 //   SPOT [comment]         spot yourself (SPOTME and SPME too); QRT spots you as gone
 //   NOTE text              the text added to the last contact's comment (NOTES too)
+//   LIGHT, DARK            the light theme (for bright sun) or the dark one
 //   UNDO                   take out the last contact
 //   SHARE                  the log's files (a park's upload files, and ADIF) to another app
 //   ? or HELP              these, on screen
@@ -24,6 +25,7 @@ export type FieldCommand =
   | { kind: "now" }
   | { kind: "spot"; comment: string }
   | { kind: "note"; text: string }
+  | { kind: "theme"; mode: "light" | "dark" }
   | { kind: "undo" }
   | { kind: "share" }
   | { kind: "help" };
@@ -47,6 +49,7 @@ export const FIELD_HELP: [string, string][] = [
   ["QRT", "Spot yourself as gone"],
   ["NOTE QSB, big pileup", "A note on the last contact"],
   ["VK3ABC,ZL1XYZ", "Several calls, logged at once"],
+  ["LIGHT  ·  DARK", "Light screen for bright sun, or dark"],
   ["UNDO", "Take out the last contact"],
   ["SHARE", "Send the log's files (to upload them)"],
 ];
@@ -104,6 +107,7 @@ export function parseFieldCommand(text: string, ctx: FieldContext): FieldCommand
   if (first === "QRT" && words.length === 1) return [{ kind: "spot", comment: "QRT" }];
   if ((first === "NOTE" || first === "NOTES") && words.length > 1) return [{ kind: "note", text: words.slice(1).join(" ") }];
   if (first === "UNDO" && words.length === 1) return [{ kind: "undo" }];
+  if ((first === "LIGHT" || first === "DARK") && words.length === 1) return [{ kind: "theme", mode: first === "LIGHT" ? "light" : "dark" }];
   if (first === "SHARE" && words.length === 1) return [{ kind: "share" }];
   if ((first === "?" || first === "HELP") && words.length === 1) return [{ kind: "help" }];
   const out: FieldCommand[] = [];
@@ -139,6 +143,8 @@ export function describeFieldCommands(cmds: FieldCommand[], now = new Date()): s
           return `note on the last contact: “${c.text}”`;
         case "undo":
           return "take out the last contact";
+        case "theme":
+          return c.mode === "light" ? "the light screen, for bright sun" : "the dark screen";
         case "share":
           return "share the log's files";
         case "help":

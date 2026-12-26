@@ -73,6 +73,8 @@ test("spotting, undo and help", () => {
   assert.deepEqual(parse("QRT"), [{ kind: "spot", comment: "QRT" }]);
   assert.deepEqual(parse("undo"), [{ kind: "undo" }]);
   assert.deepEqual(parse("share"), [{ kind: "share" }]);
+  assert.deepEqual(parse("light"), [{ kind: "theme", mode: "light" }]);
+  assert.deepEqual(parse("DARK"), [{ kind: "theme", mode: "dark" }]);
   assert.deepEqual(parse("?"), [{ kind: "help" }]);
   assert.deepEqual(parse("help"), [{ kind: "help" }]);
 });

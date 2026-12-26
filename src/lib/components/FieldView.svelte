@@ -8,6 +8,10 @@
   import { api, defaultRst, errorText, qsoOf, type CheckResult, type LogView, type ParkSpot, type Qso, type QsoInput, type QsoRow } from "$lib/api";
   import { bandOfKhz, parseFreqKhz } from "$lib/bands";
   import { startKhz } from "$lib/bandplan";
+  import { setHue, setTheme, theme } from "$lib/theme.svelte";
+
+  /** Accent colours to choose with a tap (hue; null is the standard amber), and the slider for any other. */
+  const ACCENTS: [string, number | null][] = [["Amber", null], ["Green", 140], ["Teal", 180], ["Blue", 215], ["Violet", 275], ["Red", 0]];
   import { parkRefs } from "$lib/exchange";
   import { isMobile } from "$lib/platform";
   import { describeFieldCommands, FIELD_HELP, multipleCalls, parseFieldCommand, type FieldCommand } from "$lib/fieldcmd";
@@ -265,8 +269,9 @@
         sayHere(`Noted on ${last.call}: “${c.text}”.`);
       } else if (c.kind === "spot") await spot(c.comment);
       else if (c.kind === "share") await share();
+      else if (c.kind === "theme") setTheme(c.mode);
     }
-    if (!list.some((c) => ["spot", "undo", "help", "share", "note"].includes(c.kind))) sayHere(`Now: ${describeFieldCommands(list)}.`);
+    if (!list.some((c) => ["spot", "undo", "help", "share", "note", "theme"].includes(c.kind))) sayHere(`Now: ${describeFieldCommands(list)}.`);
   }
 
   /** The screen kept on through an activation (as long as QSOXchange is in front): a choice kept on this device. */
@@ -309,7 +314,7 @@
   }
   const shareWhat = $derived(
     pota
-      ? `The upload files for ${mine.filter((r) => !isAusParks(r)).join(" and ") || "your park"} (one for each park and UTC day), and the whole log as ADIF.`
+      ? `The upload files for ${mine.filter((r) => !isAusParks(r)).join(" and ") || "your park"} (one for each, and each UTC day for POTA), and the whole log as ADIF.`
       : sota
         ? "The whole log as ADIF: what the SOTA database, or your own logbook, takes."
         : "The whole log as ADIF, for your own logbook.",
@@ -729,9 +734,42 @@
           <p class="muted pad">This log isn't a park or summit activation: start one with ＋.</p>
         {/if}
         {#if side === "activation"}
+          <div class="display">
+            <b>Display</b>
+            <div class="themes" role="radiogroup" aria-label="Theme">
+              <button role="radio" aria-checked={theme.mode === "dark"} class:on={theme.mode === "dark"} onclick={() => setTheme("dark")}>☾ Dark</button>
+              <button role="radio" aria-checked={theme.mode === "light"} class:on={theme.mode === "light"} onclick={() => setTheme("light")}
+                >☀ Light, for bright sun</button
+              >
+            </div>
+            <div class="accents" role="radiogroup" aria-label="Accent colour">
+              {#each ACCENTS as [label, hue] (label)}
+                <button
+                  role="radio"
+                  aria-checked={theme.hue === hue}
+                  aria-label={label}
+                  title={label}
+                  class="swatch"
+                  class:on={theme.hue === hue}
+                  style:background={hue === null ? "hsl(35 100% 59%)" : `hsl(${hue} 70% 50%)`}
+                  onclick={() => setHue(hue)}
+                ></button>
+              {/each}
+            </div>
+            <input
+              class="hue"
+              type="range"
+              min="0"
+              max="360"
+              step="1"
+              value={theme.hue ?? 35}
+              aria-label="Accent colour, any shade"
+              oninput={(e) => setHue(Number(e.currentTarget.value))}
+            />
+          </div>
           <label class="awake">
             <input type="checkbox" bind:checked={awake} />
-            <span><b>Keep the screen on</b><span class="muted"> while QSOXchange is in front: no unlocking between contacts. Off saves the battery.</span></span>
+            <span><b>Keep the screen on</b>{" "}<span class="muted">while QSOXchange is in front: no unlocking between contacts. Off saves the battery.</span></span>
           </label>
         {/if}
         {#if side === "activation" && view.qsos.length}
@@ -1016,6 +1054,72 @@
     background: var(--primary);
     border: 1px solid var(--primary-border);
     color: var(--primary-fg);
+  }
+  .display {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 10px 0 0;
+    padding: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .themes {
+    display: flex;
+    gap: 8px;
+  }
+  .themes button {
+    flex: 1;
+    min-height: 44px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .themes button.on {
+    background: var(--primary);
+    border-color: var(--primary-border);
+    color: var(--primary-fg);
+  }
+  .accents {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .swatch {
+    width: 40px;
+    height: 40px;
+    min-height: 0;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    box-shadow: none;
+  }
+  .swatch.on {
+    border-color: var(--fg);
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+  .hue {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 14px;
+    margin: 4px 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: linear-gradient(to right, hsl(0 90% 55%), hsl(60 90% 55%), hsl(120 70% 45%), hsl(180 80% 45%), hsl(240 85% 62%), hsl(300 80% 55%), hsl(360 90% 55%));
+  }
+  .hue::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid var(--fg);
+    background: var(--accent);
+    box-shadow: 0 0 4px rgb(0 0 0 / 0.6);
   }
   .awake {
     display: flex;
