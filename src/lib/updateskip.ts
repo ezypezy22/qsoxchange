@@ -1,0 +1,41 @@
+// The version someone chose to skip, kept on this computer: the quiet checks (at startup and every few hours) don't
+// offer it again, and the next version is offered as usual. A check from About still shows it.
+
+const KEY = "qsoxchange.update.skipped";
+
+/** Where the skipped version is kept: this computer's storage, or none (it's then not remembered). */
+export interface SkipStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+function store(): SkipStore | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** The version skipped, or "" for none. */
+export function skippedVersion(s: SkipStore | null = store()): string {
+  try {
+    return s?.getItem(KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Skip `version`: the quiet checks won't offer it again. */
+export function skipVersion(version: string, s: SkipStore | null = store()) {
+  try {
+    s?.setItem(KEY, version);
+  } catch {
+    // Not kept: it's offered again at the next start.
+  }
+}
+
+/** Whether a version found by a quiet check is offered: any but the one skipped. */
+export function offered(version: string, skipped: string): boolean {
+  return !!version && version !== skipped;
+}

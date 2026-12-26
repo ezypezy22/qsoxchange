@@ -2,7 +2,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Brand from "./Brand.svelte";
   import Modal from "./Modal.svelte";
-  import { checkForUpdate, reviewUpdate, STORE_BUILD, updates } from "$lib/updates.svelte";
+  import { checkForUpdate, restartNow, reviewUpdate, STORE_BUILD, updates } from "$lib/updates.svelte";
   import { save } from "@tauri-apps/plugin-dialog";
   import { api, errorText } from "$lib/api";
 
@@ -102,7 +102,9 @@
       going.
     </p>
     <div class="updates">
-      {#if updates.available}
+      {#if updates.installed && updates.available}
+        <button class="primary" onclick={restartNow}>Restart to start {updates.available.version}</button>
+      {:else if updates.available}
         <button
           class="primary"
           onclick={() => {

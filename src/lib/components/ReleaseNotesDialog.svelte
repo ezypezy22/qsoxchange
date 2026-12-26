@@ -1,10 +1,11 @@
 <script lang="ts">
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Modal from "./Modal.svelte";
-  import { installUpdate, updates } from "$lib/updates.svelte";
+  import { installUpdate, ON_WINDOWS, restartNow, skipUpdate, updates } from "$lib/updates.svelte";
   import { releaseNotes, type Inline } from "$lib/releasenotes";
 
-  /** The new version's notes, shown before it's installed: Update now, or Not now. */
+  /** The new version's notes, shown before it's installed: Install, Not now, or Skip this version. Once it's installed
+   * (not on Windows, whose installer restarts QSOXchange itself): Restart now, or Later. */
   let update = $derived(updates.available);
   let blocks = $derived(releaseNotes(update?.body));
   let released = $derived.by(() => {
@@ -33,8 +34,12 @@
 {#if update}
   <Modal title="What's new in QSOXchange {update.version}" onclose={close} wide>
     <p class="muted">
-      You have {update.currentVersion}{released ? `; ${update.version} came out on ${released}` : ""}. Updating downloads it, installs
-      it and restarts QSOXchange: your logs and settings are kept.
+      You have {update.currentVersion}{released ? `; ${update.version} came out on ${released}` : ""}.
+      {#if ON_WINDOWS}
+        Install downloads it, closes QSOXchange to install it, and opens it again: your logs and settings are kept.
+      {:else}
+        Install downloads and installs it; then restart QSOXchange to start it. Your logs and settings are kept.
+      {/if}
     </p>
     <div class="notes">
       {#each blocks as b, i (i)}
@@ -55,15 +60,34 @@
         <div class:busy={updates.progress == null} style:width="{updates.progress != null ? updates.progress * 100 : 30}%"></div>
       </div>
       <p class="status">{updates.message}{updates.progress != null ? ` ${Math.round(updates.progress * 100)}%` : ""}</p>
+    {:else if updates.installed && !updates.error}
+      <p class="status ok">{updates.message}</p>
     {:else if updates.error && updates.message}
       <p class="status bad">{updates.message}</p>
     {/if}
 
     {#snippet footer()}
-      <button onclick={close} disabled={updates.installing}>Not now</button>
-      <button class="primary" onclick={installUpdate} disabled={updates.installing}>
-        {updates.installing ? "Updating…" : updates.error ? "Try again" : "Update now"}
-      </button>
+      {#if updates.installed}
+        <button onclick={close} title="The new version starts the next time QSOXchange opens">Later</button>
+        <button class="primary" onclick={restartNow}>Restart now</button>
+      {:else}
+        <button
+          class="skip"
+          onclick={skipUpdate}
+          disabled={updates.installing}
+          title="Don't offer {update.version} again. The next version is offered as usual, and About › Check for updates still shows this one."
+          >Skip this version</button
+        >
+        <button onclick={close} disabled={updates.installing}>Not now</button>
+        <button
+          class="primary"
+          onclick={installUpdate}
+          disabled={updates.installing}
+          title={ON_WINDOWS ? "QSOXchange closes to install it, and opens again" : "Then restart QSOXchange to start it"}
+        >
+          {updates.installing ? "Installing…" : updates.error ? "Try again" : "Install"}
+        </button>
+      {/if}
     {/snippet}
   </Modal>
 {/if}
@@ -147,5 +171,12 @@
   }
   .bad {
     color: var(--bad);
+  }
+  .ok {
+    color: var(--ok);
+  }
+  /* Apart from Not now and Install, on the left: it's for good. */
+  .skip {
+    margin-right: auto;
   }
 </style>
