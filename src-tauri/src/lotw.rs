@@ -149,7 +149,7 @@ pub async fn fetch_confirmations(
     });
     // A first fetch for a big log can take LoTW many minutes to make and send. So there's no limit on the
     // whole of it, only on LoTW going quiet (READ_TIMEOUT), and a far one (WHOLE_TIMEOUT) so it can't hang.
-    let client = reqwest::Client::builder()
+    let client = crate::http::builder()
         .user_agent(agent)
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(READ_TIMEOUT)

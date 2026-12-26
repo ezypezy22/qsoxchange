@@ -391,7 +391,7 @@ async fn psk_query(http: &reqwest::Client, me: &str, since: i32) -> Result<Strin
 }
 
 async fn psk_task(shared: Arc<Shared>, me: String) {
-    let http = match reqwest::Client::builder().user_agent(crate::commands::qrz_agent()).timeout(Duration::from_secs(40)).build() {
+    let http = match crate::http::builder().user_agent(crate::commands::qrz_agent()).timeout(Duration::from_secs(40)).build() {
         Ok(h) => h,
         Err(e) => {
             shared.publish(|s| s.psk = SourceStatus { on: true, ok: false, detail: e.to_string() });

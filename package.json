@@ -12,6 +12,8 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
+    "android:debug": "tauri android build --apk --debug --target aarch64",
+    "android:release": "tauri android build --apk --target aarch64",
     "test": "node --test tests/"
   },
   "dependencies": {

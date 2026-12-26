@@ -1867,6 +1867,7 @@ pub fn hold_for_unlogged(app: &AppHandle) -> bool {
     };
     let _ = app.emit_to("main", CONFIRM_CLOSE_EVENT, call);
     if let Some(main) = app.get_webview_window("main") {
+        #[cfg(desktop)]
         let _ = main.unminimize();
         let _ = main.set_focus();
     }
@@ -2756,7 +2757,7 @@ pub fn pota_list_status(state: State<AppState>) -> crate::parks::ListStatus {
 pub async fn pota_list_download(state: State<'_, AppState>) -> CmdResult<crate::parks::ListStatus> {
     async fn get(url: &str, what: &str) -> CmdResult<String> {
         let fail = |e: reqwest::Error| crate::http::describe(what, e);
-        reqwest::Client::new()
+        crate::http::client()
             .get(url)
             .header(reqwest::header::USER_AGENT, qrz_agent())
             .timeout(std::time::Duration::from_secs(180))
@@ -2840,6 +2841,47 @@ pub fn export_adif(
     })?;
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))?;
     Ok(n)
+}
+
+/// The open log's files, to upload or keep: a park activation's upload files (one for each park and UTC day, for POTA
+/// and WWFF), and the whole log as ADIF (for a summit, AUSParks, or your own logbook). Names and contents.
+pub(crate) fn files_to_share(state: &AppState) -> CmdResult<(String, Vec<(String, String)>)> {
+    with_log(state, |log| {
+        if log.qsos.is_empty() {
+            return Err("No contacts to share yet".into());
+        }
+        let cty = state.cty.guard();
+        let mut files = Vec::new();
+        if log.def.is_pota() {
+            let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &cty);
+            files.extend(
+                crate::export::pota::files(&log.def, &log.setup, &log.qsos, &eval.results, &cty, VERSION)
+                    .into_iter()
+                    .map(|f| (f.name, f.text)),
+            );
+        }
+        let all = adif::render(&log.def, &log.setup, &log.qsos, &cty, VERSION);
+        files.push((format!("{}.adi", crate::share::file_stem(&log.name)), all));
+        Ok((log.name.clone(), files))
+    })
+}
+
+/// Hand the open log's files (see `files_to_share`) to another app: Android's share sheet. Returns their names.
+#[tauri::command(async)]
+pub fn share_log(app: AppHandle, state: State<AppState>) -> CmdResult<Vec<String>> {
+    let (name, files) = files_to_share(&state)?;
+    // A folder of their own in the cache (which Android lets other apps be given), emptied of the last ones first.
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("share");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut paths = Vec::new();
+    for (file, text) in &files {
+        let path = dir.join(file);
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        paths.push(path);
+    }
+    crate::share::share(&app, &paths, &format!("QSOXchange log: {name}"))?;
+    Ok(files.into_iter().map(|(f, _)| f).collect())
 }
 
 /// This computer's part in logging on other devices: its own ID, the desktop it hands contacts to (if it's a remote),
@@ -3894,7 +3936,7 @@ pub fn scp_status(state: State<AppState>) -> ScpStatus {
 #[tauri::command]
 pub async fn scp_download(state: State<'_, AppState>) -> CmdResult<ScpStatus> {
     let fail = |e: reqwest::Error| format!("Downloading MASTER.SCP failed: {}", e.without_url());
-    let text = reqwest::Client::new()
+    let text = crate::http::client()
         .get(scp::DOWNLOAD_URL)
         .timeout(std::time::Duration::from_secs(60))
         .send()
@@ -3967,7 +4009,7 @@ pub fn cty_status(state: State<AppState>) -> CtyStatus {
 #[tauri::command]
 pub async fn cty_download(state: State<'_, AppState>) -> CmdResult<CtyStatus> {
     let fail = |e: reqwest::Error| format!("Downloading the country file failed: {}", e.without_url());
-    let text = reqwest::Client::new()
+    let text = crate::http::client()
         .get(dxcc::DOWNLOAD_URL)
         .timeout(std::time::Duration::from_secs(60))
         .send()
@@ -4028,7 +4070,7 @@ pub fn dxped_status(state: State<AppState>) -> DxpedStatus {
 /// Download NG3K's list again, keep it and start using it.
 pub async fn refresh_dxpeditions(state: &AppState) -> CmdResult<()> {
     let fail = |e: reqwest::Error| format!("Downloading the DXpedition list failed: {}", e.without_url());
-    let bytes = reqwest::Client::new()
+    let bytes = crate::http::client()
         .get(dxped::DOWNLOAD_URL)
         .header(reqwest::header::USER_AGENT, qrz_agent())
         .timeout(std::time::Duration::from_secs(60))
@@ -4084,7 +4126,7 @@ pub fn conditions_status(state: State<AppState>) -> ConditionsStatus {
 /// Download the propagation feed again, keep it and start using it.
 pub async fn refresh_conditions(state: &AppState) -> CmdResult<()> {
     let fail = |e: reqwest::Error| format!("Downloading the conditions failed: {}", e.without_url());
-    let bytes = reqwest::Client::new()
+    let bytes = crate::http::client()
         .get(conditions::DOWNLOAD_URL)
         .header(reqwest::header::USER_AGENT, qrz_agent())
         .timeout(std::time::Duration::from_secs(30))
@@ -4129,7 +4171,7 @@ pub fn qrz_agent() -> String {
 /// each minute), so their connections, and the secure handshake each would cost, are reused.
 pub fn shared_http() -> reqwest::Client {
     static HTTP: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
-        reqwest::Client::builder()
+        crate::http::builder()
             .user_agent(qrz_agent())
             .connect_timeout(std::time::Duration::from_secs(15))
             .timeout(std::time::Duration::from_secs(60))
@@ -4197,7 +4239,7 @@ pub async fn qrz_upload(app: AppHandle, state: State<'_, AppState>, key: String,
     if records.is_empty() {
         return Err("Every contact in this log is already in your QRZ Logbook (marked Q): there's nothing new to send".into());
     }
-    let client = reqwest::Client::new();
+    let client = crate::http::client();
     let agent = qrz_agent();
     let (mut added, mut already, mut refused) = (0, 0, 0);
     let mut first_refusal = String::new();
@@ -4745,7 +4787,7 @@ pub async fn code_list_download(state: State<'_, AppState>, file: String) -> Cmd
         .map(|l| l.url)
         .ok_or_else(|| format!("No download address for {file}"))?;
     let fail = |e: reqwest::Error| format!("Downloading {file} failed: {}", e.without_url());
-    let bytes = reqwest::Client::new()
+    let bytes = crate::http::client()
         .get(&url)
         .timeout(std::time::Duration::from_secs(60))
         .send()
@@ -5166,6 +5208,32 @@ mod tests {
         )
         .unwrap();
         assert!(sends_home(&state), "paired, even by file: the main logger uploads");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_park_activation_shares_its_upload_files_and_the_whole_log() {
+        let dir = std::env::temp_dir().join(format!("qsox-share-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cty.csv"), CTY).unwrap();
+        let state = AppState::new(&dir, &dir);
+        let setup: LogSetup = serde_json::from_str(
+            r#"{"contest_id":"pota","start":"2026-12-15T00:00:00Z","station":{"callsign":"VK2YI"},"sent_number":"AU-1961, VKFF-0195"}"#,
+        )
+        .unwrap();
+        let db = Database::create(&dir.join("t.qsodb")).unwrap();
+        let id = db.create_log("AU-1961, VKFF-0195 2026-12-15", &setup).unwrap();
+        start_log(&state, &db, id).unwrap();
+        assert!(files_to_share(&state).is_err(), "nothing to share before a contact");
+        let input = QsoInput { call: "W4AAA".into(), band: "20m".into(), mode: "SSB".into(), sent_rst: "59".into(), rcvd_rst: "59".into(), ..Default::default() };
+        log_qso_inner(&state, None, input, None, true).unwrap();
+        let (_, files) = files_to_share(&state).unwrap();
+        let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+        // One for POTA's park, one for the WWFF reference, and the whole log.
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(names.iter().any(|n| n.contains("AU-1961")) && names.iter().any(|n| n.contains("VKFF-0195")), "{names:?}");
+        assert_eq!(*names.last().unwrap(), "AU-1961_VKFF-0195_2026-12-15.adi");
+        assert!(files.last().unwrap().1.contains("W4AAA"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

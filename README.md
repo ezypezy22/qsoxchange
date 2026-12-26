@@ -174,6 +174,23 @@ workflow does this itself).
 The chat server is in [`chat-server`](chat-server), with its own
 [README](chat-server/README.md) for running it (Docker or Rust) behind HTTPS.
 
+### Android
+
+The phone and tablet app is the same code with a field view for activations (`FieldView.svelte`), built by
+Tauri's Android tooling. It needs a JDK 17, the Android SDK and NDK (`ANDROID_HOME`, `NDK_HOME`, `JAVA_HOME`), and
+the Rust Android targets (`rustup target add aarch64-linux-android`).
+
+```sh
+npm run android:debug     # a debug APK (large, debuggable: chrome://inspect reaches its web view)
+npm run android:release   # the signed release APK, for 64-bit ARM phones and tablets (Android 8 or later)
+```
+
+The APKs land in `src-tauri/gen/android/app/build/outputs/apk/universal/`. A release build is signed with the
+key named in `src-tauri/gen/android/keystore.properties` (`storeFile`, `keyAlias`, `password`), which is kept out
+of git, or on a build server with `QSOX_ANDROID_KEYSTORE`, `QSOX_ANDROID_KEY_ALIAS` and
+`QSOX_ANDROID_KEY_PASSWORD`; without one, the release APK is unsigned. Keep the key and its password backed up:
+an update installs over an older copy only if it's signed with the same key.
+
 ### Releases
 
 Pushing a `v*` tag builds the Windows and Linux installers

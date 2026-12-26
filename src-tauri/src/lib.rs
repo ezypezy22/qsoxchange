@@ -44,6 +44,7 @@ mod parks;
 mod rotator;
 mod antenna;
 mod scp;
+mod share;
 mod shared;
 mod settings;
 mod settings_backup;
@@ -68,22 +69,25 @@ pub fn run() {
             None => open_file::focus(app),
         }
     }));
+    // Reopen the window at the size and place it was closed at.
+    // Not its frame, though: the main window has none (the page draws its title bar), and
+    // a state saved before that would otherwise bring the frame back.
+    #[cfg(desktop)]
+    let builder = builder.plugin(
+        tauri_plugin_window_state::Builder::default()
+            .with_state_flags(
+                tauri_plugin_window_state::StateFlags::all() & !tauri_plugin_window_state::StateFlags::DECORATIONS,
+            )
+            .build(),
+    );
+    // Updates: found and installed from the page, which then restarts the app.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .plugin(tauri_plugin_opener::init())
-        // Reopen the window at the size and place it was closed at.
-        // Not its frame, though: the main window has none (the page draws its title bar), and
-        // a state saved before that would otherwise bring the frame back.
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all() & !tauri_plugin_window_state::StateFlags::DECORATIONS,
-                )
-                .build(),
-        )
         .plugin(tauri_plugin_dialog::init())
-        // Updates: found and installed from the page, which then restarts the app.
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(share::init())
         // Closing the main window quits QSOXchange, popped-out panels and mission control with
         // it: they'd otherwise keep it running, with no way back to the log (and an uninstaller
         // would find it still running).
@@ -226,6 +230,7 @@ pub fn run() {
             commands::connection_log_note,
             commands::export_cabrillo,
             commands::export_pota,
+            commands::share_log,
             commands::park_lookup,
             commands::parks_near,
             commands::ausparks_status,

@@ -8,6 +8,9 @@
 //!
 //! The path is held until the page asks for it, since a file opened at launch
 //! arrives before the page is ready to listen.
+//!
+//! Android has neither: its handing over of a file isn't wired up yet.
+#![cfg_attr(mobile, allow(dead_code))]
 
 use crate::lock::LockExt;
 use crate::commands::AppState;
@@ -33,6 +36,7 @@ pub fn deliver(app: &AppHandle, path: String) {
 
 pub fn focus(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(desktop)]
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();

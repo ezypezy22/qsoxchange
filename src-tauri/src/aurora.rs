@@ -53,7 +53,7 @@ pub async fn latest(agent: &str) -> Result<Aurora, String> {
     {
         return Ok(a.clone());
     }
-    let body = reqwest::Client::new()
+    let body = crate::http::client()
         .get(URL)
         .header(reqwest::header::USER_AGENT, agent)
         .timeout(Duration::from_secs(30))

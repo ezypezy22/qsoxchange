@@ -308,7 +308,7 @@ impl Parks {
     /// Look the references up online, and keep what's found and the tiles for its map. Each one's result: what was
     /// found, or why not.
     pub async fn prepare(&self, references: &[String], agent: &str) -> Vec<Result<ParkInfo, String>> {
-        let client = reqwest::Client::builder().user_agent(agent).timeout(TIMEOUT).build().unwrap_or_default();
+        let client = crate::http::builder().user_agent(agent).timeout(TIMEOUT).build().unwrap_or_default();
         let mut out = Vec::new();
         for r in references {
             let Some(r) = rules::park_ref(r) else {
