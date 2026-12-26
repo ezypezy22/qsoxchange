@@ -96,10 +96,19 @@
   const rst = $derived(defaultRst(mode));
   const freqKhz = $derived(parseFreqKhz(freqText));
 
+  /** The kHz box being typed in: the radio's readings don't overwrite it meanwhile. */
+  let freqEditing = $state(false);
+  /** A frequency typed in the kHz box (Enter, or leaving it): the radio goes there, in the mode it's in. */
+  function freqChosen() {
+    freqEditing = false;
+    const khz = parseFreqKhz(freqText);
+    if (khz != null && khz !== radioKhz) tuneRadio(khz);
+  }
+
   /** A radio connected (the IC-705 over Bluetooth, say): the band, mode and frequency follow it. */
   $effect(() => {
     const khz = radioKhz;
-    if (khz == null) return;
+    if (khz == null || untrack(() => freqEditing)) return;
     untrack(() => {
       freqText = String(khz);
       const b = bandOfKhz(khz);
@@ -607,7 +616,17 @@
             </div>
             <label class="freq">
               <span>kHz</span>
-              <input class="mono" bind:value={freqText} inputmode="decimal" placeholder={radioKhz ? String(radioKhz) : "14285"} autocomplete="off" />
+              <input
+                class="mono"
+                bind:value={freqText}
+                inputmode="decimal"
+                enterkeyhint="go"
+                placeholder={radioKhz ? String(radioKhz) : "14285"}
+                autocomplete="off"
+                onfocus={() => (freqEditing = true)}
+                onblur={freqChosen}
+                onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), (e.currentTarget as HTMLInputElement).blur())}
+              />
             </label>
           </div>
         {/if}
