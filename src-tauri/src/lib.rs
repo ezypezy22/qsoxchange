@@ -11,6 +11,7 @@ mod confirm;
 mod contest;
 mod cw;
 mod db;
+mod device;
 mod diag;
 mod dxcc;
 mod dxped;
@@ -88,6 +89,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(share::init())
+        .plugin(device::init())
         // Closing the main window quits QSOXchange, popped-out panels and mission control with
         // it: they'd otherwise keep it running, with no way back to the log (and an uninstaller
         // would find it still running).
@@ -231,6 +233,7 @@ pub fn run() {
             commands::export_cabrillo,
             commands::export_pota,
             commands::share_log,
+            commands::keep_awake,
             commands::park_lookup,
             commands::parks_near,
             commands::ausparks_status,

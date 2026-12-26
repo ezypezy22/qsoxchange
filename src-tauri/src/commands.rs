@@ -2884,6 +2884,12 @@ pub fn share_log(app: AppHandle, state: State<AppState>) -> CmdResult<Vec<String
     Ok(files.into_iter().map(|(f, _)| f).collect())
 }
 
+/// Keep the screen on through an activation (a phone or tablet; nothing on a computer).
+#[tauri::command(async)]
+pub fn keep_awake(app: AppHandle, on: bool) -> CmdResult<()> {
+    crate::device::keep_awake(&app, on)
+}
+
 /// This computer's part in logging on other devices: its own ID, the desktop it hands contacts to (if it's a remote),
 /// and the devices paired with it (if it's the desktop).
 #[derive(Serialize)]
@@ -3784,8 +3790,11 @@ pub fn keyer_stop(state: State<AppState>) {
 }
 
 /// Record a message from the microphone into `file` in the voice folder, until stopped.
-#[tauri::command]
+// Off the window's thread: a phone's question about the microphone is answered on it.
+#[tauri::command(async)]
 pub fn keyer_record(app: AppHandle, state: State<AppState>, file: String) -> CmdResult<()> {
+    // A phone asks first; without it the recording would be silence.
+    crate::device::microphone(&app)?;
     let cfg = state.settings.guard().keyer.clone();
     state.keyer.record(app, cfg, keyer::resolve(&state.voice_dir, &file));
     Ok(())

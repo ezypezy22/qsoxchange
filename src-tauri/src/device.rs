@@ -1,0 +1,64 @@
+//! The phone itself, on Android (gen/android/.../DevicePlugin.kt): the screen kept on through an activation, and the
+//! microphone asked for before a voice message is recorded. Elsewhere there's nothing to do: a computer's screen and
+//! microphone are its own settings' business.
+
+use tauri::plugin::{Builder, TauriPlugin};
+use tauri::{AppHandle, Runtime};
+
+#[cfg(target_os = "android")]
+struct Device<R: Runtime>(tauri::plugin::PluginHandle<R>);
+
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("device")
+        .setup(|_app, _api| {
+            #[cfg(target_os = "android")]
+            {
+                use tauri::Manager;
+                _app.manage(Device(_api.register_android_plugin("com.qsoxchange.app", "DevicePlugin")?));
+            }
+            Ok(())
+        })
+        .build()
+}
+
+/// Keep the screen on while QSOXchange is in front (or let it sleep again).
+pub fn keep_awake<R: Runtime>(app: &AppHandle<R>, on: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        app.state::<Device<R>>()
+            .0
+            .run_mobile_plugin::<()>("keepAwake", serde_json::json!({ "on": on }))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, on);
+        Ok(())
+    }
+}
+
+/// Whether the microphone may be used, asking (Android's own question) the first time.
+pub fn microphone<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        let states = app
+            .state::<Device<R>>()
+            .0
+            .run_mobile_plugin::<std::collections::HashMap<String, tauri::plugin::PermissionState>>(
+                "requestPermissions",
+                serde_json::json!({ "permissions": ["microphone"] }),
+            )
+            .map_err(|e| e.to_string())?;
+        match states.get("microphone") {
+            Some(tauri::plugin::PermissionState::Granted) => Ok(()),
+            _ => Err("QSOXchange may not use the microphone: allow it in Android's Settings › Apps › QSOXchange › Permissions".into()),
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
