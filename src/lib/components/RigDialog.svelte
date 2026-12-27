@@ -293,8 +293,8 @@
       {/if}
       {#if forgotten}
         <p class="hint">
-          Forgotten. On the radio, delete QSOXchange from its paired devices too (MENU › SET › Bluetooth Set), then pair
-          afresh: Pairing Reception on the radio, then Find my IC-705 here and choose it.
+          Forgotten. Find my IC-705 and choose it to connect again: the radio still knows QSOXchange. Only if you deleted
+          QSOXchange on the radio, put it in Pairing Reception first (MENU › SET › Bluetooth Set).
         </p>
       {/if}
       {#if bleError}
@@ -319,7 +319,8 @@
       </p>
       <p class="hint">
         Won't connect? The radio takes one Bluetooth data link at a time: disconnect any other phone or app using it.
-        Turning the radio's Bluetooth off and on clears a stuck link. If it still won't, Forget this IC-705 and pair afresh.
+        Turning the radio's Bluetooth off and on clears a stuck link. If the CI-V traffic below shows only → lines, the radio
+        doesn't know this phone: put it in Pairing Reception, and it lets QSOXchange in on the next try.
       </p>
       <details class="traffic" bind:open={trafficOpen}>
         <summary>CI-V traffic (for when something won't work)</summary>
