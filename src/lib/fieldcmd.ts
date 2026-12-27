@@ -11,6 +11,7 @@
 //   SPOT [comment]         spot yourself (SPOTME and SPME too); QRT spots you as gone
 //   NOTE text              the text added to the last contact's comment (NOTES too)
 //   LIGHT, DARK            the light theme (for bright sun) or the dark one
+//   BIGGER, SMALLER        everything a size bigger or smaller
 //   UNDO                   take out the last contact
 //   SHARE                  the log's files (a park's upload files, and ADIF) to another app
 //   ? or HELP              these, on screen
@@ -26,6 +27,7 @@ export type FieldCommand =
   | { kind: "spot"; comment: string }
   | { kind: "note"; text: string }
   | { kind: "theme"; mode: "light" | "dark" }
+  | { kind: "size"; step: 1 | -1 }
   | { kind: "undo" }
   | { kind: "share" }
   | { kind: "help" };
@@ -50,6 +52,7 @@ export const FIELD_HELP: [string, string][] = [
   ["NOTE QSB, big pileup", "A note on the last contact"],
   ["VK3ABC,ZL1XYZ", "Several calls, logged at once"],
   ["LIGHT  ·  DARK", "Light screen for bright sun, or dark"],
+  ["BIGGER  ·  SMALLER", "Everything a size bigger or smaller"],
   ["UNDO", "Take out the last contact"],
   ["SHARE", "Send the log's files (to upload them)"],
 ];
@@ -107,6 +110,7 @@ export function parseFieldCommand(text: string, ctx: FieldContext): FieldCommand
   if (first === "QRT" && words.length === 1) return [{ kind: "spot", comment: "QRT" }];
   if ((first === "NOTE" || first === "NOTES") && words.length > 1) return [{ kind: "note", text: words.slice(1).join(" ") }];
   if (first === "UNDO" && words.length === 1) return [{ kind: "undo" }];
+  if ((first === "BIGGER" || first === "SMALLER") && words.length === 1) return [{ kind: "size", step: first === "BIGGER" ? 1 : -1 }];
   if ((first === "LIGHT" || first === "DARK") && words.length === 1) return [{ kind: "theme", mode: first === "LIGHT" ? "light" : "dark" }];
   if (first === "SHARE" && words.length === 1) return [{ kind: "share" }];
   if ((first === "?" || first === "HELP") && words.length === 1) return [{ kind: "help" }];
@@ -143,6 +147,8 @@ export function describeFieldCommands(cmds: FieldCommand[], now = new Date()): s
           return `note on the last contact: “${c.text}”`;
         case "undo":
           return "take out the last contact";
+        case "size":
+          return c.step > 0 ? "everything a size bigger" : "everything a size smaller";
         case "theme":
           return c.mode === "light" ? "the light screen, for bright sun" : "the dark screen";
         case "share":

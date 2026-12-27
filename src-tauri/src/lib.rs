@@ -236,6 +236,7 @@ pub fn run() {
             commands::export_pota,
             commands::share_log,
             commands::keep_awake,
+            commands::font_scale,
             commands::ble_scan,
             commands::rig_traffic,
             commands::park_lookup,

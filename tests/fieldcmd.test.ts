@@ -75,6 +75,8 @@ test("spotting, undo and help", () => {
   assert.deepEqual(parse("share"), [{ kind: "share" }]);
   assert.deepEqual(parse("light"), [{ kind: "theme", mode: "light" }]);
   assert.deepEqual(parse("DARK"), [{ kind: "theme", mode: "dark" }]);
+  assert.deepEqual(parse("bigger"), [{ kind: "size", step: 1 }]);
+  assert.deepEqual(parse("SMALLER"), [{ kind: "size", step: -1 }]);
   assert.deepEqual(parse("?"), [{ kind: "help" }]);
   assert.deepEqual(parse("help"), [{ kind: "help" }]);
 });

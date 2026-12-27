@@ -2954,6 +2954,12 @@ pub async fn ble_scan(app: AppHandle) -> CmdResult<Vec<crate::rig::ble::Device>>
     crate::rig::ble::scan(&app).await
 }
 
+/// The phone's own font size, as a scale (1 standard): the app's text follows it. 1 on a computer.
+#[tauri::command(async)]
+pub fn font_scale(app: AppHandle) -> f64 {
+    crate::device::font_scale(&app)
+}
+
 /// Keep the screen on through an activation (a phone or tablet; nothing on a computer).
 #[tauri::command(async)]
 pub fn keep_awake(app: AppHandle, on: bool) -> CmdResult<()> {

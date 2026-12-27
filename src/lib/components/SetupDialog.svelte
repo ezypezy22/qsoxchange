@@ -148,7 +148,16 @@
   {#if tabs.length > 1}
     <div class="tabs" role="tablist">
       {#each tabs as [id, label] (id)}
-        <button role="tab" aria-selected={tab === id} class:on={tab === id} onclick={() => (tab = id)}>{label}</button>
+        <button
+          role="tab"
+          aria-selected={tab === id}
+          class:on={tab === id}
+          onclick={(e) => {
+            tab = id;
+            // In a strip that scrolls (a phone), the tab chosen in sight.
+            e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }}>{label}</button
+        >
       {/each}
     </div>
   {/if}
