@@ -93,6 +93,7 @@ pub fn run() {
         .plugin(share::init())
         .plugin(device::init())
         .plugin(rig::ble::init())
+        .plugin(rig::usb::init())
         // Closing the main window quits QSOXchange, popped-out panels and mission control with
         // it: they'd otherwise keep it running, with no way back to the log (and an uninstaller
         // would find it still running).

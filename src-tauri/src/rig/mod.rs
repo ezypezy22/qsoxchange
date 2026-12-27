@@ -6,6 +6,7 @@ mod icom;
 pub mod hamlib;
 mod rigctld;
 pub mod tci;
+pub mod usb;
 
 use crate::cw::CwOp;
 use crate::lock::LockExt;
