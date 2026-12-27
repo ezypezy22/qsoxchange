@@ -460,6 +460,58 @@
   );
   const minsAgo = (t: string) => Math.max(0, Math.round((now - new Date(t).getTime()) / 60_000));
 
+  /** A contact held down: its own little menu (edit or delete), rather than the edit window straight away. */
+  let held = $state<QsoRow | null>(null);
+  let deleting = $state(false);
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let holdFrom: { x: number; y: number } | null = null;
+  /** The tap that ends a hold isn't also a tap on the contact. */
+  let heldNow = false;
+  function holdStart(e: PointerEvent, q: QsoRow) {
+    heldNow = false;
+    holdFrom = { x: e.clientX, y: e.clientY };
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => openHeld(q), 500);
+  }
+  function holdMove(e: PointerEvent) {
+    // Scrolling the list isn't a hold.
+    if (holdFrom && Math.hypot(e.clientX - holdFrom.x, e.clientY - holdFrom.y) > 10) holdEnd();
+  }
+  function holdEnd() {
+    clearTimeout(holdTimer);
+    holdFrom = null;
+  }
+  function openHeld(q: QsoRow) {
+    holdEnd();
+    heldNow = true;
+    deleting = false;
+    held = q;
+    navigator.vibrate?.(15);
+  }
+  function tapped(q: QsoRow) {
+    if (heldNow) {
+      heldNow = false;
+      return;
+    }
+    onedit(q);
+  }
+  async function deleteHeld() {
+    if (!held) return;
+    if (!deleting) {
+      deleting = true;
+      return;
+    }
+    const q = held;
+    held = null;
+    deleting = false;
+    try {
+      await ondelete(q.id);
+      sayHere(`Deleted ${q.call} (${hhmm(q.time)}z).`);
+    } catch (e) {
+      sayHere(`Not deleted: ${errorText(e)}`);
+    }
+  }
+
   // The call checked as it's typed: a dupe, worked before, where it is.
   let check = $state<CheckResult | null>(null);
   let checkedFor = $state("");
@@ -720,7 +772,20 @@
       <ol class="qsos" aria-label="Contacts" bind:this={listEl}>
         {#each recent as q, i (q.id)}
           <li>
-            <button class:dupe={q.dupe} onclick={() => onedit(q)}>
+            <button
+              class:dupe={q.dupe}
+              onclick={() => tapped(q)}
+              onpointerdown={(e) => holdStart(e, q)}
+              onpointermove={holdMove}
+              onpointerup={holdEnd}
+              onpointercancel={holdEnd}
+              onpointerleave={holdEnd}
+              oncontextmenu={(e) => {
+                e.preventDefault();
+                openHeld(q);
+              }}
+              title="Tap to edit; hold for more"
+            >
               <span class="n muted">{view.qsos.length - recent.length + i + 1}</span>
               <span class="t mono muted">{hhmm(q.time)}z</span>
               <span class="b mono muted">{q.band}</span>
@@ -746,7 +811,23 @@
           {/if}
         </button>
       {/if}
-
+      {#if held}
+        <div class="sheet-back" role="presentation" onclick={() => (held = null)}></div>
+        <div class="sheet" role="dialog" aria-label="Contact {held.call}">
+          <p class="mono">
+            <b>{held.call}</b> · {hhmm(held.time)}z · {held.band} {held.mode}{held.rcvd_exch && activation ? ` · ${held.rcvd_exch}` : ""}
+          </p>
+          <button
+            onclick={() => {
+              const q = held!;
+              held = null;
+              onedit(q);
+            }}>Edit</button
+          >
+          <button class="del" class:arm={deleting} onclick={deleteHeld}>{deleting ? `Tap again to delete ${held.call}` : "Delete"}</button>
+          <button onclick={() => (held = null)}>Cancel</button>
+        </div>
+      {/if}
       {#if undo}
         <div class="undo">
           <span>Logged <b class="mono">{undo.call}</b></span>
@@ -1479,6 +1560,45 @@
     color: var(--fg);
     font-size: 0.9rem;
   }
+  /* A contact held down: its menu, from the foot of the screen. */
+  .sheet-back {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgb(0 0 0 / 0.4);
+  }
+  .sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 41;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 16px calc(16px + env(safe-area-inset-bottom));
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    border-radius: 14px 14px 0 0;
+  }
+  .sheet p {
+    margin: 0 0 4px;
+    text-align: center;
+  }
+  .sheet button {
+    min-height: 52px;
+    font-size: 1.05rem;
+    border-radius: 10px;
+  }
+  .sheet .del {
+    color: var(--bad);
+    border-color: var(--bad);
+  }
+  .sheet .del.arm {
+    background: var(--bad);
+    color: #fff;
+    font-weight: 700;
+  }
   .todos {
     display: flex;
     flex-direction: column;
@@ -1640,6 +1760,10 @@
     align-items: baseline;
     gap: 12px;
     width: 100%;
+    /* Held down for its menu: no text picked up, no phone's own menu. */
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
     min-height: 40px;
     padding: 6px 14px;
     background: var(--panel);
