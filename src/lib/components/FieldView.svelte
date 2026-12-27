@@ -835,7 +835,14 @@
         </div>
       {/if}
       {#if help}
-        <div class="help">
+        <!-- Over the screen, scrolling, its ✕ always in sight: in the page, the list grew past the screen and pushed its
+             Close (and the ⏱ that opened it) out of reach. A tap outside closes it too. -->
+        <div class="sheet-back" role="presentation" onclick={() => (help = false)}></div>
+        <div class="help" role="dialog" aria-label="Commands">
+          <div class="helphead">
+            <b>Commands: type one in the call box</b>
+            <button type="button" class="helpclose" onclick={() => (help = false)} aria-label="Close">✕</button>
+          </div>
           <dl>
             {#each FIELD_HELP as [what, does] (what)}<dt class="mono">{what}</dt><dd>{does}</dd>{/each}
           </dl>
@@ -1373,10 +1380,34 @@
     font-size: 1.1rem;
   }
   .help {
-    padding: 8px 12px;
-    background: var(--panel-2);
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    /* Clear of the status and gesture bars, as the field view is (the WebView may not report them). */
+    top: calc(8px + max(env(safe-area-inset-top), 28px));
+    bottom: calc(8px + max(env(safe-area-inset-bottom), 18px));
+    z-index: 41;
+    overflow-y: auto;
+    padding: 0 14px 10px;
+    background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 12px;
+  }
+  .helphead {
+    position: sticky;
+    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 0;
+    background: var(--panel);
+  }
+  .help .helpclose {
+    min-width: 48px;
+    min-height: 48px;
+    font-size: 1.3rem;
+    color: var(--fg);
   }
   .help dl {
     display: grid;
@@ -1544,7 +1575,6 @@
   }
   .said,
   .undo,
-  .help,
   .heard {
     margin: 6px 10px 0;
   }
