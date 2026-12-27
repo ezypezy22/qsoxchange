@@ -9,6 +9,15 @@
   import { bandOfKhz, parseFreqKhz } from "$lib/bands";
   import { startKhz } from "$lib/bandplan";
   import { setHue, setTheme, theme } from "$lib/theme.svelte";
+  import { scale, setTextSize, TEXT_SIZES, textSize } from "$lib/textsize.svelte";
+
+  /** A size bigger or smaller than the one in use, from the choices (BIGGER, SMALLER). */
+  function stepSize(step: 1 | -1) {
+    const sizes = TEXT_SIZES.map(([s]) => s).filter((s): s is number => typeof s === "number");
+    const now = scale();
+    const next = step > 0 ? sizes.find((s) => s > now + 0.01) : [...sizes].reverse().find((s) => s < now - 0.01);
+    setTextSize(next ?? (step > 0 ? sizes.at(-1)! : sizes[0]));
+  }
 
   /** Accent colours to choose with a tap (hue; null is the standard amber), and the slider for any other. */
   const ACCENTS: [string, number | null][] = [["Amber", null], ["Green", 140], ["Teal", 180], ["Blue", 215], ["Violet", 275], ["Red", 0]];
@@ -270,8 +279,9 @@
       } else if (c.kind === "spot") await spot(c.comment);
       else if (c.kind === "share") await share();
       else if (c.kind === "theme") setTheme(c.mode);
+      else if (c.kind === "size") stepSize(c.step);
     }
-    if (!list.some((c) => ["spot", "undo", "help", "share", "note", "theme"].includes(c.kind))) sayHere(`Now: ${describeFieldCommands(list)}.`);
+    if (!list.some((c) => ["spot", "undo", "help", "share", "note", "theme", "size"].includes(c.kind))) sayHere(`Now: ${describeFieldCommands(list)}.`);
   }
 
   /** The screen kept on through an activation (as long as QSOXchange is in front): a choice kept on this device. */
@@ -545,7 +555,7 @@
       {/if}
     </div>
     {#if onnew}<button class="icon" onclick={onnew} aria-label="Start another activation" title="Start another activation">＋</button>{/if}
-    <span class="count" title="Contacts today (UTC)"><b>{onDay}</b> today</span>
+    <span class="count" title="Contacts today (UTC)"><b>{onDay}</b><span class="word"> today</span></span>
     <span class="utc mono" title="UTC">{utc}<small>Z</small></span>
     <button class="icon" onclick={onsettings} aria-label="Settings" title="Settings">⚙</button>
   </header>
@@ -742,6 +752,19 @@
                 >☀ Light, for bright sun</button
               >
             </div>
+            <span class="sub">Size of everything</span>
+            <div class="sizes" role="radiogroup" aria-label="Size">
+              {#each TEXT_SIZES as [size, label] (label)}
+                <button
+                  role="radio"
+                  aria-checked={textSize.choice === size}
+                  class:on={textSize.choice === size}
+                  style:font-size={typeof size === "number" ? `${0.85 * size}rem` : undefined}
+                  onclick={() => setTextSize(size)}>{label}{size === "phone" && textSize.phone !== 1 ? ` (${Math.round(textSize.phone * 100)}%)` : ""}</button
+                >
+              {/each}
+            </div>
+            <span class="sub">Accent colour</span>
             <div class="accents" role="radiogroup" aria-label="Accent colour">
               {#each ACCENTS as [label, hue] (label)}
                 <button
@@ -849,6 +872,52 @@
     font-weight: 700;
     color: var(--accent);
     font-size: 1.05rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Bigger sizes (or a small phone) leave the header less room: the words go before anything overlaps. */
+  header {
+    container-type: inline-size;
+  }
+  .count {
+    white-space: nowrap;
+  }
+  @container (max-width: 380px) {
+    .count .word {
+      display: none;
+    }
+    header {
+      gap: 6px;
+      padding: 8px 6px;
+    }
+    header .icon {
+      min-width: 40px;
+    }
+  }
+  /* Tighter still (the biggest sizes): the clock goes from the header (the entry's ⏱ pill has it), for your call. */
+  @container (max-width: 330px) {
+    .utc {
+      display: none;
+    }
+  }
+  /* The log's rows keep the call whole: first the contact's number goes, then its band (the band pill has it). */
+  .qsos {
+    container-type: inline-size;
+  }
+  @container (max-width: 360px) {
+    .qsos .n {
+      display: none;
+    }
+    .qsos button {
+      gap: 9px;
+      padding: 6px 10px;
+    }
+  }
+  @container (max-width: 300px) {
+    .qsos .b {
+      display: none;
+    }
   }
   .refs {
     font-size: 0.85rem;
@@ -1082,6 +1151,31 @@
     background: var(--primary);
     border-color: var(--primary-border);
     color: var(--primary-fg);
+  }
+  .sub {
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-bottom: -4px;
+  }
+  .sizes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sizes button {
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    box-shadow: none;
+  }
+  .sizes button.on {
+    background: var(--primary);
+    border-color: var(--primary-border);
+    color: var(--primary-fg);
+    font-weight: 700;
   }
   .accents {
     display: flex;

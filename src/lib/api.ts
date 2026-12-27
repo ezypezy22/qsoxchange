@@ -1575,6 +1575,8 @@ export const api = {
   rigTraffic: () => invoke<string[]>("rig_traffic"),
   /** Keep the screen on while QSOXchange is in front (a phone or tablet), or let it sleep again. */
   keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
+  /** The phone's own font size, as a scale (1 standard; 1 on a computer). */
+  fontScale: () => invoke<number>("font_scale"),
   /** What's known about each park reference, offline: looked up before, or in POTA's downloaded list. */
   parkLookup: (references: string[]) => invoke<(ParkInfo | null)[]>("park_lookup", { references }),
   /** A position from a USB or Bluetooth GPS, if one is plugged in and has a fix. */
