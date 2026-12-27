@@ -61,6 +61,8 @@ pub struct KeyerConfig {
     pub ptt: bool,
     /// Pause between keying and starting the audio, for the radio to switch over.
     pub ptt_delay_ms: u64,
+    /// The messages' level as they play, in dB (-12 to +12), over TCI or the sound output: for each radio's own taste.
+    pub level_db: f32,
     /// Pause between the end of one CQ and the next when repeating.
     pub repeat_ms: u64,
     pub run: Vec<Message>,
@@ -80,6 +82,7 @@ impl Default for KeyerConfig {
             input: String::new(),
             ptt: true,
             ptt_delay_ms: 150,
+            level_db: 0.0,
             repeat_ms: 3000,
             run: messages([
                 "CQ", "Exch", "TU", "My call", "His call", "", "QRZ?", "Agn?", "Exch?", "", "", "",
@@ -164,6 +167,18 @@ pub fn load_mono(path: &Path, rate: u32) -> Result<Vec<f32>, String> {
     Ok(resample(&mono, from, rate))
 }
 
+/// The level a message plays at: `db` louder (or quieter), -12 to +12, and never past full scale.
+pub fn at_level(mut samples: Vec<f32>, db: f32) -> Vec<f32> {
+    let db = if db.is_finite() { db.clamp(-12.0, 12.0) } else { 0.0 };
+    if db != 0.0 {
+        let gain = 10f32.powf(db / 20.0);
+        for s in &mut samples {
+            *s = (*s * gain).clamp(-1.0, 1.0);
+        }
+    }
+    samples
+}
+
 /// Change the sample rate by linear interpolation: plenty for a voice message.
 pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     if from == to || input.is_empty() {
@@ -184,7 +199,7 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
 }
 
 /// Play `path` on the named output (or the default) until it ends or `stop` is set.
-fn play_blocking(path: &Path, output: &str, stop: &AtomicBool) -> Result<(), String> {
+fn play_blocking(path: &Path, output: &str, level_db: f32, stop: &AtomicBool) -> Result<(), String> {
     use rodio::DeviceSinkBuilder;
     let mut sink = match output_devices().into_iter().find(|d| !output.is_empty() && device_name(d) == output) {
         Some(device) => DeviceSinkBuilder::from_device(device).and_then(|b| b.open_stream()),
@@ -197,7 +212,7 @@ fn play_blocking(path: &Path, output: &str, stop: &AtomicBool) -> Result<(), Str
     // the message to it first; otherwise a 44.1 kHz recording on a 24 kHz
     // device plays slow and low.
     let (channels, rate) = (sink.config().channel_count(), sink.config().sample_rate());
-    let mono = load_mono(path, rate.get())?;
+    let mono = at_level(load_mono(path, rate.get())?, level_db);
     let frames: Vec<f32> = mono
         .iter()
         .flat_map(|&s| std::iter::repeat_n(s, channels.get() as usize))
@@ -389,7 +404,8 @@ impl Keyer {
             let result = if cfg.ptt && rig.carries_audio() {
                 // A TCI server (AetherSDR, ExpertSDR, Thetis) takes the message as
                 // the transmit audio itself, keyed up by the same connection.
-                let decoded = tauri::async_runtime::spawn_blocking(move || load_mono(&path, crate::rig::tci::TX_RATE))
+                let level_db = cfg.level_db;
+                let decoded = tauri::async_runtime::spawn_blocking(move || load_mono(&path, crate::rig::tci::TX_RATE).map(|a| at_level(a, level_db)))
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()));
                 match decoded {
@@ -436,8 +452,8 @@ async fn play_with_ptt(rig: &Rig, cfg: &KeyerConfig, path: PathBuf, stop: Arc<At
     if keyed {
         tokio::time::sleep(Duration::from_millis(cfg.ptt_delay_ms)).await;
     }
-    let output = cfg.output.clone();
-    let played = tauri::async_runtime::spawn_blocking(move || play_blocking(&path, &output, &stop))
+    let (output, level_db) = (cfg.output.clone(), cfg.level_db);
+    let played = tauri::async_runtime::spawn_blocking(move || play_blocking(&path, &output, level_db, &stop))
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
     if keyed && let Err(e) = rig.ptt(false).await {
@@ -587,6 +603,18 @@ impl Keyer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_plays_at_its_level() {
+        let v = vec![0.1f32, -0.5, 0.9];
+        assert_eq!(at_level(v.clone(), 0.0), v);
+        let up = at_level(v.clone(), 6.0);
+        assert!((up[0] - 0.1995).abs() < 0.001 && (up[1] + 0.9976).abs() < 0.001, "{up:?}");
+        assert_eq!(up[2], 1.0, "never past full scale");
+        assert!((at_level(v.clone(), -6.0)[1] + 0.2506).abs() < 0.001);
+        assert!((at_level(v.clone(), 40.0)[0] - 0.398).abs() < 0.001, "no more than +12 dB");
+        assert_eq!(at_level(v.clone(), f32::NAN), v);
+    }
 
     #[test]
     fn a_quiet_recording_is_brought_up_and_a_loud_one_left() {
