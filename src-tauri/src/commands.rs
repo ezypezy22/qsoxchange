@@ -2702,6 +2702,12 @@ pub async fn park_spots() -> CmdResult<Vec<crate::parks::ParkSpot>> {
     Ok(crate::parks::activator_spots().await?)
 }
 
+/// The spots of your own activation (`call` at `references`), newest first: who's heard you, and where.
+#[tauri::command]
+pub async fn my_spots(call: String, references: Vec<String>) -> CmdResult<Vec<crate::parks::ParkSpot>> {
+    Ok(crate::parks::spots_of(&call, &references).await?)
+}
+
 /// The weather at a position, in a line: now, and the next six hours' rain and storms.
 #[tauri::command]
 pub async fn weather_at(latitude: f64, longitude: f64) -> CmdResult<String> {

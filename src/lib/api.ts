@@ -1609,6 +1609,8 @@ export const api = {
   parkTwins: (reference: string) => invoke<ParkInfo[]>("park_twins", { reference }),
   /** The activators on the air now (POTA's and ParksnPeaks' spots), newest first. */
   parkSpots: () => invoke<ParkSpot[]>("park_spots"),
+  /** The spots of your own activation, newest first: who's heard you (people, and the RBN's skimmers). */
+  mySpots: (call: string, references: string[]) => invoke<ParkSpot[]>("my_spots", { call, references }),
   /** The weather at a position, in a line. */
   weatherAt: (latitude: number, longitude: number) => invoke<string>("weather_at", { latitude, longitude }),
   /** The AUSParks park list: how many parks, and when a newer one was loaded (null: the one built in). */

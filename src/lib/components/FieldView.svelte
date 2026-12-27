@@ -3,6 +3,7 @@
   import ActivationPanel from "./ActivationPanel.svelte";
   import SummitPanel from "./SummitPanel.svelte";
   import ParkSpots from "./ParkSpots.svelte";
+  import MySpots from "./MySpots.svelte";
   import PlaceMap from "./PlaceMap.svelte";
   import { SOTA_DATA_ALLOWED } from "$lib/sota";
   import { locate } from "$lib/location";
@@ -410,6 +411,55 @@
     }
   }
 
+  /** Who's heard you: your activation's spots (POTA's and ParksnPeaks'), looked at every two minutes. */
+  let mySpots = $state<ParkSpot[]>([]);
+  let mySpotsError = $state("");
+  let mySpotsLoaded = $state(false);
+  $effect(() => {
+    const call = view.setup.station.callsign;
+    const refs = [...mine];
+    if (!pota || !call || !refs.length) {
+      mySpots = [];
+      return;
+    }
+    let current = true;
+    const look = () => {
+      if (document.hidden) return;
+      api
+        .mySpots(call, refs)
+        .then((s) => {
+          if (!current) return;
+          mySpots = s;
+          mySpotsError = "";
+        })
+        .catch((e) => current && (mySpotsError = errorText(e)))
+        .finally(() => current && (mySpotsLoaded = true));
+    };
+    look();
+    const id = setInterval(look, 120_000);
+    return () => {
+      current = false;
+      clearInterval(id);
+    };
+  });
+  /** The latest spot of you by a person, in the last half hour, for the log's line: you're being heard. */
+  const myBase = $derived(view.setup.station.callsign.toUpperCase().split("/").sort((a, b) => Number(/\d/.test(b)) - Number(/\d/.test(a)) || b.length - a.length)[0] ?? "");
+  const heardBy = $derived(
+    mySpots.find(
+      (s) =>
+        s.source.toUpperCase() !== "RBN" &&
+        !/^RBN\b/i.test(s.comments) &&
+        // Your own SPOT isn't someone hearing you.
+        !s.spotter.toUpperCase().split("/").includes(myBase) &&
+        now - new Date(s.time).getTime() < 30 * 60_000,
+    ) ?? null,
+  );
+  const skimmers = $derived(
+    new Set(mySpots.filter((s) => (s.source.toUpperCase() === "RBN" || /^RBN\b/i.test(s.comments)) && now - new Date(s.time).getTime() < 15 * 60_000).map((s) => s.spotter))
+      .size,
+  );
+  const minsAgo = (t: string) => Math.max(0, Math.round((now - new Date(t).getTime()) / 60_000));
+
   // The call checked as it's typed: a dupe, worked before, where it is.
   let check = $state<CheckResult | null>(null);
   let checkedFor = $state("");
@@ -685,7 +735,17 @@
       </ol>
 
       {#if said}<div class="said" aria-live="polite">{said}</div>{/if}
-
+      {#if heardBy || skimmers}
+        <button class="heard" onclick={() => (tab = "activation")} title="Who's heard you: in the Activation tab">
+          <span aria-hidden="true">📣</span>
+          {#if heardBy}
+            Spotted {minsAgo(heardBy.time)}m ago by <b class="mono">{heardBy.spotter}</b> · {(heardBy.freq_khz / 1000).toFixed(3)}
+            {heardBy.mode}{skimmers ? ` · ${skimmers} RBN` : ""}
+          {:else}
+            Heard by {skimmers} RBN skimmer{skimmers === 1 ? "" : "s"} lately
+          {/if}
+        </button>
+      {/if}
 
       {#if undo}
         <div class="undo">
@@ -850,6 +910,7 @@
         {:else if side === "spots"}
           <ParkSpots {band} worked={(r) => parksWorked.has(r)} onwork={workSpot} />
         {:else if pota}
+          <MySpots spots={mySpots} call={view.setup.station.callsign} error={mySpotsError} loaded={mySpotsLoaded} {now} />
           <ActivationPanel {view} {radioKhz} {onpark} />
         {:else if sota}
           <SummitPanel {view} />
@@ -1402,8 +1463,21 @@
   }
   .said,
   .undo,
-  .help {
+  .help,
+  .heard {
     margin: 6px 10px 0;
+  }
+  /* Spotted lately: you're being heard. */
+  .heard {
+    display: block;
+    text-align: left;
+    padding: 8px 12px;
+    min-height: 40px;
+    background: var(--panel-2);
+    border: 1px solid var(--ok);
+    border-radius: 8px;
+    color: var(--fg);
+    font-size: 0.9rem;
   }
   .todos {
     display: flex;

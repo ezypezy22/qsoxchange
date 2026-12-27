@@ -257,6 +257,7 @@ pub fn run() {
             commands::park_map,
             commands::park_spot,
             commands::park_spots,
+            commands::my_spots,
             commands::weather_at,
             commands::park_twins,
             commands::map_at,
