@@ -134,11 +134,13 @@ class BlePlugin(private val activity: Activity) : Plugin(activity) {
     pendingConnect = invoke
     connecting = device
     tries = 1
+    // This connect's own timeout: one made since (choosing the radio again, after Forget) has its own. Checking only
+    // that a connect was pending, an earlier one's timer closed the later connection mid-way.
     main.postDelayed({
-      pendingConnect?.let {
+      if (pendingConnect === invoke) {
         pendingConnect = null
         close()
-        it.reject("The radio didn't answer over Bluetooth: is its Bluetooth on, and in range?")
+        invoke.reject("The radio didn't answer over Bluetooth: is its Bluetooth on, and in range?")
       }
     }, CONNECT_TIMEOUT_MS)
     gatt = device.connectGatt(activity, false, callback, BluetoothDevice.TRANSPORT_LE)
