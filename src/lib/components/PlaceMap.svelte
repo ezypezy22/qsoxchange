@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, type ParkMap } from "$lib/api";
 
   /** A place on a map: a park, a silo or a summit, from OpenStreetMap's tiles (fetched once with internet, then kept
@@ -52,6 +53,14 @@
     return 2 * 6371 * Math.asin(Math.sqrt(h));
   }
   const away = $derived(me ? km(me, { latitude, longitude }) : null);
+
+  /** Turn-by-turn there: Google Maps' directions (its app on a phone, the website on a computer), from where you are. */
+  let directionsError = $state("");
+  function directions() {
+    directionsError = "";
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${latitude.toFixed(6)},${longitude.toFixed(6)}`;
+    openUrl(url).catch((e) => (directionsError = `Couldn't open Google Maps: ${e}`));
+  }
 </script>
 
 <div class="wrap">
@@ -77,6 +86,13 @@
     <p class="muted">Getting the map…</p>
   {:else}
     <p class="muted">No map yet: it's fetched with an internet connection, then kept for the field.</p>
+  {/if}
+  <!-- Directions need only where the place is, not the map: there even when its tiles aren't. -->
+  {#if !loading}
+    <button class="directions" onclick={directions} title="Open Google Maps with directions to {label}">
+      <span aria-hidden="true">🧭</span> Directions in Google Maps
+    </button>
+    {#if directionsError}<p class="muted">{directionsError}</p>{/if}
   {/if}
 </div>
 
@@ -147,5 +163,17 @@
   .muted {
     color: var(--muted);
     margin: 0;
+  }
+  .directions {
+    min-height: 48px;
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    border-radius: 10px;
+    font-size: 1rem;
+    font-weight: 700;
+    background: var(--panel-2);
+    border: 1px solid var(--accent);
+    color: var(--accent);
   }
 </style>
