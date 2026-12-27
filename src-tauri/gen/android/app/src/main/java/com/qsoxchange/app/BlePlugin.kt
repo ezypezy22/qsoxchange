@@ -130,6 +130,11 @@ class BlePlugin(private val activity: Activity) : Plugin(activity) {
     } catch (e: IllegalArgumentException) {
       return invoke.reject("${args.address} isn't a Bluetooth address")
     }
+    // A connect still under way is given up for this one, and told so: left pending, its caller waited for ever.
+    pendingConnect?.let {
+      pendingConnect = null
+      it.reject("Connecting again")
+    }
     close()
     pendingConnect = invoke
     connecting = device
