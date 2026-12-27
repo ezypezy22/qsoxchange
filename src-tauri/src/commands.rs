@@ -2951,6 +2951,15 @@ pub fn share_log(app: AppHandle, state: State<AppState>) -> CmdResult<Vec<String
     Ok(files.into_iter().map(|(f, _)| f).collect())
 }
 
+/// Forget the IC-705: the radio is stopped and its link dropped, and this device pairs afresh next time (a new ID).
+/// Settings clears the radio chosen.
+#[tauri::command]
+pub async fn ble_forget(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    state.rig.stop(&app);
+    crate::rig::icom_forget(&app).await;
+    Ok(())
+}
+
 /// The IC-705's CI-V traffic kept (last messages each way, in hex), for when something won't work.
 #[tauri::command]
 pub fn rig_traffic() -> Vec<String> {
