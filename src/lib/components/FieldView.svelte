@@ -74,7 +74,7 @@
 
   /** Band, mode and frequency kept between logs: a new activation starts where the last one was. */
   const LAST_KEY = "qsoxchange.field.last";
-  function lastUsed(): { band?: string; mode?: string; freq?: string } {
+  function lastUsed(): { band?: string; mode?: string; freq?: string; power?: string } {
     try {
       return JSON.parse(localStorage.getItem(LAST_KEY) ?? "{}");
     } catch {
@@ -96,8 +96,12 @@
   let band = $state(untrack(() => pick(view.qsos.at(-1)?.band ?? kept.band, view.contest.bands, "20m")));
   let mode = $state(untrack(() => pick(view.qsos.at(-1)?.mode ?? kept.mode, view.contest.modes, "SSB")));
   let freqText = $state(untrack(() => view.qsos.at(-1)?.freq_khz?.toString() ?? kept.freq ?? ""));
+  /** The power (5W, a command), kept with each contact from then on; kept between logs, as a rig's is. */
+  let power = $state(typeof kept.power === "string" ? kept.power : "");
+  /** Who's at the radio (OP/VK2ABC), when it isn't you: for this log, until OP puts it back. */
+  let operator = $state("");
   $effect(() => {
-    const last = { band, mode, freq: freqText };
+    const last = { band, mode, freq: freqText, power };
     try {
       localStorage.setItem(LAST_KEY, JSON.stringify(last));
     } catch {
@@ -196,8 +200,12 @@
     const text = el.value.toUpperCase();
     // A note or a spot's comment as typed, after its command word; a call in capitals. Word by word: in "7.144 CW"
     // the frequency keeps its point; in "VK2ABC.P" the call gets its slash.
-    const words = /^(NOTES?|SPOT|SPOTME|SPME)\s/.exec(text);
-    call = words ? words[1] + el.value.slice(words[1].length) : text.replace(/\S+/g, (w) => (/[A-Z]/.test(w) ? w.replace(/\./g, "/") : w));
+    const words = /^(NOTES?|SPOT|SPOTME|SPME|TODO|QRV|QSY|QRX)\s/.exec(text);
+    // A power or a band above 1 GHz (0.5W, 1.2G) keeps its point too: it's a number.
+    const number = (w: string) => /^\d+[.,]\d+(W|G|GHZ)$/.test(w);
+    call = words
+      ? words[1] + el.value.slice(words[1].length)
+      : text.replace(/\S+/g, (w) => (/[A-Z]/.test(w) && !number(w) ? w.replace(/\./g, "/") : w));
     error = "";
     el.value = call;
     if (at != null) el.setSelectionRange(at, at);
@@ -222,6 +230,8 @@
       name: name.trim() || check?.known_name || "",
       qth: "",
       comment: comment.trim(),
+      power,
+      operator,
     };
   }
 
@@ -281,9 +291,20 @@
       } else if (c.kind === "spot") await spot(c.comment);
       else if (c.kind === "share") await share();
       else if (c.kind === "theme") setTheme(c.mode);
+      else if (c.kind === "power") {
+        power = String(c.watts);
+        sayHere(`${c.watts} W from the next contact on.`);
+      } else if (c.kind === "operator") {
+        operator = c.call === view.setup.station.callsign.toUpperCase() ? "" : c.call;
+        sayHere(operator ? `${operator} at the radio from the next contact on.` : `Back to ${view.setup.station.callsign || "you"} at the radio.`);
+      } else if (c.kind === "todo") {
+        todos = [...todos, { text: c.text, done: false }];
+        sayHere(`Reminder kept: “${c.text}” (in the Activation tab).`);
+      } else if (c.kind === "weather") await weather();
       else if (c.kind === "size") stepSize(c.step);
     }
-    if (!list.some((c) => ["spot", "undo", "help", "share", "note", "theme", "size"].includes(c.kind))) sayHere(`Now: ${describeFieldCommands(list)}.`);
+    if (!list.some((c) => ["spot", "undo", "help", "share", "note", "theme", "size", "power", "operator", "todo", "weather"].includes(c.kind)))
+      sayHere(`Now: ${describeFieldCommands(list)}.`);
   }
 
   /** The screen kept on through an activation (as long as QSOXchange is in front): a choice kept on this device. */
@@ -347,6 +368,45 @@
       sayHere(out.join(" "));
     } catch (e) {
       sayHere(`Not spotted: ${errorText(e)}`);
+    }
+  }
+
+  /** This activation's reminders (TODO photo the sign), kept on this device with the log until they're cleared. */
+  const todoKey = $derived(`qsoxchange.field.todo.${view.path}`);
+  let todos = $state<{ text: string; done: boolean }[]>([]);
+  $effect(() => {
+    const key = todoKey;
+    untrack(() => {
+      try {
+        todos = JSON.parse(localStorage.getItem(key) ?? "[]");
+      } catch {
+        todos = [];
+      }
+    });
+  });
+  $effect(() => {
+    const text = JSON.stringify(todos);
+    try {
+      localStorage.setItem(untrack(() => todoKey), text);
+    } catch {
+      // Not kept: they last until QSOXchange closes.
+    }
+  });
+
+  /** The weather where you are (or at the park, when the phone won't say where it is): now, and storms coming. */
+  async function weather() {
+    sayHere("Looking at the weather…");
+    let at: { latitude: number; longitude: number } | null = await locate().catch(() => null);
+    if (!at && !sota) {
+      const infos = await api.parkLookup([...mine]).catch(() => []);
+      const p = infos.find((i) => i?.latitude != null && i.longitude != null);
+      if (p) at = { latitude: p.latitude!, longitude: p.longitude! };
+    }
+    if (!at) return sayHere("Where are you? Allow the location (or pick a park with a known position) for the weather.");
+    try {
+      sayHere(`Weather: ${await api.weatherAt(at.latitude, at.longitude)}`);
+    } catch (e) {
+      sayHere(`No weather: ${errorText(e)}`);
     }
   }
 
@@ -424,6 +484,14 @@
       } finally {
         busy = false;
       }
+      return;
+    }
+    if (/^\d+([.,]\d+)?(G|GHZ)$/i.test(c)) {
+      error = `This log doesn't take that band: its bands are ${view.contest.bands.join(", ")}.`;
+      return;
+    }
+    if (/^\d+([.,]\d+)?W$/i.test(c)) {
+      error = "Power is 1 W to 2000 W, like 5W or 0.5W.";
       return;
     }
     if (/^[.,]\d/.test(c)) {
@@ -617,6 +685,8 @@
       </ol>
 
       {#if said}<div class="said" aria-live="polite">{said}</div>{/if}
+
+
       {#if undo}
         <div class="undo">
           <span>Logged <b class="mono">{undo.call}</b></span>
@@ -639,8 +709,13 @@
             <span aria-hidden="true">⏱</span> {nextTime ? `${hhmm(nextTime)}z ×` : `${utc}z`}
           </button>
           <button type="button" class="pill" class:open={picker} onclick={() => (picker = !picker)} aria-expanded={picker}>
-            <span aria-hidden="true">📻</span> {band} · {mode}{freqKhz ? ` · ${(freqKhz / 1000).toFixed(3)}` : ""}
+            <span aria-hidden="true">📻</span> {band} · {mode}{freqKhz ? ` · ${(freqKhz / 1000).toFixed(3)}` : ""}{power ? ` · ${power}W` : ""}
           </button>
+          {#if operator}
+            <button type="button" class="pill set" onclick={() => (operator = "")} title="Back to {view.setup.station.callsign || 'you'} at the radio">
+              <span aria-hidden="true">👤</span> {operator} ×
+            </button>
+          {/if}
           {#if activation}
             <button type="button" class="pill" class:open={showRef} onclick={() => (p2p = !showRef)} aria-pressed={showRef}>
               <span aria-hidden="true">{pota ? "🌲" : "⛰"}</span> {pota ? "P2P" : "S2S"}
@@ -782,6 +857,19 @@
           <p class="muted pad">This log isn't a park or summit activation: start one with ＋.</p>
         {/if}
         {#if side === "activation"}
+          {#if todos.length}
+            <section class="todos" aria-label="Reminders">
+              <h3>Reminders</h3>
+              <ul>
+                {#each todos as t, i (i)}
+                  <li>
+                    <label class:done={t.done}><input type="checkbox" bind:checked={t.done} /> {t.text}</label>
+                  </li>
+                {/each}
+              </ul>
+              {#if todos.some((t) => t.done)}<button onclick={() => (todos = todos.filter((t) => !t.done))}>Clear the ticked</button>{/if}
+            </section>
+          {/if}
           <div class="display">
             <b>Display</b>
             <div class="themes" role="radiogroup" aria-label="Theme">
@@ -1316,6 +1404,51 @@
   .undo,
   .help {
     margin: 6px 10px 0;
+  }
+  .todos {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .todos h3 {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+  .todos ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  /* Not the entry's labels (a word in capitals over its box): a tick box, then the reminder, as typed. */
+  .todos ul label {
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 10px;
+    align-items: center;
+    min-height: 40px;
+    text-align: left;
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 1rem;
+    font-weight: 400;
+    color: var(--fg);
+  }
+  .todos ul label.done {
+    color: var(--muted);
+    text-decoration: line-through;
+  }
+  .todos input {
+    width: 22px;
+    height: 22px;
+    min-height: 0;
+    flex: none;
+  }
+  .todos button {
+    align-self: flex-start;
   }
   /* The entry at the foot: pills, what's known of the call, and the boxes with the Log button. */
   .dock {
