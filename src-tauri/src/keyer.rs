@@ -26,6 +26,11 @@ const LEVEL_EVERY: Duration = Duration::from_millis(100);
 pub const KEYS: usize = 12;
 /// The longest a recording may run, in case it's never stopped.
 const MAX_RECORDING: Duration = Duration::from_secs(60);
+/// A recording's loudest moment once it's made: -1 dBFS, just under full scale, so every message goes out as loud as the
+/// next and none clips. A quiet microphone made quiet messages, low on the air.
+const NORMAL_PEAK: f32 = 0.89;
+/// At most this much louder (+24 dB): a recording barely above silence is brought up, but its hiss isn't made a roar.
+const MAX_BOOST: f32 = 16.0;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -261,7 +266,11 @@ fn record_blocking(path: &Path, input: &str, stop: &AtomicBool, level: impl Fn(f
     }
     level(0.0);
     wav.finalize().map_err(|e| e.to_string())?;
-    if peak.max(window_peak) < SILENT {
+    let silent = peak.max(window_peak) < SILENT;
+    if !silent {
+        normalise_file(path, spec)?;
+    }
+    if silent {
         let _ = std::fs::remove_file(path);
         return Err(if cfg!(target_os = "macos") {
             "The recording was silent. Allow QSOXchange to use the microphone in System Settings → \
@@ -273,6 +282,32 @@ fn record_blocking(path: &Path, input: &str, stop: &AtomicBool, level: impl Fn(f
         });
     }
     Ok(())
+}
+
+/// The gain that brings `samples`' loudest to NORMAL_PEAK, no more than MAX_BOOST, and never quieter: a recording
+/// already loud enough is left as it is.
+fn normal_gain(samples: &[i16]) -> f32 {
+    let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0) as f32 / i16::MAX as f32;
+    if peak <= 0.0 { 1.0 } else { (NORMAL_PEAK / peak).clamp(1.0, MAX_BOOST) }
+}
+
+/// A recording just made, brought up to the normal level (see NORMAL_PEAK).
+fn normalise_file(path: &Path, spec: hound::WavSpec) -> Result<(), String> {
+    let samples: Vec<i16> = hound::WavReader::open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .into_samples::<i16>()
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    let gain = normal_gain(&samples);
+    if gain <= 1.0 {
+        return Ok(());
+    }
+    let mut wav = hound::WavWriter::create(path, spec).map_err(|e| format!("{}: {e}", path.display()))?;
+    for s in samples {
+        wav.write_sample((s as f32 * gain).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16)
+            .map_err(|e| e.to_string())?;
+    }
+    wav.finalize().map_err(|e| e.to_string())
 }
 
 #[derive(Default)]
@@ -552,6 +587,34 @@ impl Keyer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quiet_recording_is_brought_up_and_a_loud_one_left() {
+        let quiet: Vec<i16> = [0, 1000, -3000, 2000].to_vec();
+        let g = normal_gain(&quiet);
+        assert!((3000.0 * g / i16::MAX as f32 - NORMAL_PEAK).abs() < 0.001, "peak to -1 dBFS");
+        assert_eq!(normal_gain(&[0, 32000, -100]), 1.0, "already loud: not made quieter");
+        assert_eq!(normal_gain(&[0, 20, -10]), MAX_BOOST, "near silence: no more than +24 dB");
+        assert_eq!(normal_gain(&[0, 0]), 1.0);
+    }
+
+    #[test]
+    fn a_recording_is_saved_at_the_normal_level() {
+        let path = std::env::temp_dir().join(format!("qsox-normal-{}.wav", std::process::id()));
+        let spec = hound::WavSpec { channels: 1, sample_rate: 8000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        for s in [0i16, 4000, -8000, 2000] {
+            w.write_sample(s).unwrap();
+        }
+        w.finalize().unwrap();
+        normalise_file(&path, spec).unwrap();
+        let back: Vec<i16> = hound::WavReader::open(&path).unwrap().into_samples::<i16>().map(Result::unwrap).collect();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.len(), 4);
+        assert!((back[2] as f32 / i16::MIN as f32 - NORMAL_PEAK).abs() < 0.01, "{back:?}");
+        // The shape is kept: each sample scaled alike.
+        assert!((back[1] as f32 / back[2] as f32 + 0.5).abs() < 0.001, "{back:?}");
+    }
 
     #[test]
     fn each_device_name_once_even_when_not_side_by_side() {
