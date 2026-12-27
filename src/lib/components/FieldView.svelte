@@ -435,10 +435,14 @@
   let mySpots = $state<ParkSpot[]>([]);
   let mySpotsError = $state("");
   let mySpotsLoaded = $state(false);
+  // By the call and parks as text: the log's view is new with every contact, and so is the list of parks made from
+  // it, so watching the list itself asked POTA and ParksnPeaks again after each contact, not every two minutes.
+  const spotsFor = $derived(pota && view.setup.station.callsign && mine.length ? `${view.setup.station.callsign}|${mine.join(",")}` : "");
   $effect(() => {
-    const call = view.setup.station.callsign;
-    const refs = [...mine];
-    if (!pota || !call || !refs.length) {
+    const key = spotsFor;
+    const [call, list] = key.split("|");
+    const refs = list ? list.split(",") : [];
+    if (!key) {
       mySpots = [];
       return;
     }
