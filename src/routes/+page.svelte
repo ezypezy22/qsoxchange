@@ -125,7 +125,7 @@
   import { rowMax, rowMin, watch, within } from "$lib/tilemin";
   import { bandLock, multiSingle } from "$lib/bandrule";
   import { checkForUpdate, restartNow, reviewUpdate, updates } from "$lib/updates.svelte";
-  import { fieldView } from "$lib/platform";
+  import { fieldView, isMobile } from "$lib/platform";
   import FieldView from "$lib/components/FieldView.svelte";
   import QuickStart from "$lib/components/QuickStart.svelte";
 
@@ -3371,6 +3371,11 @@
         <button role="menuitem" onclick={() => menuDo(() => (shareDialog = true))} disabled={!view} title="Let other computers log into this log">
           {sharedOperators.length ? `Sharing (${sharedOperators.length})…` : "Share this log…"}
         </button>
+      {/if}
+      <!-- On a phone there's no title bar: About (the version, the diagnostics report, Report a problem) is here. -->
+      {#if isMobile}
+        <hr />
+        <button role="menuitem" onclick={() => menuDo(() => (aboutDialog = true))}>About, and the diagnostics report</button>
       {/if}
     {/if}
   </div>
