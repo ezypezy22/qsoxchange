@@ -8,6 +8,7 @@
   import { api, defaultRst, errorText, qsoOf, type CheckResult, type LogView, type ParkSpot, type Qso, type QsoInput, type QsoRow } from "$lib/api";
   import { bandOfKhz, parseFreqKhz } from "$lib/bands";
   import { startKhz } from "$lib/bandplan";
+  import { countdown } from "$lib/countdown";
   import { setHue, setTheme, theme } from "$lib/theme.svelte";
   import { scale, setTextSize, TEXT_SIZES, textSize } from "$lib/textsize.svelte";
 
@@ -24,7 +25,7 @@
   import { parkRefs } from "$lib/exchange";
   import { isMobile } from "$lib/platform";
   import { describeFieldCommands, FIELD_HELP, multipleCalls, parseFieldCommand, type FieldCommand } from "$lib/fieldcmd";
-  import { isAusParks } from "$lib/exchange";
+  import { isAusParks, isSiota } from "$lib/exchange";
 
   /** The log on a phone or tablet, out in the field: a big entry card (call, their park or summit, reports, band and
    * mode), the contacts newest first, and the activation's progress and the park spots beside them on a tablet, or a
@@ -495,6 +496,20 @@
   const showRef = $derived(p2p || !!theirRef.trim());
   const today = $derived(new Date().toISOString().slice(0, 10));
   const onDay = $derived(view.qsos.filter((q) => !q.dupe && q.time.startsWith(today)).length);
+
+  /** AUSParks' and SiOTA's contacts in every log (their count builds over visits), looked up as contacts are logged. */
+  let totals = $state<Record<string, number>>({});
+  $effect(() => {
+    void view.qsos.length;
+    for (const r of untrack(() => mine).filter((r) => isAusParks(r) || isSiota(r))) {
+      api
+        .parkContactsTotal(r)
+        .then((n) => (totals = { ...totals, [r]: n }))
+        .catch(() => {});
+    }
+  });
+  /** How far the activation is from counting: the header's countdown (null for a log that isn't one). */
+  const toGo = $derived(activation ? countdown(sota ? "sota" : "pota", mine, view.qsos, today, totals) : null);
   const parksWorked = $derived(new Set(view.qsos.flatMap((q) => parkRefs(q.park || (pota ? q.rcvd_exch : "")))));
 
   const utc = $derived(new Date(now).toISOString().slice(11, 16));
@@ -555,7 +570,24 @@
       {/if}
     </div>
     {#if onnew}<button class="icon" onclick={onnew} aria-label="Start another activation" title="Start another activation">＋</button>{/if}
-    <span class="count" title="Contacts today (UTC)"><b>{onDay}</b><span class="word"> today</span></span>
+    {#if toGo}
+      <button
+        class="count togo"
+        class:done={toGo.done}
+        onclick={() => (tab = "activation")}
+        title={toGo.each.map((e) => `${e.ref}: ${e.have} of ${e.need}`).join(" · ") + " (the activation's pane has more)"}
+      >
+        {#if toGo.done}
+          <b>✓</b><span class="word">counts</span>
+        {:else if toGo.hf}
+          <b>1</b><span class="word">on HF</span>
+        {:else}
+          <b>{toGo.left}</b><span class="word">to go</span>
+        {/if}
+      </button>
+    {:else}
+      <span class="count" title="Contacts today (UTC)"><b>{onDay}</b><span class="word">today</span></span>
+    {/if}
     <span class="utc mono" title="UTC">{utc}<small>Z</small></span>
     <button class="icon" onclick={onsettings} aria-label="Settings" title="Settings">⚙</button>
   </header>
@@ -882,6 +914,31 @@
   }
   .count {
     white-space: nowrap;
+  }
+  /* The word after the number ("to go", "today"): a space of its own, as a leading one in the markup is dropped. */
+  .count .word {
+    margin-left: 0.3em;
+  }
+  /* The countdown: tapped, the activation's pane, with each reference's count. */
+  .togo {
+    min-height: 44px;
+    padding: 0 10px;
+    border-radius: 10px;
+    background: transparent;
+    border: 1px solid var(--border);
+    box-shadow: none;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+  .togo b {
+    color: var(--accent);
+    font-size: 1.25rem;
+  }
+  .togo.done {
+    border-color: var(--ok);
+  }
+  .togo.done b {
+    color: var(--ok);
   }
   @container (max-width: 380px) {
     .count .word {
