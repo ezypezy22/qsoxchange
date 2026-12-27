@@ -4,10 +4,25 @@
   import SummitPanel from "./SummitPanel.svelte";
   import ParkSpots from "./ParkSpots.svelte";
   import MySpots from "./MySpots.svelte";
+  import ClusterPanel from "./ClusterPanel.svelte";
+  import { spotMode } from "$lib/bandplan";
   import PlaceMap from "./PlaceMap.svelte";
   import { SOTA_DATA_ALLOWED } from "$lib/sota";
   import { locate } from "$lib/location";
-  import { api, defaultRst, errorText, qsoOf, type CheckResult, type LogView, type ParkSpot, type Qso, type QsoInput, type QsoRow } from "$lib/api";
+  import {
+    api,
+    defaultRst,
+    errorText,
+    qsoOf,
+    type CheckResult,
+    type ClusterStatus,
+    type LogView,
+    type ParkSpot,
+    type Qso,
+    type QsoInput,
+    type QsoRow,
+    type Spot,
+  } from "$lib/api";
   import { bandOfKhz, parseFreqKhz } from "$lib/bands";
   import { startKhz } from "$lib/bandplan";
   import { countdown } from "$lib/countdown";
@@ -46,6 +61,8 @@
     onsettings,
     onnew,
     onsave,
+    clusterSpots = [],
+    clusterStatus = null,
   }: {
     view: LogView;
     radioKhz?: number | null;
@@ -66,6 +83,9 @@
     onnew?: () => void;
     /** A contact changed (a NOTE added to it): as the edit window saves it. */
     onsave?: (qso: Qso, was: Qso) => Promise<void>;
+    /** The DX cluster's spots (as filtered in its settings) and its connection, for an everyday log's Spots tab. */
+    clusterSpots?: Spot[];
+    clusterStatus?: ClusterStatus | null;
   } = $props();
 
   const pota = $derived(view.contest.number_rules === "pota");
@@ -639,6 +659,26 @@
   }
 
   /** A park spot tapped: the activator's call, park, band and frequency on the card (for a park-to-park). */
+  /** Which spots the Spots tab shows: the DX cluster's, or the parks' (POTA and ParksnPeaks). An activation starts on
+   * the parks (park-to-park), an everyday log on the cluster: it showed only parks, which isn't DX. */
+  let spotsFrom = $state<"cluster" | "parks">(untrack(() => (activation ? "parks" : "cluster")));
+
+  /** A DX cluster spot tapped: its call, band, frequency and mode on the entry, and the radio there. */
+  function workDx(s: Spot) {
+    call = s.call.toUpperCase();
+    theirRef = "";
+    p2p = false;
+    freqText = s.freq_khz.toString();
+    const m = s.band ? spotMode(s.band, s.freq_khz, s.comment) : null;
+    const wanted = m && view.contest.modes.includes(m) ? m : null;
+    if (wanted) mode = wanted;
+    const b = bandOfKhz(s.freq_khz);
+    if (b && view.contest.bands.includes(b)) band = b;
+    tuneRadio(s.freq_khz, wanted ?? mode);
+    tab = "log";
+    callInput?.focus();
+  }
+
   function workSpot(s: ParkSpot) {
     call = s.activator.toUpperCase();
     theirRef = s.reference;
@@ -974,7 +1014,7 @@
       </form>
     </section>
 
-    <section class="side" aria-label={side === "spots" ? "Park spots" : "Activation"}>
+    <section class="side" aria-label={side === "spots" ? "Spots" : side === "map" ? "Map" : "Activation"}>
       <div class="seg">
         <button class:on={side === "activation"} onclick={() => (tab = "activation")}>Activation</button>
         <button class:on={side === "spots"} onclick={() => (tab = "spots")}>Spots</button>
@@ -996,7 +1036,29 @@
             {/if}
           </div>
         {:else if side === "spots"}
-          <ParkSpots {band} worked={(r) => parksWorked.has(r)} onwork={workSpot} />
+          <div class="spotsfrom" role="radiogroup" aria-label="Which spots">
+            <button role="radio" aria-checked={spotsFrom === "cluster"} class:on={spotsFrom === "cluster"} onclick={() => (spotsFrom = "cluster")}>DX cluster</button>
+            <button role="radio" aria-checked={spotsFrom === "parks"} class:on={spotsFrom === "parks"} onclick={() => (spotsFrom = "parks")}>Parks</button>
+          </div>
+          {#if spotsFrom === "cluster"}
+            {#if clusterStatus}
+              <ClusterPanel
+                spots={clusterSpots}
+                status={clusterStatus}
+                qsos={view.qsos}
+                onspot={workDx}
+                onsettings={onsettings}
+                myCall={view.setup.station.callsign}
+                general={view.contest.general}
+                locator={view.setup.station.locator}
+                fill
+              />
+            {:else}
+              <p class="muted pad">The DX cluster isn't set up: ⚙ › DX cluster.</p>
+            {/if}
+          {:else}
+            <ParkSpots {band} worked={(r) => parksWorked.has(r)} onwork={workSpot} />
+          {/if}
         {:else if pota}
           <MySpots spots={mySpots} call={view.setup.station.callsign} error={mySpotsError} loaded={mySpotsLoaded} {now} />
           <ActivationPanel {view} {radioKhz} {onpark} />
@@ -1458,9 +1520,27 @@
     border: 1px solid var(--border);
     border-radius: 10px;
   }
-  .themes {
+  .themes,
+  .spotsfrom {
     display: flex;
     gap: 8px;
+  }
+  .spotsfrom {
+    margin: 8px 10px;
+  }
+  .spotsfrom button {
+    flex: 1;
+    min-height: 44px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .spotsfrom button.on {
+    background: var(--primary);
+    border-color: var(--primary-border);
+    color: var(--primary-fg);
   }
   .themes button {
     flex: 1;

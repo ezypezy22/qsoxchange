@@ -2607,6 +2607,8 @@
       onsettings={openSetup}
       onnew={() => ((quickStart = true), (quickHidden = false))}
       onsave={saveQso}
+      clusterSpots={visibleSpots}
+      {clusterStatus}
     />
   {:else if view}
     <main style:grid-template-columns={noSide ? "minmax(0, 1fr)" : `minmax(0, 1fr) 8px ${sideWidth}px`}>
