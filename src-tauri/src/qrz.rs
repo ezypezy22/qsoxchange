@@ -36,13 +36,20 @@ pub struct QrzInfo {
     pub lon: Option<f64>,
 }
 
-#[derive(Default)]
 pub struct Qrz {
     /// Held only to read or update the session and cache, never across a
     /// request, so a slow lookup doesn't hold up the next one.
     inner: Mutex<Inner>,
     /// One client for every request, so its connection to QRZ.com is reused.
     client: reqwest::Client,
+}
+
+impl Default for Qrz {
+    fn default() -> Self {
+        // The app's own client: on Android it trusts Mozilla's root certificates, which reqwest's default doesn't
+        // reach there, so every QRZ.com lookup on a phone failed to connect.
+        Qrz { inner: Mutex::default(), client: crate::http::client() }
+    }
 }
 
 #[derive(Default)]
