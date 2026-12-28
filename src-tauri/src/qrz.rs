@@ -21,6 +21,11 @@ pub struct QrzConfig {
     pub logbook_key: String,
     /// Send each contact to the QRZ Logbook as it's logged.
     pub realtime: bool,
+    /// HamQTH lookups (hamqth.com, free with an account): on their own, or after QRZ.com's for what it didn't find.
+    /// Kept here with QRZ.com's, as both are the callsign lookups.
+    pub hamqth: bool,
+    pub hamqth_username: String,
+    pub hamqth_password: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -61,7 +66,7 @@ struct Inner {
 }
 
 /// Text of the first `<tag>…</tag>` in `xml`, entity-decoded.
-fn tag(xml: &str, name: &str) -> Option<String> {
+pub(crate) fn tag(xml: &str, name: &str) -> Option<String> {
     let open = format!("<{name}>");
     let close = format!("</{name}>");
     let start = xml.find(&open)? + open.len();

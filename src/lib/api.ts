@@ -1056,6 +1056,10 @@ export interface QrzConfig {
   logbook_key: string;
   /** Send each contact to the QRZ Logbook as it's logged. */
   realtime: boolean;
+  /** HamQTH lookups (free with an account): on their own, or after QRZ.com's for what it didn't find. */
+  hamqth?: boolean;
+  hamqth_username?: string;
+  hamqth_password?: string;
 }
 
 export interface QrzInfo {
@@ -1758,6 +1762,7 @@ export const api = {
   scpImport: (path: string) => invoke<ScpStatus>("scp_import", { path }),
   scpLookup: (partial: string) => routed<ScpMatches>("scp_lookup", { partial }),
   qrzTest: (config: QrzConfig) => invoke<string>("qrz_test", { config }),
+  hamqthTest: (config: QrzConfig) => invoke<string>("hamqth_test", { config }),
   /** Where a call's country is, from the country file. */
   /** Where every country is: [DXCC number, latitude, longitude]. */
   dxccCoords: () => invoke<[number, number, number][]>("dxcc_coords"),

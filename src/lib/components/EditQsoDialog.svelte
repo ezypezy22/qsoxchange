@@ -224,9 +224,9 @@
       <button
         onclick={lookup}
         disabled={!qrzEnabled || looking || !qso.call.trim()}
-        title={qrzEnabled ? "Fill the blank name, QTH, grid and state from QRZ.com; what's already here is kept" : "Turn on QRZ.com in Settings first"}
+        title={qrzEnabled ? "Fill the blank name, QTH, grid and state from QRZ.com or HamQTH; what's already here is kept" : "Turn on QRZ.com or HamQTH in Settings first"}
       >
-        {looking ? "Looking up…" : "Look up on QRZ"}
+        {looking ? "Looking up…" : "Look up"}
       </button>
       {#if lookupNote}<span class="note" class:bad={lookupBad}>{lookupNote}</span>{/if}
     </div>
