@@ -2729,7 +2729,10 @@ pub async fn park_prepare(state: State<'_, AppState>, references: Vec<String>) -
 /// Spot yourself for each reference: a POTA park to POTA, a WWFF reference to ParksnPeaks. One sentence for each.
 #[tauri::command]
 pub async fn park_spot(state: State<'_, AppState>, spots: Vec<crate::parks::SelfSpot>) -> CmdResult<Vec<String>> {
-    let pnp = state.settings.guard().pnp.clone();
+    let (pnp, cluster) = {
+        let s = state.settings.guard();
+        (s.pnp.clone(), s.cluster.clone())
+    };
     let mut out = Vec::new();
     for s in &spots {
         out.push(match crate::parks::spot(s, &pnp).await {
@@ -2737,7 +2740,35 @@ pub async fn park_spot(state: State<'_, AppState>, spots: Vec<crate::parks::Self
             Err(e) => format!("✗ {e}"),
         });
     }
+    // Yourself, in a park log, with Spot me on the DX cluster chosen: once more there, every park in the comment.
+    // Never from a contest log (a contest's spotting rules), nor for another activator (the spot box sends those).
+    let in_park_log = state.log.guard().as_ref().is_some_and(|l| l.def.is_pota());
+    if cluster.self_spot_parks && in_park_log && let Some((freq, call, comment)) = cluster_self_spot(&spots) {
+        out.push(match state.cluster.spot(freq, &call, &comment) {
+            Ok(line) => format!("Spotted on the DX cluster: {line}"),
+            Err(e) => format!("✗ DX cluster: {e}"),
+        });
+    }
     Ok(out)
+}
+
+/// The DX cluster spot for spotting yourself at `spots`' parks: the frequency, your call, and the comment hunters filter
+/// on, the program and every park first ("POTA AU-1961 VKFF-0195 cq"), 30 characters at most as clusters take them.
+/// None for another activator's spot, or none at all.
+fn cluster_self_spot(spots: &[crate::parks::SelfSpot]) -> Option<(f64, String, String)> {
+    let first = spots.first().filter(|s| s.spotter.trim().is_empty())?;
+    let program = match crate::contest::rules::park_program(&first.reference) {
+        "AUSPARKS" => "AUSParks",
+        "SIOTA" => "SiOTA",
+        p => p,
+    };
+    let refs: Vec<&str> = spots.iter().map(|s| s.reference.as_str()).collect();
+    let text: String = format!("{program} {} {}", refs.join(" "), first.comment.trim())
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(30)
+        .collect();
+    Some((first.freq_khz, first.activator.trim().to_ascii_uppercase(), text.trim().to_string()))
 }
 
 /// The activators on the air now: POTA's spots and ParksnPeaks', newest first.
@@ -5330,6 +5361,27 @@ mod tests {
         assert_eq!(log.evaluation(&Cty::default()).score.qsos, 1);
         log.changed();
         assert_eq!(log.evaluation(&Cty::default()).score.qsos, 2);
+    }
+
+    #[test]
+    fn spotting_yourself_on_the_cluster_names_every_park() {
+        let spot = |r: &str, spotter: &str| crate::parks::SelfSpot {
+            activator: "vk2yi".into(),
+            spotter: spotter.into(),
+            reference: r.into(),
+            freq_khz: 14244.0,
+            mode: "SSB".into(),
+            comment: "cq cq".into(),
+        };
+        let (freq, call, comment) = cluster_self_spot(&[spot("AU-1961", ""), spot("VKFF-0195", "")]).unwrap();
+        assert_eq!((freq, call.as_str(), comment.as_str()), (14244.0, "VK2YI", "POTA AU-1961 VKFF-0195 cq cq"));
+        // A long comment is cut to the cluster's 30 characters.
+        let mut long = spot("AU-1961", "");
+        long.comment = "calling CQ on 20m all afternoon".into();
+        assert_eq!(cluster_self_spot(&[long]).unwrap().2.chars().count(), 30);
+        // Another activator's spot (the spot box) isn't sent this way, nor none at all.
+        assert!(cluster_self_spot(&[spot("AU-1961", "VK3ABC")]).is_none());
+        assert!(cluster_self_spot(&[]).is_none());
     }
 
     #[test]
