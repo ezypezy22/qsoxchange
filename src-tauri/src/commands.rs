@@ -475,7 +475,7 @@ fn hunted_parks(adif: &std::collections::BTreeMap<String, String>) -> Vec<String
     let mut out = refs("POTA_REF");
     out.extend(refs("WWFF_REF"));
     let sig = adif.get("SIG").map(|s| s.trim().to_ascii_uppercase()).unwrap_or_default();
-    if sig == "POTA" || sig == "WWFF" || sig == "AUSPARKS" {
+    if matches!(sig.as_str(), "POTA" | "WWFF" | "AUSPARKS" | "SIOTA" | "ZLOTA" | "WWBOTA") {
         out.extend(refs("SIG_INFO"));
     }
     out.sort();
@@ -486,14 +486,20 @@ fn hunted_parks(adif: &std::collections::BTreeMap<String, String>) -> Vec<String
 /// Put the other station's parks in a contact's ADIF fields: POTA's in POTA_REF (and SIG POTA, SIG_INFO the
 /// first), WWFF's in WWFF_REF (and SIG WWFF when there's no POTA park). None clears them.
 fn set_hunted_parks(adif: &mut std::collections::BTreeMap<String, String>, refs: &[String]) {
-    let sig_is_park = adif.get("SIG").is_some_and(|s| matches!(s.trim().to_ascii_uppercase().as_str(), "POTA" | "WWFF" | "AUSPARKS"));
+    let sig_is_park = adif
+        .get("SIG")
+        .is_some_and(|s| matches!(s.trim().to_ascii_uppercase().as_str(), "POTA" | "WWFF" | "AUSPARKS" | "SIOTA" | "ZLOTA" | "WWBOTA"));
     for k in PARK_FIELDS {
         adif.remove(k);
     }
     if sig_is_park {
         adif.remove("SIG");
     }
-    let (aus, refs): (Vec<&String>, Vec<&String>) = refs.iter().partition(|r| contest::rules::is_ausparks(r));
+    // ZLOTA's, WWBOTA's and SiOTA's go in SIG and SIG_INFO alone, when there's no POTA or WWFF park: there's no
+    // field of their own.
+    let (others, refs): (Vec<&String>, Vec<&String>) =
+        refs.iter().partition(|r| matches!(contest::rules::park_program(r), "ZLOTA" | "WWBOTA" | "SIOTA"));
+    let (aus, refs): (Vec<&String>, Vec<&String>) = refs.into_iter().partition(|r| contest::rules::is_ausparks(r));
     let (wwff, pota): (Vec<&String>, Vec<&String>) = refs.into_iter().partition(|r| contest::rules::is_wwff(r));
     if !pota.is_empty() {
         adif.insert("POTA_REF".into(), pota.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
@@ -511,6 +517,12 @@ fn set_hunted_parks(adif: &mut std::collections::BTreeMap<String, String>, refs:
         if pota.is_empty() && wwff.is_empty() {
             adif.insert("SIG".into(), "AUSPARKS".into());
             adif.insert("SIG_INFO".into(), (*a).clone());
+        }
+    }
+    if let Some(o) = others.first() {
+        if pota.is_empty() && wwff.is_empty() && aus.is_empty() {
+            adif.insert("SIG".into(), contest::rules::park_program(o).into());
+            adif.insert("SIG_INFO".into(), (*o).clone());
         }
     }
 }
@@ -2869,11 +2881,12 @@ pub async fn pota_list_download(state: State<'_, AppState>) -> CmdResult<crate::
             .await
             .map_err(fail)
     }
-    let (pota, vkff, aus, silos) = tokio::join!(
+    let (pota, vkff, aus, silos, zlota) = tokio::join!(
         get(crate::parks::POTA_LIST_URL, "The POTA park list"),
         get(crate::parks::VKFF_LIST_URL, "The VKFF park list"),
         get(crate::parks::AUSPARKS_LIST_URL, "The AUSParks park list"),
-        get(crate::parks::SIOTA_LIST_URL, "The SiOTA silo list")
+        get(crate::parks::SIOTA_LIST_URL, "The SiOTA silo list"),
+        get(crate::parks::ZLOTA_LIST_URL, "ZLOTA's list of places")
     );
     state.parks.install_list(&pota?)?;
     state.parks.install_vkff(&vkff?)?;
@@ -2881,6 +2894,10 @@ pub async fn pota_list_download(state: State<'_, AppState>) -> CmdResult<crate::
     // The silos are a bonus: without them (ParksnPeaks down) the parks are still kept, and they're fetched next time.
     if let Err(e) = silos.and_then(|t| state.parks.install_siota(&t)) {
         eprintln!("SiOTA silos: {e}");
+    }
+    // ZLOTA's too (ontheair.nz).
+    if let Err(e) = zlota.and_then(|t| state.parks.install_zlota(&t)) {
+        eprintln!("ZLOTA places: {e}");
     }
     Ok(state.parks.list_status())
 }
@@ -5361,6 +5378,20 @@ mod tests {
         assert_eq!(log.evaluation(&Cty::default()).score.qsos, 1);
         log.changed();
         assert_eq!(log.evaluation(&Cty::default()).score.qsos, 2);
+    }
+
+    #[test]
+    fn a_hunted_zlota_place_or_bunker_goes_in_sig() {
+        let mut adif = std::collections::BTreeMap::new();
+        set_hunted_parks(&mut adif, &["ZLH/WK-008".into()]);
+        assert_eq!((adif.get("SIG").map(String::as_str), adif.get("SIG_INFO").map(String::as_str)), (Some("ZLOTA"), Some("ZLH/WK-008")));
+        assert!(!adif.contains_key("POTA_REF"), "not taken for a POTA park");
+        assert_eq!(hunted_parks(&adif), ["ZLH/WK-008"]);
+        set_hunted_parks(&mut adif, &["B/G-2055".into()]);
+        assert_eq!((adif.get("SIG").map(String::as_str), adif.get("SIG_INFO").map(String::as_str)), (Some("WWBOTA"), Some("B/G-2055")));
+        // With a POTA park too, POTA's has SIG, as before.
+        set_hunted_parks(&mut adif, &["NZ-0053".into(), "ZLP/WC-0145".into()]);
+        assert_eq!((adif.get("SIG").map(String::as_str), adif.get("POTA_REF").map(String::as_str)), (Some("POTA"), Some("NZ-0053")));
     }
 
     #[test]
