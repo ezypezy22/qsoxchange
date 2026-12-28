@@ -17,8 +17,10 @@ export class MySpots {
       return () => {};
     }
     let current = true;
+    let lookedAt = 0;
     const look = () => {
       if (document.hidden) return;
+      lookedAt = Date.now();
       api
         .mySpots(call, refs)
         .then((s) => {
@@ -31,9 +33,16 @@ export class MySpots {
     };
     look();
     const id = setInterval(look, 120_000);
+    // Back in sight (QSOXchange in front again, or a permission's question gone): a look, if it's been two minutes or
+    // there's been none (one at the start, out of sight, was passed over, and the list said Looking until the next).
+    const back = () => {
+      if (!document.hidden && Date.now() - lookedAt > 120_000) look();
+    };
+    document.addEventListener("visibilitychange", back);
     return () => {
       current = false;
       clearInterval(id);
+      document.removeEventListener("visibilitychange", back);
     };
   }
 }
