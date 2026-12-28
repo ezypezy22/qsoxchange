@@ -351,6 +351,8 @@ pub fn run() {
             commands::qrz_test,
             commands::qrz_lookup,
             commands::hamqth_test,
+            commands::call_note,
+            commands::set_call_note,
             commands::call_place,
             commands::dxcc_coords,
             commands::dxcc_entities,

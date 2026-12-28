@@ -589,6 +589,8 @@ export interface CheckResult {
   previous: QsoRow[];
   /** In general logs: where this call was worked in the database's other logs. */
   elsewhere: { band: string; class: "PH" | "CW" | "DG"; need: Need }[];
+  /** Your note about this station, kept in the database (any log). */
+  call_note?: string | null;
 }
 
 /** A contest's list of exchange codes, e.g. the WIA's Shire.db3. */
@@ -1763,6 +1765,9 @@ export const api = {
   scpLookup: (partial: string) => routed<ScpMatches>("scp_lookup", { partial }),
   qrzTest: (config: QrzConfig) => invoke<string>("qrz_test", { config }),
   hamqthTest: (config: QrzConfig) => invoke<string>("hamqth_test", { config }),
+  /** Your note about a station (VK2ABC/P's is VK2ABC's), and keeping one (empty takes it out). */
+  callNote: (call: string) => invoke<string | null>("call_note", { call }),
+  setCallNote: (call: string, note: string) => invoke<void>("set_call_note", { call, note }),
   /** Where a call's country is, from the country file. */
   /** Where every country is: [DXCC number, latitude, longitude]. */
   dxccCoords: () => invoke<[number, number, number][]>("dxcc_coords"),

@@ -720,6 +720,8 @@ pub struct CheckResult {
     previous: Vec<QsoRow>,
     /// In general logs: the bands and mode classes this call was worked on in the database's other logs.
     elsewhere: Vec<Slot>,
+    /// Your note about this station, kept in the database (any log).
+    call_note: Option<String>,
 }
 
 /// A country's name and middle, as (latitude north, longitude east).
@@ -2086,6 +2088,7 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
             place,
             previous,
             elsewhere: Vec::new(),
+            call_note: None,
         })
     })?;
     // Not in this log: the name from any other log in the database, so regulars are named offline (out of reach
@@ -2100,6 +2103,11 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
     if checked.known_name.is_none() && call.len() >= 3 && checked.dx.is_some() {
         if let Some(db) = state.database.guard().as_ref() {
             checked.known_name = db.known_name(&call).ok().flatten();
+        }
+    }
+    if callsign::is_plausible(&call) {
+        if let Some(db) = state.database.guard().as_ref() {
+            checked.call_note = db.call_note(&call).ok().flatten();
         }
     }
     Ok(checked)
@@ -4829,6 +4837,23 @@ pub async fn qrz_lookup(state: State<'_, AppState>, call: String) -> CmdResult<O
         (None, Some(e)) => Err(e),
         (found, _) => Ok(found),
     }
+}
+
+/// Your note about a station (VK2ABC/P's is VK2ABC's), from the database.
+#[tauri::command(async)]
+pub fn call_note(state: State<AppState>, call: String) -> CmdResult<Option<String>> {
+    let db = state.database.guard();
+    Ok(db.as_ref().ok_or("Open your database first")?.call_note(&call)?)
+}
+
+/// Keep a note about a station; an empty one removes it.
+#[tauri::command(async)]
+pub fn set_call_note(state: State<AppState>, call: String, note: String) -> CmdResult<()> {
+    if !callsign::is_plausible(&call) {
+        return Err(format!("{call} isn't a callsign"));
+    }
+    let db = state.database.guard();
+    Ok(db.as_ref().ok_or("Open your database first")?.set_call_note(&call, &note)?)
 }
 
 /// Log in to HamQTH with `config`'s account, to check it.
