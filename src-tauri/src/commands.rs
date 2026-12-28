@@ -3014,20 +3014,20 @@ pub async fn pota_upload(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
             .collect::<Vec<_>>())
     })?;
     let pota = state.settings.guard().pota.clone();
-    Ok(crate::pota_upload::upload(&pota, files).await?)
+    crate::pota_upload::upload(&pota, files).await
 }
 
 /// Sign in to pota.app with `pota` (the settings being edited), to check them.
 #[tauri::command]
 pub async fn pota_test(pota: crate::pota_upload::PotaConfig) -> CmdResult<String> {
-    Ok(crate::pota_upload::test(&pota).await?)
+    crate::pota_upload::test(&pota).await
 }
 
 /// What became of the uploads to pota.app, newest first.
 #[tauri::command]
 pub async fn pota_jobs(state: State<'_, AppState>) -> CmdResult<Vec<crate::pota_upload::PotaJob>> {
     let pota = state.settings.guard().pota.clone();
-    Ok(crate::pota_upload::jobs(&pota).await?)
+    crate::pota_upload::jobs(&pota).await
 }
 
 fn in_range(t: DateTime<Utc>, from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>) -> bool {
