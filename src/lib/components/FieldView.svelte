@@ -2132,7 +2132,8 @@
   }
 
   /* A tablet (or a phone on its side, wide enough): the log and the side pane together, no tab bar. */
-  @media (min-width: 900px) {
+  /* A tablet, upright (an 800 dp wide one, a 10-inch) or on its side: the log and a pane side by side. */
+  @media (min-width: 760px) {
     .body {
       grid-template-columns: minmax(0, 1fr) minmax(320px, 40%);
     }
