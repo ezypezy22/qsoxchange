@@ -504,6 +504,19 @@
     }
   });
 
+  /** Each park's map, kept for the field as soon as the log's open (while there's internet), not only once the Map
+   * tab's been looked at: a park with no signal showed a blank map. Tiles already kept aren't fetched again. */
+  const mapsFor = $derived(pota ? mine.join(",") : "");
+  $effect(() => {
+    const refs = mapsFor ? mapsFor.split(",") : [];
+    if (!refs.length) return;
+    const t = setTimeout(async () => {
+      const infos = await api.parkLookup(refs).catch(() => []);
+      for (const p of infos) if (p?.latitude != null && p.longitude != null) await api.mapAt(p.latitude, p.longitude).catch(() => null);
+    }, 3000);
+    return () => clearTimeout(t);
+  });
+
   /** The weather where you are (or at the park, when the phone won't say where it is): now, and storms coming. */
   async function weather() {
     sayHere("Looking at the weather…");
