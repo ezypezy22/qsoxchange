@@ -3324,7 +3324,7 @@
 {/if}
 {#if spottedAlert}
   {@const s = spottedAlert}
-  <div class="spotted-alert" role="alert">
+  <div class="spotted-alert" class:up={fieldView} role="alert">
     <button
       class="sbody"
       onclick={() => {
@@ -3342,7 +3342,7 @@
 {/if}
 {#if neededAlert && !spottedAlert}
   {@const n = neededAlert}
-  <div class="spotted-alert" role="alert">
+  <div class="spotted-alert" class:up={fieldView} role="alert">
     <button
       class="sbody"
       onclick={() => {
@@ -3840,6 +3840,13 @@
     background: linear-gradient(180deg, #d63a1f, #a81c0a);
     color: #fff;
     box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+  }
+  /* On a phone, under the header: at the foot it covered the call box, just above the keyboard. */
+  .spotted-alert.up {
+    top: calc(env(safe-area-inset-top, 0px) + 96px);
+    bottom: auto;
+    right: 50%;
+    transform: translateX(50%);
   }
   .spotted-alert .sbody {
     all: unset;

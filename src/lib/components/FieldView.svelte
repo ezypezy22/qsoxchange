@@ -332,6 +332,60 @@
   }
 
   /** The screen kept on through an activation (as long as QSOXchange is in front): a choice kept on this device. */
+  /** QSOXchange's own number row, above the entry line while a call or park is typed: one tap for a digit or the
+   * slash with any keyboard (Gboard shows none in a text box unless its own taller number row is switched on). */
+  const NUMROW_KEY = "qsoxchange.field.numrow";
+  let numRow = $state(
+    (() => {
+      try {
+        return localStorage.getItem(NUMROW_KEY) !== "0";
+      } catch {
+        return true;
+      }
+    })(),
+  );
+  $effect(() => {
+    const on = numRow;
+    try {
+      localStorage.setItem(NUMROW_KEY, on ? "1" : "0");
+    } catch {
+      // Not kept: it's on again next time.
+    }
+  });
+  /** The box the number row types into: the call's or the park's, while it has the keyboard. */
+  let numFor = $state<HTMLInputElement | null>(null);
+  function numFocus(e: FocusEvent) {
+    numFor = e.currentTarget as HTMLInputElement;
+  }
+  function numBlur(e: FocusEvent) {
+    const el = e.currentTarget;
+    // A moment later: a tap on the row itself keeps the box focused (see numKey), and another box may have it now.
+    setTimeout(() => {
+      if (numFor === el && document.activeElement !== el) numFor = null;
+    }, 150);
+  }
+  /** Type `key` into the box where its cursor is, as the keyboard would (its input handler tidies it). */
+  function numKey(e: PointerEvent, key: string) {
+    e.preventDefault();
+    const el = numFor;
+    if (!el) return;
+    const from = el.selectionStart ?? el.value.length;
+    const to = el.selectionEnd ?? from;
+    el.setRangeText(key, from, to, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const NUM_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "/"];
+  /** The keyboard's up: the page is made shorter by its height (MainActivity), so the window is well under the
+   * screen's. A box can keep the focus with the keyboard put away (Back does that). */
+  let keyboardUp = $state(false);
+  onMount(() => {
+    const look = () => (keyboardUp = innerHeight < screen.height * 0.75);
+    look();
+    addEventListener("resize", look);
+    return () => removeEventListener("resize", look);
+  });
+  let typing = $derived(!!numFor && keyboardUp);
+
   const AWAKE_KEY = "qsoxchange.field.awake";
   let awake = $state(
     (() => {
@@ -980,6 +1034,13 @@
           {/if}
         </div>
 
+        {#if numRow && typing}
+          <div class="numrow" role="group" aria-label="Numbers">
+            {#each NUM_KEYS as k (k)}
+              <button type="button" tabindex="-1" onpointerdown={(e) => numKey(e, k)}>{k}</button>
+            {/each}
+          </div>
+        {/if}
         <div class="entry">
           <label class="callbox">
             <span>Their call</span>
@@ -988,6 +1049,8 @@
               class="mono call"
               value={call}
               oninput={tidyCall}
+              onfocus={numFocus}
+              onblur={numBlur}
               autocapitalize="characters"
               autocomplete="off"
               autocorrect="off"
@@ -1011,6 +1074,8 @@
                 class="mono"
                 value={theirRef}
                 oninput={tidyRef}
+                onfocus={numFocus}
+                onblur={numBlur}
                 autocapitalize="characters"
                 autocomplete="off"
                 spellcheck="false"
@@ -1140,6 +1205,10 @@
             />
           </div>
           <label class="awake">
+            <input type="checkbox" bind:checked={numRow} />
+            <span><b>Number row above the keyboard</b>{" "}<span class="muted">while typing a call or a park: 1 to 0 and /, one tap each, with any keyboard. Gboard's own number row (Gboard › Preferences › Number row) can then stay off, which keeps the keyboard shorter.</span></span>
+          </label>
+          <label class="awake">
             <input type="checkbox" bind:checked={awake} />
             <span><b>Keep the screen on</b>{" "}<span class="muted">while QSOXchange is in front: no unlocking between contacts. Off saves the battery.</span></span>
           </label>
@@ -1163,7 +1232,8 @@
     </section>
   </div>
 
-  <nav class="tabs" aria-label="Show">
+  <!-- Out of the way while a call or park is typed: the keyboard's up, and the room is the log's. -->
+  <nav class="tabs" class:typing aria-label="Show">
     <button class:on={tab === "log"} onclick={() => (tab = "log")}>Log</button>
     <button class:on={tab === "activation"} onclick={() => (tab = "activation")}>{activation ? "Activation" : "Info"}</button>
     <button class:on={tab === "spots"} onclick={() => (tab = "spots")}>Spots</button>
@@ -1827,6 +1897,30 @@
     display: flex;
     gap: 8px;
     align-items: flex-end;
+  }
+  nav.tabs.typing {
+    display: none;
+  }
+  .numrow {
+    display: grid;
+    grid-template-columns: repeat(11, 1fr);
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .numrow button {
+    min-height: 38px;
+    padding: 0;
+    font: inherit;
+    font-size: 1.05rem;
+    font-weight: 700;
+    border-radius: 6px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    touch-action: manipulation;
+  }
+  .numrow button:active {
+    background: var(--hover);
   }
   .entry .rst {
     flex: 0 0 3.6em;
