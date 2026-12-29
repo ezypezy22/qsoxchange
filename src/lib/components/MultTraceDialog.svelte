@@ -154,10 +154,10 @@
     opacity: 0.7;
   }
   .why {
-    color: var(--bad, #d33);
+    color: var(--bad);
   }
   .new {
-    color: var(--good, #3a3);
+    color: var(--ok);
   }
   .muted {
     color: var(--muted);
@@ -166,6 +166,6 @@
     font-size: 0.8rem;
   }
   .bad {
-    color: var(--bad, #d33);
+    color: var(--bad);
   }
 </style>
