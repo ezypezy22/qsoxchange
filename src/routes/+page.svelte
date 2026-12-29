@@ -2579,10 +2579,11 @@
   {/if}
 {/snippet}
 
-{#snippet scorePanel(strip: boolean)}
+{#snippet scorePanel(strip: boolean, beside = false)}
   {#if view}
         <ScorePanel
           {strip}
+          {beside}
           onparkspots={(on) => (strip ? (parkSpotsMiddle = on) : (parkSpotsSide = on))}
           middle={view.contest.general ? [] : middleTiles}
           onmiddle={moveTile}
@@ -2947,7 +2948,9 @@
                       keep(SHARE_KEY, null);
                     }}
                   ></div>
-                  <div class="pairtiles">{@render scorePanel(true)}</div>
+                  <div class="pairtiles" class:nocluster={!middleColumns.some((c) => c.includes("cluster"))} style:--cols={Math.max(1, middleColumns.filter((c) => !c.includes("cluster")).length)}>
+                    {@render scorePanel(true, true)}
+                  </div>
                 </div>
               {:else}
                 <div>
@@ -4196,15 +4199,40 @@
   .pairtiles > :global(aside) {
     height: 100%;
   }
-  /* Beside the log the panels have the height and less of the width: their columns wrap onto further rows (the DX
-     cluster's on one of its own when it needs the room), and the side scrolls up and down, not sideways. */
+  /* Beside the log: the DX cluster's column across the top, filling the height that's left, and the other columns
+     (Pace, Missing mults, the gauges…) in a row beneath it, each scrolling within when it's taller than the room. With
+     the cluster in the side panels instead, the columns take the whole height. */
   .pairtiles > :global(aside.strip) {
-    flex-wrap: wrap;
-    align-content: flex-start;
-    overflow-x: hidden;
-    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 8px;
+    overflow: hidden;
   }
   .pairtiles > :global(aside.strip > .col) {
+    grid-row: 2;
+    max-height: 42vh;
+    min-width: 0;
+  }
+  .pairtiles > :global(aside.strip > .col.wide) {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    max-height: none;
+    min-height: 0;
+  }
+  .pairtiles > :global(aside.strip > .col.wide > [data-tile="cluster"]) {
+    flex: 1;
+    min-height: 0;
+  }
+  .pairtiles > :global(aside.strip > .col.wide > [data-tile="cluster"] > section) {
+    height: 100%;
+    box-sizing: border-box;
+  }
+  .pairtiles.nocluster > :global(aside.strip) {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .pairtiles.nocluster > :global(aside.strip > .col) {
+    grid-row: 1;
     max-height: none;
   }
   .pairedge {
