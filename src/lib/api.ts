@@ -773,7 +773,7 @@ export interface ImportResult {
   view: LogView;
 }
 
-export type RigKind = "none" | "hamlib" | "rigctld" | "flrig" | "tci" | "flex" | "ic705" | "icom_usb";
+export type RigKind = "none" | "hamlib" | "rigctld" | "flrig" | "tci" | "flex" | "ic705" | "icom_usb" | "yaesu_usb";
 
 export interface FlexRadio {
   ip: string;
@@ -806,6 +806,8 @@ export interface RigConfig {
   usb_name?: string;
   icom_model?: string;
   civ_address?: number;
+  /** A Yaesu on USB: its model, for what's said of it. */
+  yaesu_model?: string;
 }
 
 /** A USB serial device plugged into the phone. */
