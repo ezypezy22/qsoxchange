@@ -1551,10 +1551,7 @@ export const api = {
     invoke<{ device_name: string; log_name: string; matches: [number, string][]; contacts: number }>("field_share_inspect", { path }),
   /** Take them into `into`, or the log for the same activation, or a new one. */
   fieldShareReceive: (path: string, into: number | null) =>
-    invoke<{ log_id: number; added: number; repeats: number; view: LogView | null }>("field_share_receive", { path, into }).then((r) => ({
-      ...r,
-      view: r.view ? fillView(r.view) : null,
-    })),
+    invoke<{ log_id: number; added: number; repeats: number; view: LogView | null }>("field_share_receive", { path, into }).then((r) => ({ ...r, view: r.view ? fillView(r.view) : null })),
   handoffInspect: (path: string) => invoke<HandoffPreview>("handoff_inspect", { path }),
   handoffReceive: (path: string, into: HandoffInto | null) =>
     invoke<HandoffResult>("handoff_receive", { path, into }).then((r) => ({ ...r, view: r.view ? fillView(r.view) : null })),
