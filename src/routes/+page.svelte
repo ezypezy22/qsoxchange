@@ -2697,6 +2697,7 @@
       onpark={joined ? undefined : moveTo}
       onmenu={(e) => toggleMenu("log", e)}
       onsettings={openSetup}
+      qrzEnabled={!!(settings?.qrz.enabled || settings?.qrz.hamqth)}
       onnew={() => ((quickStart = true), (quickHidden = false))}
       onsave={saveQso}
       clusterSpots={visibleSpots}

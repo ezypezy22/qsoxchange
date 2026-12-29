@@ -23,6 +23,7 @@
     type Qso,
     type QsoInput,
     type QsoRow,
+    type QrzInfo,
     type Spot,
   } from "$lib/api";
   import { bandOfKhz, parseFreqKhz } from "$lib/bands";
@@ -44,7 +45,7 @@
   import { parkRefs } from "$lib/exchange";
   import { isMobile } from "$lib/platform";
   import { onBack } from "$lib/backstack";
-  import { describeFieldCommands, FIELD_HELP, multipleCalls, parseFieldCommand, type FieldCommand } from "$lib/fieldcmd";
+  import { describeFieldCommands, FIELD_HELP, looksLikeCall, multipleCalls, parseFieldCommand, type FieldCommand } from "$lib/fieldcmd";
   import { isAusParks, isSiota, parkProgram } from "$lib/exchange";
 
   /** The log on a phone or tablet, out in the field: a big entry card (call, their park or summit, reports, band and
@@ -62,6 +63,7 @@
     onpark,
     onmenu,
     onsettings,
+    qrzEnabled = false,
     onnew,
     onsave,
     clusterSpots = [],
@@ -82,6 +84,8 @@
     /** The Log menu (new, open, export, share), opened under the button. */
     onmenu: (e: MouseEvent) => void;
     onsettings: () => void;
+    /** QRZ.com (or HamQTH) is set up: a call is looked up as it's typed, for the name and where. */
+    qrzEnabled?: boolean;
     /** Start another activation (the quick start). */
     onnew?: () => void;
     /** A contact changed (a NOTE added to it): as the edit window saves it. */
@@ -250,9 +254,11 @@
       rcvd_nr: "",
       rcvd_exch: theirRef.trim(),
       sent_exch: "",
-      rcvd_locator: check?.known_locator ?? "",
-      name: name.trim() || check?.known_name || "",
+      rcvd_locator: check?.known_locator || ownQrz?.grid || "",
+      name: name.trim() || check?.known_name || ownQrz?.name || "",
       qth: "",
+      // For WAS: QRZ.com's state for this call, as the desktop keeps it.
+      state: ownQrz?.state ?? "",
       comment: comment.trim(),
       power,
       operator,
@@ -611,6 +617,35 @@
     return () => clearTimeout(timer);
   });
   const shown = $derived(checkedFor === call.trim() ? check : null);
+
+  // QRZ.com (or HamQTH), as the desktop's entry line does: looked up soon after typing stops, for the name and where.
+  let qrz = $state<QrzInfo | null>(null);
+  let qrzFor = $state("");
+  let qrzError = $state("");
+  $effect(() => {
+    const c = call.trim().toUpperCase();
+    qrz = null;
+    qrzError = "";
+    if (!qrzEnabled || !looksLikeCall(c) || untrack(() => cmds)) return;
+    const timer = setTimeout(async () => {
+      try {
+        const info = await api.qrzLookup(c);
+        if (c !== untrack(() => call.trim().toUpperCase())) return;
+        qrz = info;
+        qrzFor = c;
+        if (!info) qrzError = "not on QRZ.com";
+      } catch (e) {
+        if (c === untrack(() => call.trim().toUpperCase())) qrzError = errorText(e);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  });
+  /** QRZ's answer for the call in the box now (not one typed before it). */
+  const ownQrz = $derived(qrz && qrzFor === call.trim().toUpperCase() ? qrz : null);
+  const qrzPlace = $derived(ownQrz ? [ownQrz.city, ownQrz.state].filter(Boolean).join(", ") : "");
+
+  /** A call that doesn't look like one (VK5IRJIBBERISH): asked about once, then logged as it is if Log's pressed again. */
+  let oddAsked = $state("");
   const country = $derived(shown?.dx?.country.country ?? shown?.place?.country ?? "");
 
   /** The last contacts logged here (one, or several typed at once), for a moment: Undo takes them out again. */
@@ -676,6 +711,11 @@
     }
     if (shown?.result.invalid) {
       error = shown.result.invalid;
+      return;
+    }
+    if (!looksLikeCall(c) && oddAsked !== c.toUpperCase()) {
+      oddAsked = c.toUpperCase();
+      error = `${c.toUpperCase()} doesn't look like a call. Check it, or press ⬆ again to log it as it is.`;
       return;
     }
     busy = true;
@@ -1025,7 +1065,10 @@
             {#if shown.result.dupe}<span class="bad">Dupe: worked on {band} {mode} already</span>
             {:else if shown.previous.length}<span class="warn">Worked {shown.previous.length}× before</span>{/if}
             {#if country}<span>{country}</span>{/if}
-            {#if shown.known_name}<b>{shown.known_name}</b>{/if}
+            {#if shown.known_name}<b>{shown.known_name}</b>{:else if ownQrz?.name}<b title="From QRZ.com">{ownQrz.name}</b>{/if}
+            {#if qrzPlace}<span title="From QRZ.com">{qrzPlace}</span>{/if}
+            {#if ownQrz?.grid}<span class="muted mono" title="Grid square, from QRZ.com">{ownQrz.grid}</span>{/if}
+            {#if qrzError && qrzEnabled}<span class="muted" title="The QRZ.com lookup">{qrzError}</span>{/if}
             {#if shown.call_note}<span class="callnote" title="Your note about this station">📝 {shown.call_note}</span>{/if}
             {#if shown.result.distance_km != null}<span class="muted">{Math.round(shown.result.distance_km)} km</span>{/if}
             {#if shown.result.warning}<span class="warn">{shown.result.warning}</span>{/if}
