@@ -545,6 +545,16 @@ export interface Place {
 }
 
 /** One kind of contest multiplier, on one band or mode where it counts so: the ones still to work. */
+/** One of the contest's multipliers, for one contact (Debug mults): what it gave, and whether new or first had by which
+ * contact (its ID). */
+export interface MultStep {
+  kind: string;
+  /** "per band", or "" for once in the contest. */
+  per: string;
+  value: string | null;
+  first: number | null;
+}
+
 export interface MissingMults {
   /** "CQ zones", "Countries", "Shires". */
   name: string;
@@ -1665,6 +1675,8 @@ export const api = {
   ausparksLoad: (path: string) => invoke<{ count: number; updated: string | null }>("ausparks_load", { path }),
   /** The open contest log's multipliers still to work. */
   contestMissing: () => invoke<MissingMults[]>("contest_missing"),
+  /** Debug mults: each contact's multipliers (by contact ID), as the score counts them. */
+  contestMultTrace: () => invoke<[number, MultStep[]][]>("contest_mult_trace"),
   /** The countries, CQ zones and band countries worked in the open log's valid contacts, from the calls where need be. */
   contestWorked: () => invoke<{ countries: number; zones: number; band_countries: number }>("contest_worked"),
   /** The open contest log's run so far, then the other logs of the same contest (other years), newest first. */

@@ -1296,6 +1296,17 @@ pub fn contest_missing(state: State<AppState>) -> CmdResult<Vec<contest::progres
     with_log(&state, |log| Ok(contest::progress::missing(&log.def, &log.setup, &log.qsos, &state.cty.guard())))
 }
 
+/// For Debug mults: each contact's multipliers (by contact ID), what each gave, and whether it was new or which contact
+/// had it first, as the score counts them.
+#[tauri::command(async)]
+pub fn contest_mult_trace(state: State<AppState>) -> CmdResult<Vec<(i64, Vec<contest::engine::MultStep>)>> {
+    with_log(&state, |log| {
+        let cty = state.cty.guard();
+        let eval = engine::evaluate(&log.def, &log.setup, &log.qsos, &cty);
+        Ok(engine::mult_trace(&log.def, &log.setup, &log.qsos, &cty, &eval.results))
+    })
+}
+
 /// The DXCC countries and CQ zones worked in the open log's valid contacts, whatever the contest counts: from
 /// each contact's own country and zone, or its call's in the country file. For the gauges.
 #[derive(Serialize)]

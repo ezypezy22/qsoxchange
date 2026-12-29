@@ -258,6 +258,7 @@ pub fn run() {
             commands::ausparks_load,
             commands::park_contacts_total,
             commands::contest_missing,
+            commands::contest_mult_trace,
             commands::contest_history,
             commands::contest_worked,
             commands::parks_checkable,
