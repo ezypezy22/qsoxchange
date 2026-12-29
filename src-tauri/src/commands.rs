@@ -3302,6 +3302,12 @@ pub fn save_to_downloads(app: AppHandle, path: String, name: String, mime: Strin
     Ok(crate::share::save_to_downloads(&app, &path, &name, &mime)?)
 }
 
+/// QSOXchange behind the other apps, as Home does: a phone's Back with nothing open to close.
+#[tauri::command]
+pub fn app_to_back(app: AppHandle) -> CmdResult<()> {
+    crate::device::to_back(&app)
+}
+
 /// A file written to share (by share_path), saved where the user chooses in the phone's Save as window: where it went,
 /// or None if they closed it without saving.
 #[tauri::command(async)]

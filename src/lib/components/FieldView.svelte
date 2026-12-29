@@ -43,6 +43,7 @@
   const ACCENTS: [string, number | null][] = [["Amber", null], ["Green", 140], ["Teal", 180], ["Blue", 215], ["Violet", 275], ["Red", 0]];
   import { parkRefs } from "$lib/exchange";
   import { isMobile } from "$lib/platform";
+  import { onBack } from "$lib/backstack";
   import { describeFieldCommands, FIELD_HELP, multipleCalls, parseFieldCommand, type FieldCommand } from "$lib/fieldcmd";
   import { isAusParks, isSiota, parkProgram } from "$lib/exchange";
 
@@ -731,6 +732,21 @@
   /** On a phone, one pane at a time; on a tablet, the log and the side pane (activation or spots) together. */
   let tab = $state<"log" | "activation" | "spots" | "map">("log");
   const side = $derived(tab === "spots" ? "spots" : tab === "map" ? "map" : "activation");
+  // Back from another tab (the map zoomed in, the spots) comes back to the log, rather than leaving the app.
+  $effect(() => {
+    if (tab === "log") return;
+    return onBack(() => (tab = "log"));
+  });
+  // And closes a sheet that's open: the field commands, a contact held, the band and mode picker.
+  $effect(() => {
+    if (help) return onBack(() => (help = false));
+  });
+  $effect(() => {
+    if (held) return onBack(() => (held = null));
+  });
+  $effect(() => {
+    if (picker) return onBack(() => (picker = false));
+  });
 
   /** The activation's place for the map: its first park or silo with a position, or its summit. */
   let place = $state<{ latitude: number; longitude: number; label: string } | null>(null);

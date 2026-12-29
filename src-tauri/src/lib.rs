@@ -241,6 +241,7 @@ pub fn run() {
             commands::share_files,
             commands::save_to_downloads,
             commands::save_as,
+            commands::app_to_back,
             commands::copy_in,
             commands::connection_log_note,
             commands::export_cabrillo,

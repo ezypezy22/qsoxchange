@@ -80,6 +80,7 @@
     fillView,
   } from "$lib/api";
   import { POTA_UPLOAD_ALLOWED } from "$lib/pota";
+  import { onBack } from "$lib/backstack";
   import RoleBanner from "$lib/components/RoleBanner.svelte";
   import EntryLine from "$lib/components/EntryLine.svelte";
   import BandSpectrum from "$lib/components/BandSpectrum.svelte";
@@ -193,6 +194,10 @@
   let spectrum: BandSpectrum | undefined = $state();
   /** The title bar's drop-downs: which is open, and where it hangs (under its button). */
   let menuOpen = $state<"log" | "view" | "more" | null>(null);
+  // A phone's Back closes the menu (not the app).
+  $effect(() => {
+    if (menuOpen) return onBack(() => (menuOpen = null));
+  });
   let menuAt = $state({ x: 0, y: 0 });
 
   // ---- The title bar in a narrow window: what doesn't fit goes into More ▾, rather than under the readouts. ----
