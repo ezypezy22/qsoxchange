@@ -3321,7 +3321,7 @@ pub fn save_as(app: AppHandle, path: String, name: String, mime: String) -> CmdR
     if PathBuf::from(&path).parent() != Some(dir.as_path()) {
         return Err("Only a file just written to share can be saved".into());
     }
-    Ok(crate::share::save_as(&app, &path, &name, &mime)?)
+    crate::share::save_as(&app, &path, &name, &mime)
 }
 
 /// A file chosen in a phone's open window, copied where it can be read: its path (as it is, on a computer).
