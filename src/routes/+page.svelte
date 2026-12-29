@@ -126,7 +126,7 @@
   import { spotAllowed } from "$lib/spotfilter";
   import { rowMax, rowMin, watch, within } from "$lib/tilemin";
   import { bandLock, multiSingle } from "$lib/bandrule";
-  import { checkForUpdate, restartNow, reviewUpdate, updates } from "$lib/updates.svelte";
+  import { checkForUpdate, checkPhoneUpdate, restartNow, reviewUpdate, updates } from "$lib/updates.svelte";
   import { fieldView, isMobile } from "$lib/platform";
   import { readable, saveOnPhone } from "$lib/phonefiles";
   import FieldView from "$lib/components/FieldView.svelte";
@@ -322,6 +322,13 @@
    * Install, Not now and Skip this version. Not in the middle of a contest: there it's only mentioned, beside the
    * Update button. */
   async function lookForUpdate() {
+    // A phone: no updater, so it's said, and About has the APK.
+    if (isMobile) {
+      const before = updates.phone?.version;
+      const found = await checkPhoneUpdate(true);
+      if (found && found !== before) say(`QSOXchange ${found} is out: ☰ › About has the APK`);
+      return;
+    }
     const before = updates.available?.version;
     const found = await checkForUpdate(true);
     if (!found || found.version === before) return;
@@ -3848,6 +3855,8 @@
     bottom: auto;
     right: 50%;
     transform: translateX(50%);
+    /* Under a window that's open (About, Settings: theirs is 10), not over what it shows. */
+    z-index: 5;
   }
   .spotted-alert .sbody {
     all: unset;
