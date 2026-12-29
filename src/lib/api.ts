@@ -1813,6 +1813,8 @@ export const api = {
   dxccEntities: () => invoke<DxccEntity[]>("dxcc_entities"),
   /** Save a PNG picture (its bytes) to a file. */
   savePng: (path: string, data: number[]) => invoke<void>("save_png", { path, data }),
+  /** Write a web page (the contest report) to a file the user chose, ending in .html. */
+  saveHtml: (path: string, text: string) => invoke<void>("save_html", { path, text }),
   /** NOAA's aurora forecast: [lon, lat, chance %] flat, and the time it's for. */
   aurora: () => invoke<{ points: number[]; forecast: string }>("aurora"),
   /** Save a recorded WebM video: its bytes go raw, the path in a header. */

@@ -4920,6 +4920,16 @@ pub fn save_png(path: String, data: Vec<u8>) -> CmdResult<()> {
     write_chosen(&path, &data)
 }
 
+/// Write a web page the window made (the contest report) to a file the user chose, ending in .html or .htm.
+#[tauri::command]
+pub fn save_html(path: String, text: String) -> CmdResult<()> {
+    let lower = path.to_ascii_lowercase();
+    if !(lower.ends_with(".html") || lower.ends_with(".htm")) {
+        return Err("Save the page as an .html file".into());
+    }
+    write_chosen(&path, text.as_bytes())
+}
+
 /// Write to a file the user chose in a save dialog: an absolute path, and not through a link or onto
 /// anything but an ordinary file, so a picture can't be made to overwrite something else.
 fn write_chosen(path: &str, data: &[u8]) -> CmdResult<()> {
