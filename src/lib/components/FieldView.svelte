@@ -429,6 +429,19 @@
       sayHere(shared);
     }
   }
+  /** A backup of the whole database to another app (Drive, email): a phone lost in the field takes its logs with it. */
+  async function sendBackup() {
+    sharing = true;
+    try {
+      shared = `Sent ${await api.backupShare()}: choose Drive (or email) to keep it off the phone.`;
+    } catch (e) {
+      shared = errorText(e);
+    } finally {
+      sharing = false;
+      sayHere(shared);
+    }
+  }
+
   /** Upload the POTA parks' files to pota.app (once POTA has approved it). */
   let uploading = $state(false);
   const potaParks = $derived(pota ? mine.filter((r) => parkProgram(r) === "POTA") : []);
@@ -1268,6 +1281,7 @@
                 <button onclick={uploadPota} disabled={uploading || sharing} title="Send {potaParks.join(' and ')}'s files to pota.app, signed in as set in Integrations">{uploading ? "Uploading…" : "Upload to POTA"}</button>
               {/if}
               <button onclick={share} disabled={sharing || uploading}>{sharing ? "Getting them ready…" : "Share log files"}</button>
+              <button class="second" onclick={sendBackup} disabled={sharing || uploading} title="A backup of the whole database to Drive, email or another phone, so it's not only on this phone">Send a backup…</button>
             </div>
           </div>
         {/if}
@@ -1627,6 +1641,11 @@
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 10px;
+  }
+  .share button.second {
+    background: var(--panel-2);
+    color: var(--fg);
+    border: 1px solid var(--border);
   }
   .share-buttons {
     display: flex;
