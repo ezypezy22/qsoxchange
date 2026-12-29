@@ -77,14 +77,14 @@ impl OpenLog {
 
     /// Another field logger's contact (#47) isn't this one's to change: it's said, and nothing's done.
     fn not_theirs(&self, ids: &[i64]) -> Result<(), String> {
-        match self.qsos.iter().filter(|q| ids.contains(&q.id)).find_map(|q| self.from_device(q).map(|d| (q.call.clone(), d))) {
+        match self.qsos.iter().filter(|q| ids.contains(&q.id)).find_map(|q| self.logged_on(q).map(|d| (q.call.clone(), d))) {
             Some((call, device)) => Err(format!("{call} was logged on {device}: change it there (here it's only counted)")),
             None => Ok(()),
         }
     }
 
     /// On a field logger: the other field logger that logged `q`, when it isn't this one (#47).
-    fn from_device(&self, q: &Qso) -> Option<String> {
+    fn logged_on(&self, q: &Qso) -> Option<String> {
         let (origin, names) = self.field.as_ref()?;
         if crate::field_share::own(origin, q) {
             return None;
@@ -852,7 +852,7 @@ fn rows<'a>(log: &'a OpenLog, cty: &Cty, results: &'a [QsoResult]) -> Vec<QsoRow
                 qtc: qtc_view(qso),
                 places: places(qso),
                 eqsl_ag: crate::eqsl::is_ag(qso),
-                from_device: log.from_device(qso),
+                from_device: log.logged_on(qso),
                 qso,
                 result,
                 country,
@@ -2142,7 +2142,7 @@ pub fn check_qso_inner(state: &AppState, input: QsoInput) -> CmdResult<CheckResu
             // A QTC sent to this station isn't an earlier contact with it.
             .filter(|(q, _)| !call.is_empty() && q.call == call && engine::qtc_series(q).is_none())
             .map(|(qso, result)| QsoRow {
-                from_device: log.from_device(qso),
+                from_device: log.logged_on(qso),
                 country: log.def.general.then(|| country_of(&cty, qso)).flatten(),
                 confirmed: confirmed(qso),
                 clublog_sent: clublog::was_sent(qso),
@@ -2326,7 +2326,7 @@ pub fn log_qso_inner(
             log.changed();
             return Ok(Logged::Row {
                 row: Box::new(QsoRow {
-                    from_device: log.from_device(&q),
+                    from_device: log.logged_on(&q),
                     confirmed: confirmed(&q),
                     clublog_sent: clublog::was_sent(&q),
                     qrz_sent: crate::qrz::was_sent(&q),
@@ -2457,7 +2457,7 @@ fn changed_rows(
         .filter(|q| Some(q.id) == edited || before.contains(&q.id) != after.contains(&q.id))
         .map(|q| {
             let mut row = general_row(cty, q, after.contains(&q.id));
-            row.from_device = log.from_device(q);
+            row.from_device = log.logged_on(q);
             row
         })
         .collect();
@@ -2489,7 +2489,7 @@ fn scored_changes(
         .zip(&eval.results)
         .filter(|(q, r)| Some(q.id) == edited || before.get(&q.id) != Some(*r))
         .map(|(q, r)| QsoRow {
-            from_device: log.from_device(q),
+            from_device: log.logged_on(q),
             confirmed: confirmed(q),
             clublog_sent: clublog::was_sent(q),
             qrz_sent: crate::qrz::was_sent(q),
