@@ -3674,7 +3674,7 @@
     <div class="sbody">
       <span class="you">{stormShown.kind === "strike" ? "LIGHTNING" : stormShown.kind === "storm" ? "STORM WATCH" : "WIND WATCH"}</span>
       <span>{stormShown.text}</span>
-      <span class="muted">{stormShown.kind === "strike" ? "Lightning data: Blitzortung.org and its contributors" : `From the forecast for ${storm.where}`}: Settings › Weather alerts</span>
+      <span class="muted">{stormShown.kind === "strike" ? "Lightning data: Blitzortung.org and its contributors (CC BY-SA 4.0)" : `From the forecast for ${storm.where}`}: Settings › Weather alerts</span>
     </div>
     <button class="sclose" onclick={() => (stormShown = null)} aria-label="Dismiss">✕</button>
   </div>

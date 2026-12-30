@@ -1243,7 +1243,7 @@
       in 15-minute steps, and warns before a thunderstorm (with hail, it says so) or a gust over your limit arrives: a
       notification, and a banner in the window. Each warning comes once, and again when it's half an hour away. It's
       Open-Meteo's forecast, not lightning detected near you, so take it as a heads-up, and disconnect the antenna when
-      storms are near.{LIGHTNING_ALLOWED ? " Lightning detected near you is looked at every 3 minutes, from Blitzortung.org's volunteer network: a warning when it's first within the distance, and again as it comes nearer." : ""} {isMobile ? "On a phone, allow notifications (Settings › DX cluster) for the warning to show with QSOXchange in the background." : ""}
+      storms are near.{LIGHTNING_ALLOWED ? " Lightning detected near you is looked at every 3 minutes, from Blitzortung.org's volunteer network (its data under CC BY-SA 4.0): a warning when it's first within the distance, and again as it comes nearer." : ""} {isMobile ? "On a phone, allow notifications (Settings › DX cluster) for the warning to show with QSOXchange in the background." : ""}
       Kept on this {isMobile ? "phone" : "computer"}.
     </p>
     {/if}

@@ -2,18 +2,22 @@
 //! minutes, how far and which way the nearest is, and whether they're getting closer. From Blitzortung.org, the
 //! volunteer lightning network.
 //!
-//! Switched off until Blitzortung has agreed to QSOXchange using its data, as its terms ask (a request has gone to
-//! it): until then nothing is asked of it, and the storm watch warns from the forecast alone. When it says yes, this
-//! is the one switch (with LIGHTNING_ALLOWED in src/lib/lightning.ts), and STRIKES_URL is the address it gives.
+//! Blitzortung's terms ask that apps don't fetch its data from its own servers, so QSOXchange asks its own relay
+//! (lightning-relay/, beside the chat server), which takes in Blitzortung's feed and keeps the last 15 minutes. The
+//! data is Blitzortung.org's and its contributors', under CC BY-SA 4.0, and is credited wherever it's shown.
 //!
-//! The strikes are read as a JSON list of `{"time", "lat", "lon"}`, the time in Unix seconds, milliseconds or
-//! nanoseconds (Blitzortung's own data uses nanoseconds); the endpoint and its exact shape are settled with Blitzortung.
+//! Switched off until Blitzortung has agreed to QSOXchange using its data, as its terms ask (a request has gone to
+//! it): until then nothing is asked, and the storm watch warns from the forecast alone. When it says yes, this is the
+//! one switch (with LIGHTNING_ALLOWED in src/lib/lightning.ts), and STRIKES_URL is the relay's address.
+//!
+//! The relay answers with a JSON list of `{"time", "lat", "lon"}`, the time in Unix seconds, milliseconds or
+//! nanoseconds.
 
 use serde::{Deserialize, Serialize};
 
 /// Off until Blitzortung has approved QSOXchange using its strike data.
 pub const STRIKES_ALLOWED: bool = false;
-/// Where the strikes near a position are read: given by Blitzortung once it agrees.
+/// Where the strikes near a position are read: QSOXchange's own relay (lightning-relay/), set once Blitzortung agrees.
 const STRIKES_URL: &str = "";
 
 /// The address asked, with `lat`, `lon` and `radius_km`. In a debug (test) build, `QSOXCHANGE_TEST_STRIKES` points
@@ -110,10 +114,10 @@ pub async fn near(lat: f64, lon: f64, radius_km: f64) -> Result<Option<Near>, St
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| crate::http::describe("Blitzortung", e))?
+        .map_err(|e| crate::http::describe("the lightning relay", e))?
         .text()
         .await
-        .map_err(|e| crate::http::describe("Blitzortung", e))?;
+        .map_err(|e| crate::http::describe("the lightning relay", e))?;
     let strikes: Vec<Strike> = serde_json::from_str(&text).map_err(|_| "The lightning data came in an unexpected shape".to_string())?;
     Ok(summarise(&strikes, lat, lon, radius_km.clamp(5.0, 100.0), chrono::Utc::now().timestamp_millis(), 15))
 }
