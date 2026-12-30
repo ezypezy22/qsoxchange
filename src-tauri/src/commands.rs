@@ -1177,6 +1177,7 @@ pub fn database_status(state: State<AppState>) -> CmdResult<DatabaseState> {
 // main thread: it stays responsive while a big log opens, imports or exports.
 #[tauri::command(async)]
 pub fn database_open(app: AppHandle, state: State<AppState>, path: Option<String>, create: bool) -> CmdResult<DatabaseState> {
+    let t = std::time::Instant::now();
     let path = path.map(PathBuf::from).unwrap_or_else(|| default_database_path(&state));
     let db = if create && !path.exists() { Database::create(&path)? } else { Database::open(&path)? };
     *state.log.guard() = None;
@@ -1187,7 +1188,10 @@ pub fn database_open(app: AppHandle, state: State<AppState>, path: Option<String
     // A field logger starting at home: bring its lists up to date from the main logger, in the background.
     let a = app.clone();
     tauri::async_runtime::spawn(async move { share_lists(&a).await });
-    database_state_of(&state)
+    let out = database_state_of(&state);
+    // How long, for the diagnostics (as the start-up's own marks are).
+    startup_mark(format!("database opened in {} ms", t.elapsed().as_millis()));
+    out
 }
 
 /// Back up the open database now, whether or not it has changed. Returns the backup's path.

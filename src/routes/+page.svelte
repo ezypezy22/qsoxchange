@@ -1302,7 +1302,10 @@
   /** Open a database (the default place if none; made first if `create`), then the chooser follows. */
   async function openDatabase(path: string | null, create: boolean) {
     try {
+      const t0 = performance.now();
       database = await api.databaseOpen(path, create);
+      const answered = Math.round(performance.now() - t0);
+      markShown((ms) => `database: answered in ${answered} ms, its logs shown ${ms} ms after`);
       view = null;
       say(create && !path ? "Your database is ready" : "Database opened");
       if (pendingImport) {
@@ -1336,7 +1339,11 @@
 
   async function openLogById(id: number) {
     try {
-      setView(await api.logOpen(id));
+      const t0 = performance.now();
+      const opened = await api.logOpen(id);
+      const fetched = Math.round(performance.now() - t0);
+      setView(opened);
+      markShown((ms) => `log of ${opened.qsos.length} contacts: fetched in ${fetched} ms, shown ${ms} ms after`);
       chooserDialog = false;
       quickStart = false;
       await refreshDatabase();
@@ -1563,15 +1570,25 @@
     }
   }
 
+  /** A timing for the diagnostics, as the start-up's own marks are: `text` given how long until what changed is on
+   * screen. Slowness reported can then be told apart: the database, the log, or the window drawing it. */
+  function markShown(text: (ms: number) => string) {
+    const from = performance.now();
+    void tick().then(() => requestAnimationFrame(() => setTimeout(() => api.startupMark(text(Math.round(performance.now() - from))))));
+  }
+
   /** The Open log button: choose from the database's logs, opening the database first if need be. */
   async function openLog() {
     if (!database?.path) {
       if (database?.last_path) return openDatabase(database.last_path, false);
       return pickDatabase();
     }
+    const t0 = performance.now();
     // Read afresh: a hand-off, or another window, may have added a log since.
     await refreshDatabase().catch(() => {});
+    const read = Math.round(performance.now() - t0);
     chooserDialog = true;
+    markShown((ms) => `Open log: the logs read in ${read} ms, shown ${ms} ms after`);
   }
 
   /** New log: it goes in the database, so that has to be open. */
