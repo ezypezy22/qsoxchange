@@ -3725,12 +3725,12 @@
       <span class="muted">{stormShown.kind === "strike" ? "Lightning data: Blitzortung.org and its contributors (CC BY-SA 4.0)" : `From the forecast for ${storm.where}`}: Settings › Weather alerts</span>
       <span class="sguard">
         {#if stormGuarding}
-          {#if protectCfg.genius.act !== "off" && protectCfg.plug.act !== "off" && !guard.antennas && !guard.power}
+          {#if (protectCfg.antennas_act !== "off" && protectCfg.switches.length > 0) && protectCfg.plug.act !== "off" && !guard.antennas && !guard.power}
             <button disabled={guard.busy} onclick={() => protectStation(protectCfg, { antennas: true, power: true })}
               ><ProtectIcon kind="antenna" /><ProtectIcon kind="power" /> Disconnect and power off</button
             >
           {/if}
-          {#if protectCfg.genius.act !== "off"}
+          {#if (protectCfg.antennas_act !== "off" && protectCfg.switches.length > 0)}
             <button disabled={guard.busy} onclick={() => (guard.antennas ? restoreStation : protectStation)(protectCfg, { antennas: true, power: false })}
               ><ProtectIcon kind="antenna" /> {guard.antennas ? "Reconnect antennas" : "Disconnect antennas"}</button
             >
@@ -3749,7 +3749,7 @@
       </span>
       {#if stormGuarding}
         {#if protectDue && !guard.busy}
-          {@const what = [protectCfg.genius.act === "auto" && !guard.antennas ? "antennas disconnect" : "", protectCfg.plug.act === "auto" && !guard.power ? "power goes off" : ""].filter(Boolean).join(", ")}
+          {@const what = [protectCfg.antennas_act === "auto" && !guard.antennas ? "antennas disconnect" : "", protectCfg.plug.act === "auto" && !guard.power ? "power goes off" : ""].filter(Boolean).join(", ")}
           <span>{what.charAt(0).toUpperCase() + what.slice(1)} by itself at {new Date(protectDue).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ({protectCfg.within_minutes} min before)</span>
         {/if}
         {#if guard.busy}<span class="muted">Working…</span>{:else if guard.said}<span class:sbad={guard.bad}>{guard.said}</span>{/if}

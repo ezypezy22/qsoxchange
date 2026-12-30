@@ -138,11 +138,20 @@
           eqsl: { ...($state.snapshot(eqsl) as EqslConfig), username: eqsl.username.trim().toUpperCase(), qth_nickname: eqsl.qth_nickname.trim() },
           pnp: { user_id: pnp.user_id.trim().toUpperCase(), api_key: pnp.api_key.trim() },
           pota: { username: pota.username.trim(), password: pota.password },
-          protect: {
-            plug: { ...protect.plug, addresses: protect.plug.addresses.trim(), username: protect.plug.username.trim() },
-            genius: { ...protect.genius, address: protect.genius.address.trim(), antenna: Math.max(0, Math.round(Number(protect.genius.antenna)) || 0), storm_port: Math.min(4, Math.max(0, Math.round(Number(protect.genius.storm_port)) || 0)) },
-            within_minutes: protectOf($state.snapshot(protect) as ProtectConfig).within_minutes,
-          },
+          protect: ((p) => ({
+            ...p,
+            plug: { ...p.plug, addresses: p.plug.addresses.trim(), username: p.plug.username.trim() },
+            // Switches with no address are left out.
+            switches: p.switches
+              .filter((s) => s.address.trim())
+              .map((s) => ({
+                ...s,
+                name: s.name.trim(),
+                address: s.address.trim(),
+                antenna: Math.max(0, Math.round(Number(s.antenna)) || 0),
+                storm_port: Math.min(4, Math.max(0, Math.round(Number(s.storm_port)) || 0)),
+              })),
+          }))(protectOf($state.snapshot(protect) as ProtectConfig)),
         }
       : null;
     onsave(setup, lookups, logName.trim() || (setup ? suggestedName(setup) : ""));

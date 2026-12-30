@@ -55,6 +55,8 @@ pub enum SwitchKind {
 pub struct GeniusConfig {
     pub act: Act,
     pub kind: SwitchKind,
+    /// What it's called here ("Shack 8x2"): blank for its kind.
+    pub name: String,
     /// Its address on the network (the Antenna Genius's port 9007, or the UltimaRF's 5005, unless another is given).
     pub address: String,
     /// The radio ports disconnected: A and B.
@@ -68,7 +70,7 @@ pub struct GeniusConfig {
 
 impl Default for GeniusConfig {
     fn default() -> Self {
-        GeniusConfig { act: Act::Off, kind: SwitchKind::Genius, address: String::new(), port_a: true, port_b: true, antenna: 0, storm_port: 0 }
+        GeniusConfig { act: Act::Off, kind: SwitchKind::Genius, name: String::new(), address: String::new(), port_a: true, port_b: true, antenna: 0, storm_port: 0 }
     }
 }
 
@@ -83,13 +85,24 @@ impl GeniusConfig {
 #[serde(default)]
 pub struct ProtectConfig {
     pub plug: PlugConfig,
+    /// The one antenna switch there was before there could be several: moved into `switches` by the app.
     pub genius: GeniusConfig,
+    /// The antenna switches, each disconnected in a storm.
+    pub switches: Vec<GeniusConfig>,
+    /// What's done with them when a storm comes.
+    pub antennas_act: Act,
     /// Done by itself when a thunderstorm is due within this many minutes (or lightning is seen).
     pub within_minutes: u32,
 }
 
 impl Default for ProtectConfig {
     fn default() -> Self {
-        ProtectConfig { plug: PlugConfig::default(), genius: GeniusConfig::default(), within_minutes: 30 }
+        ProtectConfig {
+            plug: PlugConfig::default(),
+            genius: GeniusConfig::default(),
+            switches: Vec::new(),
+            antennas_act: Act::Off,
+            within_minutes: 30,
+        }
     }
 }

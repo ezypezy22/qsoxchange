@@ -22,6 +22,9 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
     transmitting or faulted. A switch is only reported done once the controller shows it finished; one that isn't
     seen to finish is reported as unconfirmed. Reconnect puts back the port it was on, and automatic selection if
     it had it. Read status shows its port, band, SWR and any fault.
+  - **Antenna switches and power switches are lists:** add as many as the station has (Antenna Genius and
+    UltimaRF, each with its own name and address; Tapo plugs, a row each, on the one Tapo account). In a storm
+    each is done in turn, and the warning says what became of each.
   - **The power:** TP-Link Tapo plugs (the P100 and its kin) are switched off, signing in with your Tapo account.
   - **When:** for each, Don't, Ask me (buttons on the storm warning: Disconnect antennas, Power off, or both), or
     Do it by itself, when a thunderstorm is due within the minutes set (30 unless changed; or lightning is seen,

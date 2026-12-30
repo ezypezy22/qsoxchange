@@ -65,7 +65,7 @@
   import { LIGHTNING_ALLOWED } from "$lib/lightning";
   import { guard, protectStation, restoreStation } from "$lib/protect.svelte";
   import ProtectIcon from "./ProtectIcon.svelte";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { ping } from "$lib/ping";
   import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
   import { open, save as saveDialog, ask } from "@tauri-apps/plugin-dialog";
@@ -134,20 +134,28 @@
     ["ask", "Ask me (a button on the warning)"],
     ["auto", "Do it by itself when the storm is close"],
   ];
-  /** The Antenna Genius's antennas, once read: their names for the list of where to switch to. */
-  let geniusAntennas = $state<{ id: number; name: string }[]>([]);
-  let geniusSaid = $state<{ text: string; bad: boolean } | null>(null);
+  /** Each Antenna Genius's antennas, once read (by its place in the list): their names for where to switch to. */
+  let switchAntennas = $state<Record<number, { id: number; name: string }[]>>({});
+  /** What each switch last said (by its place in the list). */
+  let switchSaid = $state<Record<number, { text: string; bad: boolean }>>({});
   let plugSaid = $state<{ text: string; bad: boolean } | null>(null);
   let protectBusy = $state("");
   const protectNow = () => $state.snapshot(protect) as ProtectConfig;
   const radio = (port: number) => (port === 2 ? "B" : "A");
-  const antennaName = (id: number) => geniusAntennas.find((a) => a.id === id)?.name ?? `antenna ${id}`;
-  const ultima = $derived(protect.genius.kind === "ultima");
-  async function geniusRead() {
-    protectBusy = "genius-read";
-    if (ultima) {
-      try {
-        const u = await api.protectUltimaRead(protectNow().genius);
+  function addSwitch() {
+    protect.switches.push({ ...PROTECT_DEFAULTS.genius });
+  }
+  function removeSwitch(i: number) {
+    protect.switches.splice(i, 1);
+    switchSaid = {};
+    switchAntennas = {};
+  }
+  async function switchRead(i: number) {
+    const sw = protectNow().switches[i];
+    protectBusy = `${i}-read`;
+    try {
+      if (sw.kind === "ultima") {
+        const u = await api.protectUltimaRead(sw);
         const parts = [
           `port ${u.port || "changing"}${u.auto ? " (automatic)" : ""}`,
           u.band && `band ${u.band}`,
@@ -155,32 +163,37 @@
           u.swr != null && `SWR ${u.swr.toFixed(2)}`,
           (u.ptt || u.rf) && "transmitting",
         ].filter(Boolean);
-        geniusSaid = { text: `UltimaRF: ${parts.join(", ")}${u.fault ? ": a fault is active, clear it on the controller" : ""}`, bad: u.fault };
-      } catch (e) {
-        geniusSaid = { text: errorText(e), bad: true };
+        switchSaid[i] = { text: `UltimaRF: ${parts.join(", ")}${u.fault ? ": a fault is active, clear it on the controller" : ""}`, bad: u.fault };
+      } else {
+        const r = await api.protectGeniusRead(sw);
+        switchAntennas[i] = r.antennas;
+        const name = (id: number) => r.antennas.find((a) => a.id === id)?.name ?? `antenna ${id}`;
+        const ports = r.ports.map(
+          (p) => `radio ${radio(p.port)} on ${p.rxant ? name(p.rxant) : "no antenna"}${p.auto ? " (following the band)" : ""}${p.tx ? ", transmitting" : ""}`,
+        );
+        switchSaid[i] = { text: `Antenna Genius ${r.version}: ${ports.join("; ")}`, bad: false };
       }
-      protectBusy = "";
-      return;
-    }
-    try {
-      const r = await api.protectGeniusRead(protectNow().genius);
-      geniusAntennas = r.antennas;
-      const ports = r.ports.map(
-        (p) => `radio ${radio(p.port)} on ${p.rxant ? antennaName(p.rxant) : "no antenna"}${p.auto ? " (following the band)" : ""}${p.tx ? ", transmitting" : ""}`,
-      );
-      geniusSaid = { text: `Antenna Genius ${r.version}: ${ports.join("; ")}`, bad: false };
     } catch (e) {
-      geniusSaid = { text: errorText(e), bad: true };
+      switchSaid[i] = { text: errorText(e), bad: true };
     }
     protectBusy = "";
   }
-  async function geniusSwitch(disconnect: boolean) {
-    protectBusy = disconnect ? "genius-off" : "genius-on";
-    const which = { antennas: true, power: false };
-    await (disconnect ? protectStation : restoreStation)(protectNow(), which);
-    geniusSaid = { text: guard.said, bad: guard.bad };
+  /** One switch disconnected or put back, from its own buttons. */
+  async function switchOne(i: number, disconnect: boolean) {
+    protectBusy = `${i}-${disconnect ? "off" : "on"}`;
+    try {
+      switchSaid[i] = { text: await api.protectGeniusSwitch(protectNow().switches[i], disconnect), bad: false };
+    } catch (e) {
+      switchSaid[i] = { text: errorText(e), bad: true };
+    }
     protectBusy = "";
   }
+  /** The plugs, a row each: kept as the addresses separated by commas. */
+  let plugRows = $state<string[]>(untrack(() => {
+    const list = protect.plug.addresses.split(/[\s,;]+/).filter(Boolean);
+    return list.length ? list : [""];
+  }));
+  const plugsChanged = () => (protect.plug.addresses = plugRows.map((a) => a.trim()).filter(Boolean).join(", "));
   async function plugRead() {
     protectBusy = "plug-read";
     try {
@@ -1339,64 +1352,79 @@
       </label>
       <span class="hint within">minutes of a thunderstorm{LIGHTNING_ALLOWED ? ", or lightning seen" : ""}: when <b>Do it by itself</b> acts</span>
     </div>
-    <h4><ProtectIcon kind="antenna" size={13} /> Antennas</h4>
+    <h4><ProtectIcon kind="antenna" size={13} /> Antenna switches</h4>
     <div class="row">
       <label>
         When a storm comes
-        <select bind:value={protect.genius.act}>
+        <select bind:value={protect.antennas_act}>
           {#each ACTS as [id, label] (id)}<option value={id}>{label}</option>{/each}
         </select>
       </label>
-      <label>
-        Antenna switch
-        <select bind:value={protect.genius.kind} onchange={() => (geniusSaid = null)}>
-          <option value="genius">4O3A Antenna Genius</option>
-          <option value="ultima">UltimaRF</option>
-        </select>
-      </label>
-      <label title={ultima ? "The UltimaRF's address on your network (port 5005 unless another is given)" : "The Antenna Genius's address on your network (its API's port, 9007, unless another is given)"}>
-        Address
-        <input class="mono" bind:value={protect.genius.address} placeholder="192.168.1.40" autocomplete="off" spellcheck="false" />
-      </label>
+      <span class="hint within">Every switch below is disconnected, one after another.</span>
     </div>
-    {#if ultima}
-      <div class="row">
-        <label title="The UltimaRF can't leave all four ports disconnected: in a storm it switches to this one">
-          Storm port
-          <select bind:value={protect.genius.storm_port}>
-            <option value={0}>Choose one…</option>
-            {#each [1, 2, 3, 4] as n (n)}<option value={n}>Port {n}</option>{/each}
-          </select>
-        </label>
+    {#each protect.switches as sw, i (i)}
+      <div class="switch">
+        <div class="row">
+          <label>
+            Switch
+            <select bind:value={sw.kind} onchange={() => delete switchSaid[i]}>
+              <option value="genius">4O3A Antenna Genius</option>
+              <option value="ultima">UltimaRF</option>
+            </select>
+          </label>
+          <label title="What it's called in what QSOXchange says: blank for its kind">
+            Name
+            <input bind:value={sw.name} placeholder={sw.kind === "ultima" ? "UltimaRF" : "Antenna Genius"} autocomplete="off" />
+          </label>
+          <label title={sw.kind === "ultima" ? "The UltimaRF's address on your network (port 5005 unless another is given)" : "The Antenna Genius's address on your network (its API's port, 9007, unless another is given)"}>
+            Address
+            <input class="mono" bind:value={sw.address} placeholder="192.168.1.40" autocomplete="off" spellcheck="false" />
+          </label>
+          <button class="remove" onclick={() => removeSwitch(i)} title="Remove this switch">Remove</button>
+        </div>
+        {#if sw.kind === "ultima"}
+          <div class="row">
+            <label title="The UltimaRF can't leave all four ports disconnected: in a storm it switches to this one">
+              Storm port
+              <select bind:value={sw.storm_port}>
+                <option value={0}>Choose one…</option>
+                {#each [1, 2, 3, 4] as n (n)}<option value={n}>Port {n}</option>{/each}
+              </select>
+            </label>
+          </div>
+          <p class="hint">
+            The UltimaRF can't leave all four antenna ports disconnected, so in a storm it switches to the storm port.
+            Put a dummy load on it, or leave it empty and <b>don't transmit</b> while it's selected: an empty port is no
+            load. Reconnect puts it back on the port it was on, with automatic selection if it had it. It takes one
+            connection at a time, so close UltimaRF's Windows app if QSOXchange can't reach it.
+          </p>
+        {:else}
+          <div class="row">
+            <label class="check"><input type="checkbox" bind:checked={sw.port_a} /> Radio A</label>
+            <label class="check"><input type="checkbox" bind:checked={sw.port_b} /> Radio B</label>
+            <label title="Where the radios are switched: no antenna at all, or a spare antenna port with nothing on it">
+              Switch them to
+              <select bind:value={sw.antenna}>
+                <option value={0}>No antenna (all disconnected)</option>
+                {#each switchAntennas[i]?.length ? switchAntennas[i] : Array.from({ length: 8 }, (_, n) => ({ id: n + 1, name: "" })) as a (a.id)}
+                  <option value={a.id}>Port {a.id}{a.name ? `: ${a.name}` : ""} (a spare, with nothing on it)</option>
+                {/each}
+              </select>
+            </label>
+          </div>
+        {/if}
+        <div class="row">
+          <button onclick={() => switchRead(i)} disabled={protectBusy !== "" || !sw.address.trim()}
+            >{protectBusy === `${i}-read` ? "Reading…" : sw.kind === "ultima" ? "Read status" : "Read antennas"}</button
+          >
+          <button onclick={() => switchOne(i, true)} disabled={protectBusy !== "" || !sw.address.trim()}>{protectBusy === `${i}-off` ? "Disconnecting…" : "Disconnect now"}</button>
+          <button onclick={() => switchOne(i, false)} disabled={protectBusy !== "" || !sw.address.trim()}>{protectBusy === `${i}-on` ? "Reconnecting…" : "Reconnect"}</button>
+        </div>
+        {#if switchSaid[i]}<p class="status" class:bad={switchSaid[i].bad} class:ok={!switchSaid[i].bad}>{switchSaid[i].text}</p>{/if}
       </div>
-      <p class="hint">
-        The UltimaRF can't leave all four antenna ports disconnected, so in a storm it switches to the storm port.
-        Put a dummy load on it, or leave it empty and <b>don't transmit</b> while it's selected: an empty port is no
-        load. Reconnect puts it back on the port it was on, with automatic selection if it had it. It takes one
-        connection at a time, so close UltimaRF's Windows app if QSOXchange can't reach it.
-      </p>
-    {:else}
-      <div class="row">
-        <label class="check"><input type="checkbox" bind:checked={protect.genius.port_a} /> Radio A</label>
-        <label class="check"><input type="checkbox" bind:checked={protect.genius.port_b} /> Radio B</label>
-        <label title="Where the radios are switched: no antenna at all, or a spare antenna port with nothing on it">
-          Switch them to
-          <select bind:value={protect.genius.antenna}>
-            <option value={0}>No antenna (all disconnected)</option>
-            {#each geniusAntennas.length ? geniusAntennas : Array.from({ length: 8 }, (_, i) => ({ id: i + 1, name: "" })) as a (a.id)}
-              <option value={a.id}>Port {a.id}{a.name ? `: ${a.name}` : ""} (a spare, with nothing on it)</option>
-            {/each}
-          </select>
-        </label>
-      </div>
-    {/if}
-    <div class="row">
-      <button onclick={geniusRead} disabled={protectBusy !== "" || !protect.genius.address.trim()}>{protectBusy === "genius-read" ? "Reading…" : ultima ? "Read status" : "Read antennas"}</button>
-      <button onclick={() => geniusSwitch(true)} disabled={protectBusy !== "" || !protect.genius.address.trim()}>{protectBusy === "genius-off" ? "Disconnecting…" : "Disconnect now"}</button>
-      <button onclick={() => geniusSwitch(false)} disabled={protectBusy !== "" || !protect.genius.address.trim()}>{protectBusy === "genius-on" ? "Reconnecting…" : "Reconnect"}</button>
-    </div>
-    {#if geniusSaid}<p class="status" class:bad={geniusSaid.bad} class:ok={!geniusSaid.bad}>{geniusSaid.text}</p>{/if}
-    <h4><ProtectIcon kind="power" size={13} /> Power: TP-Link Tapo plug (P100)</h4>
+    {/each}
+    <div class="row"><button onclick={addSwitch}>Add an antenna switch</button></div>
+    <h4><ProtectIcon kind="power" size={13} /> Power switches: TP-Link Tapo plugs (P100)</h4>
     <div class="row">
       <label>
         When a storm comes
@@ -1404,11 +1432,20 @@
           {#each ACTS as [id, label] (id)}<option value={id}>{label}</option>{/each}
         </select>
       </label>
-      <label title="Each plug's address on your network; more than one, separated by commas">
-        Plug addresses
-        <input class="mono" bind:value={protect.plug.addresses} placeholder="192.168.1.50" autocomplete="off" spellcheck="false" />
-      </label>
+      <span class="hint within">Every plug below is switched off, and on again, together.</span>
     </div>
+    {#each plugRows as _, i (i)}
+      <div class="row">
+        <label title="The plug's address on your network">
+          Plug {i + 1} address
+          <input class="mono" bind:value={plugRows[i]} oninput={plugsChanged} placeholder="192.168.1.50" autocomplete="off" spellcheck="false" />
+        </label>
+        {#if plugRows.length > 1}
+          <button class="remove" onclick={() => { plugRows.splice(i, 1); plugsChanged(); }} title="Remove this plug">Remove</button>
+        {/if}
+      </div>
+    {/each}
+    <div class="row"><button onclick={() => plugRows.push("")}>Add a plug</button></div>
     <div class="row">
       <label title="The email you sign in to the Tapo app with">
         Tapo email
@@ -1911,6 +1948,14 @@
   }
   .row label.grow {
     flex: 1;
+  }
+  .switch {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
   }
   .hint.within {
     flex: 1;

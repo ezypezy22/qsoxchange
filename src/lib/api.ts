@@ -869,6 +869,8 @@ export interface GeniusConfig {
   act: ProtectAct;
   /** Which switch: a 4O3A Antenna Genius, or an UltimaRF. */
   kind: "genius" | "ultima";
+  /** What it's called here: blank for its kind. */
+  name: string;
   address: string;
   port_a: boolean;
   port_b: boolean;
@@ -878,13 +880,20 @@ export interface GeniusConfig {
 }
 export interface ProtectConfig {
   plug: PlugConfig;
+  /** The one antenna switch there was before there could be several: moved into `switches`. */
   genius: GeniusConfig;
+  /** The antenna switches, each disconnected in a storm. */
+  switches: GeniusConfig[];
+  /** What's done with them when a storm comes. */
+  antennas_act: ProtectAct;
   /** Done by itself when a thunderstorm is due within this many minutes (or lightning is seen). */
   within_minutes: number;
 }
 export const PROTECT_DEFAULTS: ProtectConfig = {
   plug: { act: "off", addresses: "", username: "", password: "" },
-  genius: { act: "off", kind: "genius", address: "", port_a: true, port_b: true, antenna: 0, storm_port: 0 },
+  genius: { act: "off", kind: "genius", name: "", address: "", port_a: true, port_b: true, antenna: 0, storm_port: 0 },
+  switches: [],
+  antennas_act: "off",
   within_minutes: 30,
 };
 /** What an Antenna Genius says: its firmware, antennas, and radio ports (1 is A, 2 is B). */

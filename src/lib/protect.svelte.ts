@@ -4,7 +4,7 @@
 // Antennas first, as the switch may be on the power that's switched off; back on in the other order. Nothing is put
 // back by itself.
 
-import { api, PROTECT_DEFAULTS, type ProtectConfig } from "$lib/api";
+import { api, PROTECT_DEFAULTS, type GeniusConfig, type ProtectConfig } from "$lib/api";
 import type { StormAlert } from "$lib/stormwatch.svelte";
 
 /** What's been done since QSOXchange started, and what was last said about it. */
@@ -18,11 +18,45 @@ export const guard = $state<{ antennas: boolean; power: boolean; busy: boolean; 
   held: false,
 });
 
-export const protectOf = (p: ProtectConfig | undefined): ProtectConfig => ({
-  plug: { ...PROTECT_DEFAULTS.plug, ...p?.plug },
-  genius: { ...PROTECT_DEFAULTS.genius, ...p?.genius },
-  within_minutes: Math.min(180, Math.max(1, Math.round(Number(p?.within_minutes)) || PROTECT_DEFAULTS.within_minutes)),
-});
+/** The settings with anything missing filled in, and the one antenna switch there used to be moved into the list. */
+export function protectOf(p: ProtectConfig | undefined): ProtectConfig {
+  const old = { ...PROTECT_DEFAULTS.genius, ...p?.genius };
+  const moved = !p?.switches?.length && !!old.address.trim();
+  return {
+    plug: { ...PROTECT_DEFAULTS.plug, ...p?.plug },
+    genius: { ...PROTECT_DEFAULTS.genius },
+    switches: (moved ? [old] : (p?.switches ?? [])).map((s) => ({ ...PROTECT_DEFAULTS.genius, ...s })),
+    antennas_act: moved && (!p?.antennas_act || p.antennas_act === "off") ? old.act : (p?.antennas_act ?? "off"),
+    within_minutes: Math.min(180, Math.max(1, Math.round(Number(p?.within_minutes)) || PROTECT_DEFAULTS.within_minutes)),
+  };
+}
+
+/** A switch's name for what's said: its own, or its kind (with its address when there are two of a kind). */
+export function switchName(s: GeniusConfig, all: GeniusConfig[]): string {
+  if (s.name.trim()) return s.name.trim();
+  const kind = s.kind === "ultima" ? "UltimaRF" : "Antenna Genius";
+  return all.filter((o) => !o.name.trim() && o.kind === s.kind).length > 1 ? `${kind} ${s.address.trim()}` : kind;
+}
+
+/** Every antenna switch disconnected (`disconnect`) or put back: each tried, even when one fails; what became of
+ * each, said. Whether any did it. */
+async function eachSwitch(p: ProtectConfig, disconnect: boolean): Promise<{ said: string; any: boolean; bad: boolean }> {
+  const said: string[] = [];
+  let any = false;
+  let bad = false;
+  const list = p.switches.filter((s) => s.address.trim());
+  if (!list.length) return { said: "Add an antenna switch in Settings › Weather alerts first", any, bad: true };
+  for (const s of list) {
+    try {
+      said.push(`${switchName(s, list)}: ${await api.protectGeniusSwitch(s, disconnect)}`);
+      any = true;
+    } catch (e) {
+      said.push(`${switchName(s, list)}: ${String(e)}`);
+      bad = true;
+    }
+  }
+  return { said: said.join(" · "), any, bad };
+}
 
 /** A warning to protect the station for: a thunderstorm, or lightning (not wind). */
 export const isStorm = (a: StormAlert) => a.kind === "storm" || a.kind === "strike";
@@ -31,7 +65,7 @@ export const isClose = (a: StormAlert, minutes: number, now = Date.now()) => a.k
 
 /** Whether anything is set to be done by itself and isn't done yet. */
 const pending = (p: ProtectConfig) => ({
-  antennas: !guard.held && p.genius.act === "auto" && !guard.antennas,
+  antennas: !guard.held && p.antennas_act === "auto" && p.switches.length > 0 && !guard.antennas,
   power: !guard.held && p.plug.act === "auto" && !guard.power,
 });
 
@@ -45,7 +79,7 @@ export function protectAt(p: ProtectConfig, alerts: StormAlert[], now = Date.now
 }
 
 /** Whether either is set to be done at all. */
-export const protects = (p: ProtectConfig) => p.genius.act !== "off" || p.plug.act !== "off";
+export const protects = (p: ProtectConfig) => (p.antennas_act !== "off" && p.switches.length > 0) || p.plug.act !== "off";
 
 async function run(steps: (() => Promise<string>)[]): Promise<string> {
   guard.busy = true;
@@ -70,9 +104,10 @@ export function protectStation(p: ProtectConfig, which: { antennas: boolean; pow
   const steps: (() => Promise<string>)[] = [];
   if (which.antennas)
     steps.push(async () => {
-      const r = await api.protectGeniusSwitch(p.genius, true);
-      guard.antennas = true;
-      return r;
+      const r = await eachSwitch(p, true);
+      if (r.any) guard.antennas = true;
+      if (r.bad) throw r.said;
+      return r.said;
     });
   if (which.power)
     steps.push(async () => {
@@ -96,9 +131,10 @@ export function restoreStation(p: ProtectConfig, which: { antennas: boolean; pow
     });
   if (which.antennas)
     steps.push(async () => {
-      const r = await api.protectGeniusSwitch(p.genius, false);
-      guard.antennas = false;
-      return r;
+      const r = await eachSwitch(p, false);
+      if (r.any) guard.antennas = false;
+      if (r.bad) throw r.said;
+      return r.said;
     });
   return run(steps);
 }
