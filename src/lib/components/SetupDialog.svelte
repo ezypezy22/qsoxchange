@@ -19,6 +19,8 @@
   /** Not on a phone or tablet: a rotator, an antenna switch and WSJT-X are a computer's, and so is LoTW (below), whose
    * uploads go through TQSL, which Android can't run: they go from the computer the activation's ADIF goes back to. */
   const NOT_MOBILE: SettingsTab[] = ["rotator", "antenna", "wsjtx"];
+  import { protectOf } from "$lib/protect.svelte";
+  import type { ProtectConfig } from "$lib/api";
   import type { BackupConfig, ChatConfig, ClubLogConfig, ClusterConfig, ContestDef, EqslConfig, LogSetup, LogView, LotwConfig, QrzConfig, Settings, WsjtxConfig } from "$lib/api";
 
   /** App-wide settings on the Lookups tab. */
@@ -33,6 +35,7 @@
     eqsl: EqslConfig;
     pnp: Settings["pnp"];
     pota: Settings["pota"];
+    protect: ProtectConfig;
   };
 
   let {
@@ -106,6 +109,7 @@
   let eqsl = $state(untrack(() => $state.snapshot(settings.eqsl)) as EqslConfig);
   let pnp = $state(untrack(() => $state.snapshot(settings.pnp ?? { user_id: "", api_key: "" })) as Settings["pnp"]);
   let pota = $state(untrack(() => $state.snapshot(settings.pota ?? { username: "", password: "" })) as Settings["pota"]);
+  let protect = $state(untrack(() => protectOf($state.snapshot(settings.protect) as ProtectConfig | undefined)));
 
   function save() {
     let setup: LogSetup | null = null;
@@ -134,6 +138,11 @@
           eqsl: { ...($state.snapshot(eqsl) as EqslConfig), username: eqsl.username.trim().toUpperCase(), qth_nickname: eqsl.qth_nickname.trim() },
           pnp: { user_id: pnp.user_id.trim().toUpperCase(), api_key: pnp.api_key.trim() },
           pota: { username: pota.username.trim(), password: pota.password },
+          protect: {
+            plug: { ...protect.plug, addresses: protect.plug.addresses.trim(), username: protect.plug.username.trim() },
+            genius: { ...protect.genius, address: protect.genius.address.trim(), antenna: Math.max(0, Math.round(Number(protect.genius.antenna)) || 0) },
+            within_minutes: protectOf($state.snapshot(protect) as ProtectConfig).within_minutes,
+          },
         }
       : null;
     onsave(setup, lookups, logName.trim() || (setup ? suggestedName(setup) : ""));
@@ -218,6 +227,7 @@
           bind:eqsl
           bind:pnp
           bind:pota
+          bind:protect
           stationCall={settings.station.callsign}
           logOpen={hasLog}
           {onlogchange}

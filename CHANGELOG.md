@@ -7,6 +7,25 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
+## [Unreleased]
+
+### Added
+
+- **Protect the station when a storm comes** (on a computer: Settings › Weather alerts › Protect the station).
+  - **The antennas:** a 4O3A Antenna Genius (the 8x2) switches radio A, B or both to no antenna, or to a spare port
+    with nothing on it. It's never done while a radio is transmitting: QSOXchange waits up to 20 seconds for it to
+    stop. Each radio is taken off following the band (and off a FlexRadio, if it's on one), so a band change can't
+    put an antenna back. Reconnect puts each radio back as it was, even after QSOXchange has been closed. If the
+    Antenna Genius won't use the spare port (it has no bands set), it disconnects to no antenna and says so.
+  - **The power:** TP-Link Tapo plugs (the P100 and its kin) are switched off, signing in with your Tapo account.
+  - **When:** for each, Don't, Ask me (buttons on the storm warning: Disconnect antennas, Power off, or both), or
+    Do it by itself, when a thunderstorm is due within the minutes set (30 unless changed; or lightning is seen,
+    once that's switched on). Until then the warning says when it will be done, and it's done at that moment,
+    not at the storm watch's next look.
+    The antennas go first and the power second; switching back on goes the other way round.
+  - **Putting things back** is always done by hand, on the warning or in Settings; nothing switches back on by
+    itself. Settings also has Read antennas, Test, and buttons to do each one now.
+
 ## [26.12.48] - 2026-12-30
 
 ### Added
