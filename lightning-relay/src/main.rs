@@ -12,6 +12,8 @@
 //! - `QSOX_STRIKES_FEED_HELLO`: a message to send when the feed connects, if it wants one.
 //! - `QSOX_STRIKES_PER_MINUTE`: questions from one address in a minute (default 20).
 //! - `QSOX_STRIKES_TRUST_PROXY`: take the asker's address from the proxy's `X-Forwarded-For` (default 1).
+//! - `QSOX_STRIKES_PATH`: the path the strikes are asked at (default `/strikes`): one hard to guess keeps casual
+//!   probing away, on the usual port, so it still works on networks that allow only 443.
 
 use axum::Router;
 use axum::extract::{ConnectInfo, Query, State};
@@ -226,6 +228,18 @@ async fn feed(app: Arc<App>, url: String, hello: Option<String>) {
     }
 }
 
+/// The path the strikes are asked at: as set (a leading `/` added if it's missing), or `/strikes`. Only letters, digits,
+/// `-` and `_` after the slash, so it can't be mistaken for a route pattern.
+fn strikes_path(set: Option<String>) -> String {
+    let p = set.unwrap_or_default();
+    let p = p.trim().trim_start_matches('/');
+    if !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        format!("/{p}")
+    } else {
+        "/strikes".into()
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let addr = std::env::var("QSOX_STRIKES_ADDR").unwrap_or_else(|_| "0.0.0.0:8081".into());
@@ -251,7 +265,9 @@ async fn main() {
             pruning.store.lock().unwrap_or_else(|e| e.into_inner()).prune(now_ms());
         }
     });
-    let router = Router::new().route("/strikes", get(strikes)).route("/health", get(health)).with_state(app);
+    let path = strikes_path(std::env::var("QSOX_STRIKES_PATH").ok());
+    eprintln!("Strikes asked at {path}");
+    let router = Router::new().route(&path, get(strikes)).route("/health", get(health)).with_state(app);
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("can't listen there");
     eprintln!("Listening on {addr}");
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
@@ -306,5 +322,13 @@ mod tests {
         assert!(!limits.allow(ip, t), "the fourth in a minute is refused");
         assert!(limits.allow(other, t), "another address isn't held up");
         assert!(limits.allow(ip, t + Duration::from_secs(61)), "a minute later it can ask again");
+    }
+
+    #[test]
+    fn the_path_as_set_or_strikes() {
+        assert_eq!(strikes_path(None), "/strikes");
+        assert_eq!(strikes_path(Some("strikes-7f3k9".into())), "/strikes-7f3k9");
+        assert_eq!(strikes_path(Some("/strikes-7f3k9".into())), "/strikes-7f3k9");
+        assert_eq!(strikes_path(Some("/a/{b}".into())), "/strikes", "anything but a plain name falls back");
     }
 }
