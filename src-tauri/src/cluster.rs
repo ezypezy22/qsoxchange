@@ -31,6 +31,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Log in anyway if the node hasn't asked for a callsign by then.
 const LOGIN_WAIT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(20);
+/// Quiet this long, a line is sent to see the connection's still there: a hotel's or a phone's router forgets one
+/// that's said nothing for a few minutes, and the cluster would seem connected and say nothing. It was an hour.
+const QUIET_CHECK: Duration = Duration::from_secs(4 * 60);
 /// After the node refuses the login (the callsign is logged in elsewhere, say): long enough
 /// not to knock the other login off over and over, short enough to come back by itself.
 const RETRY_REFUSED: Duration = Duration::from_secs(300);
@@ -135,7 +138,8 @@ fn time_today(hhmm: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
 }
 
 fn spot(time: DateTime<Utc>, freq: &str, call: &str, spotter: &str, comment: String) -> Option<Spot> {
-    let freq_khz: f64 = freq.parse().ok()?;
+    // A frequency, in kHz: not "inf" or "NaN", which read as numbers too.
+    let freq_khz: f64 = freq.parse().ok().filter(|f: &f64| f.is_finite() && *f > 0.0)?;
     let call = callsign::normalize(call);
     if !callsign::is_plausible(&call) {
         return None;
@@ -425,7 +429,7 @@ async fn session(
     let started = tokio::time::Instant::now();
     let mut buf = [0u8; 4096];
     loop {
-        let wait = if logged_in { Duration::from_secs(3600) } else { LOGIN_WAIT };
+        let wait = if logged_in { QUIET_CHECK } else { LOGIN_WAIT };
         let n = tokio::select! {
             // Something to send, such as a spot: only once logged in.
             line = outbox.recv(), if logged_in => {
@@ -443,7 +447,7 @@ async fn session(
                 }
                 Ok(Ok(n)) => n,
                 Ok(Err(e)) => return Err(End::Retry(format!("{node}: {e}"))),
-                // Quiet for an hour: make sure the connection is still there.
+                // Quiet for a while: make sure the connection is still there (and keep a router's hold on it).
                 Err(_) if logged_in => {
                     stream.write_all(b"\r\n").await.map_err(|e| format!("{node}: {e}"))?;
                     continue;
@@ -625,6 +629,14 @@ mod tests {
         // Spots and chatter aren't refusals.
         assert!(login_refused("DX de RW4WI:     14028.2  R4WD         CQ WW CW DX Contest            0419Z", "VK2YI").is_none());
         assert!(login_refused("Hello VK2YI, this is WA9PIE-2 in Prosper, TX", "VK2YI").is_none());
+    }
+
+    #[test]
+    fn a_frequency_that_isnt_one_is_left_out() {
+        let now = Utc::now();
+        assert!(parse_live("DX de W3LPL:     inf  JA1ABC       CW 599      1234Z", now).is_none());
+        assert!(parse_live("DX de W3LPL:     NaN  JA1ABC       CW 599      1234Z", now).is_none());
+        assert!(parse_live("DX de W3LPL:     14025.0  JA1ABC       CW 599      1234Z", now).is_some());
     }
 
     #[test]

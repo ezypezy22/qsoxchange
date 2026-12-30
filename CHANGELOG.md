@@ -64,6 +64,13 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Fixed
 
+- **Maps on hotel or field Wi-Fi with a sign-in page:** the page came back in place of a map tile and was kept as one,
+  a blank square on that map from then on (a tile cut off part way, too). Only a whole picture is kept now, and a
+  tile kept before that isn't one is removed and fetched again, so those maps mend themselves.
+- **Maps on the 180° meridian** (Fiji's Taveuni, near Tonga, Kiribati and the Chatham Islands): the tiles across it
+  are the other side's now, rather than ones that don't exist.
+- **The DX cluster on a quiet connection:** it checks the line after 4 minutes without a word (it was an hour), so a
+  hotel's or a phone's router doesn't forget it while it seems connected and says nothing.
 - **A call that isn't one is asked about on a computer too** (VK5IRJIBBERISH): it says so and is logged as it is
   only when Enter is pressed again, as on a phone. With the keyer, the TU isn't sent for it before it's asked about.
 - **On a phone, a command that fails** (a band or frequency typed in the call box) says why and stays in the box to

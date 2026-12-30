@@ -399,21 +399,25 @@ impl Parks {
     /// The 3 × 3 tiles around a position, from those kept: all of them, or (`gaps`) what's there.
     fn map_of(&self, lat: f64, lon: f64, zoom: u32, gaps: bool) -> Option<ParkMap> {
         let (px, py) = world_pixel(lat, lon, zoom);
-        let (tx, ty) = ((px / 256.0).floor() as u32, (py / 256.0).floor() as u32);
+        let (tx, ty) = ((px / 256.0).floor() as i64, (py / 256.0).floor() as i64);
         let mut tiles = Vec::new();
-        for (col, x) in (tx.saturating_sub(1)..=tx + 1).enumerate() {
-            for (row, y) in (ty.saturating_sub(1)..=ty + 1).enumerate() {
-                let Ok(png) = std::fs::read(self.tile_path(zoom, x, y)) else {
+        for (col, x) in around(tx) {
+            for (row, y) in around(ty) {
+                // Beyond the top or bottom of the world (near a pole): nothing there, and nothing missing.
+                let Some((x, y)) = tile_at(x, y, zoom) else { continue };
+                let Some(png) = kept_tile(&self.tile_path(zoom, x, y)) else {
                     if gaps {
                         continue;
                     }
                     return None;
                 };
-                tiles.push(MapTile { col: col as u32, row: row as u32, png: base64::engine::general_purpose::STANDARD.encode(png) });
+                tiles.push(MapTile { col, row, png: base64::engine::general_purpose::STANDARD.encode(png) });
             }
         }
-        let left = f64::from(tx.saturating_sub(1)) * 256.0;
-        let top = f64::from(ty.saturating_sub(1)) * 256.0;
+        // Where the 3 × 3 starts, in the world's pixels: west of 0 (or past its east edge) across the 180° meridian,
+        // where the tiles are the other side's.
+        let left = (tx - 1) as f64 * 256.0;
+        let top = (ty - 1) as f64 * 256.0;
         if tiles.is_empty() {
             return None;
         }
@@ -456,20 +460,30 @@ impl Parks {
     /// The 3 × 3 tiles around a position that aren't kept yet. One that won't download is left out of the map.
     async fn fetch_tiles(&self, client: &reqwest::Client, lat: f64, lon: f64, zoom: u32) {
         let (px, py) = world_pixel(lat, lon, zoom);
-        let (tx, ty) = ((px / 256.0).floor() as u32, (py / 256.0).floor() as u32);
-        for x in tx.saturating_sub(1)..=tx + 1 {
-            for y in ty.saturating_sub(1)..=ty + 1 {
+        let (tx, ty) = ((px / 256.0).floor() as i64, (py / 256.0).floor() as i64);
+        for (_, x) in around(tx) {
+            for (_, y) in around(ty) {
+                let Some((x, y)) = tile_at(x, y, zoom) else { continue };
                 let path = self.tile_path(zoom, x, y);
-                if path.exists() {
+                if kept_tile(&path).is_some() {
                     continue;
                 }
                 let url = format!("{TILE_URL}/{zoom}/{x}/{y}.png");
                 let Ok(resp) = client.get(&url).send().await.and_then(|r| r.error_for_status()) else { continue };
                 let Ok(bytes) = resp.bytes().await else { continue };
+                // Kept for good, so only a picture: a hotel's or a field network's sign-in page comes back as a page,
+                // and kept, it was a blank square on that map from then on.
+                if !bytes.starts_with(PNG) {
+                    continue;
+                }
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                let _ = std::fs::write(&path, &bytes);
+                // Whole or not at all: one cut off part way was kept as it was.
+                let tmp = path.with_extension("png.part");
+                if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
             }
         }
     }
@@ -1009,6 +1023,32 @@ pub fn parse_wwbota_spots(text: &str) -> Vec<ParkSpot> {
 }
 
 /// Where a position is on the world map at `zoom`, in pixels of 256-pixel tiles (Web Mercator, as OpenStreetMap).
+/// How a PNG file starts.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// A tile kept here, if it's a picture. One that isn't (a sign-in page kept before tiles were checked) is removed,
+/// so it's fetched again.
+fn kept_tile(path: &Path) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.starts_with(PNG) {
+        return Some(bytes);
+    }
+    let _ = std::fs::remove_file(path);
+    None
+}
+
+/// The three tiles from one before `t` to one after, with their place (0, 1, 2).
+fn around(t: i64) -> impl Iterator<Item = (u32, i64)> {
+    (t - 1..=t + 1).enumerate().map(|(i, v)| (i as u32, v))
+}
+
+/// The tile at `x`, `y`, the way round the world taken across the 180° meridian (one west of 0 is the last), or None
+/// for one above the top or below the bottom.
+fn tile_at(x: i64, y: i64, zoom: u32) -> Option<(u32, u32)> {
+    let n = 1i64 << zoom;
+    (0..n).contains(&y).then(|| (x.rem_euclid(n) as u32, y as u32))
+}
+
 pub fn world_pixel(lat: f64, lon: f64, zoom: u32) -> (f64, f64) {
     let size = 256.0 * f64::from(1u32 << zoom);
     let lat = lat.clamp(-85.05, 85.05).to_radians();
@@ -1320,6 +1360,24 @@ mod tests {
         assert_eq!(spot_service("AUS-0133", &key), None, "AUSParks takes spots only on its website");
         assert_eq!(spot_service("B/G-2055", &none), Some("WWBOTA"));
         assert_eq!(spot_service("ZLP/WC-0145", &key), None, "ontheair.nz needs its own sign-in");
+    }
+
+    #[test]
+    fn tiles_across_the_180_meridian() {
+        // Taveuni, Fiji, on the meridian: the tiles either side are the world's last and first, not ones that aren't.
+        let zoom = MAP_ZOOM;
+        let n = 1i64 << zoom;
+        let (px, _) = world_pixel(-16.8, 179.999, zoom);
+        let tx = (px / 256.0).floor() as i64;
+        let xs: Vec<u32> = around(tx).filter_map(|(_, x)| tile_at(x, 0, zoom)).map(|(x, _)| x).collect();
+        assert_eq!(xs, [(n - 2) as u32, (n - 1) as u32, 0]);
+        let (px, _) = world_pixel(-44.0, -179.999, zoom);
+        let tx = (px / 256.0).floor() as i64;
+        let xs: Vec<u32> = around(tx).filter_map(|(_, x)| tile_at(x, 0, zoom)).map(|(x, _)| x).collect();
+        assert_eq!(xs, [(n - 1) as u32, 0, 1]);
+        // Past the top or bottom: none.
+        assert_eq!(tile_at(5, -1, zoom), None);
+        assert_eq!(tile_at(5, n, zoom), None);
     }
 
     #[test]
