@@ -13,7 +13,8 @@ warning is shown.
 
 **It's not in use yet.** QSOXchange's lightning warning is switched off until Blitzortung.org agrees to the project
 (`STRIKES_ALLOWED` in `src-tauri/src/strikes.rs`, `LIGHTNING_ALLOWED` in `src/lib/lightning.ts`). Once it does, it
-gives the feed's address, and `STRIKES_URL` in `strikes.rs` is set to this relay's (`https://chat.example.org/strikes`).
+gives the feed's address, and the release build is given this relay's address as the `QSOX_STRIKES_URL` secret
+(`https://chat.example.org/strikes-xxxxxxxxxx`), so it's compiled into the app but never written in the source.
 
 ## Run it
 
