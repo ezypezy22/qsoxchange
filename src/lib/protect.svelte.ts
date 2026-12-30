@@ -8,12 +8,14 @@ import { api, PROTECT_DEFAULTS, type ProtectConfig } from "$lib/api";
 import type { StormAlert } from "$lib/stormwatch.svelte";
 
 /** What's been done since QSOXchange started, and what was last said about it. */
-export const guard = $state<{ antennas: boolean; power: boolean; busy: boolean; said: string; bad: boolean }>({
+export const guard = $state<{ antennas: boolean; power: boolean; busy: boolean; said: string; bad: boolean; held: boolean }>({
   antennas: false,
   power: false,
   busy: false,
   said: "",
   bad: false,
+  /** Put back by hand while a storm was close: nothing more is done by itself until that storm has cleared. */
+  held: false,
 });
 
 export const protectOf = (p: ProtectConfig | undefined): ProtectConfig => ({
@@ -28,7 +30,10 @@ export const isStorm = (a: StormAlert) => a.kind === "storm" || a.kind === "stri
 export const isClose = (a: StormAlert, minutes: number, now = Date.now()) => a.kind === "strike" || (a.kind === "storm" && a.at - now <= minutes * 60_000);
 
 /** Whether anything is set to be done by itself and isn't done yet. */
-const pending = (p: ProtectConfig) => ({ antennas: p.genius.act === "auto" && !guard.antennas, power: p.plug.act === "auto" && !guard.power });
+const pending = (p: ProtectConfig) => ({
+  antennas: !guard.held && p.genius.act === "auto" && !guard.antennas,
+  power: !guard.held && p.plug.act === "auto" && !guard.power,
+});
 
 /** When (Unix ms) what's set to be done by itself will be, for a thunderstorm not yet close enough: null when
  * nothing is waiting. */
@@ -78,8 +83,10 @@ export function protectStation(p: ProtectConfig, which: { antennas: boolean; pow
   return run(steps);
 }
 
-/** Switch the power back on and/or reconnect the antennas. */
+/** Switch the power back on and/or reconnect the antennas. Your choice: with a storm close, nothing is done by itself
+ * again until it has cleared. */
 export function restoreStation(p: ProtectConfig, which: { antennas: boolean; power: boolean }): Promise<string> {
+  guard.held = true;
   const steps: (() => Promise<string>)[] = [];
   if (which.power)
     steps.push(async () => {
@@ -96,10 +103,20 @@ export function restoreStation(p: ProtectConfig, which: { antennas: boolean; pow
   return run(steps);
 }
 
+/** The storm warning cancelled: nothing is done by itself for this storm (until it has cleared). */
+export function standDown() {
+  guard.held = true;
+}
+
 /** When the storm is close, do whatever's set to be done by itself and isn't done yet: what was done, said (or
  * nothing). */
 export async function protectIfClose(p: ProtectConfig, alerts: StormAlert[]): Promise<string> {
-  if (guard.busy || !alerts.some((a) => isClose(a, p.within_minutes))) return "";
+  if (!alerts.some((a) => isClose(a, p.within_minutes))) {
+    // The storm has cleared: the next one is acted on again.
+    guard.held = false;
+    return "";
+  }
+  if (guard.busy) return "";
   const which = pending(p);
   if (!which.antennas && !which.power) return "";
   return protectStation(p, which);

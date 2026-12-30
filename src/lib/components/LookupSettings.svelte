@@ -64,6 +64,7 @@
   import { saveStormPrefs, storm, stormPrefs } from "$lib/stormwatch.svelte";
   import { LIGHTNING_ALLOWED } from "$lib/lightning";
   import { guard, protectStation, restoreStation } from "$lib/protect.svelte";
+  import ProtectIcon from "./ProtectIcon.svelte";
   import { onMount } from "svelte";
   import { ping } from "$lib/ping";
   import { FILTER_BANDS, FILTER_MODES, HF_BANDS, MICROWAVE_ID } from "$lib/spotfilter";
@@ -1320,7 +1321,7 @@
       </label>
       <span class="hint within">minutes of a thunderstorm{LIGHTNING_ALLOWED ? ", or lightning seen" : ""}: when <b>Do it by itself</b> acts</span>
     </div>
-    <h4>Antennas: 4O3A Antenna Genius</h4>
+    <h4><ProtectIcon kind="antenna" size={13} /> Antennas: 4O3A Antenna Genius</h4>
     <div class="row">
       <label>
         When a storm comes
@@ -1352,7 +1353,7 @@
       <button onclick={() => geniusSwitch(false)} disabled={protectBusy !== "" || !protect.genius.address.trim()}>{protectBusy === "genius-on" ? "Reconnecting…" : "Reconnect"}</button>
     </div>
     {#if geniusSaid}<p class="status" class:bad={geniusSaid.bad} class:ok={!geniusSaid.bad}>{geniusSaid.text}</p>{/if}
-    <h4>Power: TP-Link Tapo plug (P100)</h4>
+    <h4><ProtectIcon kind="power" size={13} /> Power: TP-Link Tapo plug (P100)</h4>
     <div class="row">
       <label>
         When a storm comes

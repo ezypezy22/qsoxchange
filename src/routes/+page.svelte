@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import {
@@ -90,9 +90,10 @@
   import ScorePanel, { PANEL_TITLES, TILE_ORDER_KEY, type PanelId } from "$lib/components/ScorePanel.svelte";
   import { bandOfKhz } from "$lib/bands";
   import { parkProgram, parkRefs } from "$lib/exchange";
-  import { checkLightning, checkStorms, storm, stormPrefs, STORM_EVERY_MS, type StormAlert } from "$lib/stormwatch.svelte";
+  import { cancelStorms, checkLightning, checkStorms, storm, stormPrefs, STORM_EVERY_MS, type StormAlert } from "$lib/stormwatch.svelte";
   import { LIGHTNING_ALLOWED, LIGHTNING_EVERY_MS } from "$lib/lightning";
-  import { guard, isClose, isStorm, protectAt, protectIfClose, protectOf, protects, protectStation, restoreStation } from "$lib/protect.svelte";
+  import ProtectIcon from "$lib/components/ProtectIcon.svelte";
+  import { guard, isClose, isStorm, protectAt, protectIfClose, protectOf, protects, protectStation, restoreStation, standDown } from "$lib/protect.svelte";
   import { locate } from "$lib/location";
   import { parkData } from "$lib/parks.svelte";
   import { hiddenKey, setViewMode, viewForLog, viewMode, VIEW_MODES } from "$lib/viewmode.svelte";
@@ -599,6 +600,17 @@
   }
   /** Protecting the station (a computer's: Settings › Weather alerts), as saved. */
   let protectCfg = $derived(protectOf(settings?.protect));
+  /** The warning showing is one the station can be protected for (a storm or lightning, on a computer, with
+   * something set up). */
+  let stormGuarding = $derived(!isMobile && !!stormShown && isStorm(stormShown) && protects(protectCfg));
+  /** The storm warning cancelled: closed, not said again for this storm, and nothing more done by itself for it. */
+  function cancelStorm() {
+    cancelStorms();
+    standDown();
+    clearTimeout(protectTimer);
+    protectDue = null;
+    stormShown = null;
+  }
   /** When what's set to be done by itself will be, for a storm not yet close enough (for the warning to say). */
   let protectDue = $state<number | null>(null);
   let protectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -625,7 +637,9 @@
   // Settings saved (the minutes, or Do it by itself): the moment worked out again.
   $effect(() => {
     void protectCfg;
-    if (started) void protectAuto();
+    // Only the settings: what protectAuto reads (what's been done) mustn't run it again, or putting things back
+    // would be undone at once.
+    if (started) untrack(() => void protectAuto());
   });
   // Looked at again at once when its settings change.
   $effect(() => {
@@ -3709,31 +3723,39 @@
       <span class="you">{stormShown.kind === "strike" ? "LIGHTNING" : stormShown.kind === "storm" ? "STORM WATCH" : "WIND WATCH"}</span>
       <span>{stormShown.text}</span>
       <span class="muted">{stormShown.kind === "strike" ? "Lightning data: Blitzortung.org and its contributors (CC BY-SA 4.0)" : `From the forecast for ${storm.where}`}: Settings › Weather alerts</span>
-      {#if !isMobile && isStorm(stormShown) && protects(protectCfg)}
-        {@const both = protectCfg.genius.act !== "off" && protectCfg.plug.act !== "off"}
-        <span class="sguard">
-          {#if both && !guard.antennas && !guard.power}
-            <button disabled={guard.busy} onclick={() => protectStation(protectCfg, { antennas: true, power: true })}>Disconnect and power off</button>
+      <span class="sguard">
+        {#if stormGuarding}
+          {#if protectCfg.genius.act !== "off" && protectCfg.plug.act !== "off" && !guard.antennas && !guard.power}
+            <button disabled={guard.busy} onclick={() => protectStation(protectCfg, { antennas: true, power: true })}
+              ><ProtectIcon kind="antenna" /><ProtectIcon kind="power" /> Disconnect and power off</button
+            >
           {/if}
           {#if protectCfg.genius.act !== "off"}
             <button disabled={guard.busy} onclick={() => (guard.antennas ? restoreStation : protectStation)(protectCfg, { antennas: true, power: false })}
-              >{guard.antennas ? "Reconnect antennas" : "Disconnect antennas"}</button
+              ><ProtectIcon kind="antenna" /> {guard.antennas ? "Reconnect antennas" : "Disconnect antennas"}</button
             >
           {/if}
           {#if protectCfg.plug.act !== "off"}
             <button disabled={guard.busy} onclick={() => (guard.power ? restoreStation : protectStation)(protectCfg, { antennas: false, power: true })}
-              >{guard.power ? "Power back on" : "Power off"}</button
+              ><ProtectIcon kind="power" /> {guard.power ? "Power back on" : "Power off"}</button
             >
           {/if}
-        </span>
+        {/if}
+        <button
+          onclick={cancelStorm}
+          title="Close this warning, don't warn about this storm again, and do nothing by itself for it (what's done already stays done)"
+          >Cancel</button
+        >
+      </span>
+      {#if stormGuarding}
         {#if protectDue && !guard.busy}
           {@const what = [protectCfg.genius.act === "auto" && !guard.antennas ? "antennas disconnect" : "", protectCfg.plug.act === "auto" && !guard.power ? "power goes off" : ""].filter(Boolean).join(", ")}
           <span>{what.charAt(0).toUpperCase() + what.slice(1)} by itself at {new Date(protectDue).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ({protectCfg.within_minutes} min before)</span>
         {/if}
-                {#if guard.busy}<span class="muted">Working…</span>{:else if guard.said}<span class:sbad={guard.bad}>{guard.said}</span>{/if}
+        {#if guard.busy}<span class="muted">Working…</span>{:else if guard.said}<span class:sbad={guard.bad}>{guard.said}</span>{/if}
       {/if}
     </div>
-    <button class="sclose" onclick={() => (stormShown = null)} aria-label="Dismiss">✕</button>
+    <button class="sclose" onclick={() => (stormShown = null)} aria-label="Hide" title="Hide this warning (it shows again if the storm comes nearer)">✕</button>
   </div>
 {/if}
 {#if spottedAlert}
@@ -4288,6 +4310,11 @@
     border: 1px solid rgb(255 255 255 / 0.6);
     padding: 3px 9px;
     font-size: 0.8rem;
+  }
+  .sguard button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .sguard button:disabled {
     opacity: 0.5;

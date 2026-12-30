@@ -23,6 +23,9 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
     once that's switched on). Until then the warning says when it will be done, and it's done at that moment,
     not at the storm watch's next look.
     The antennas go first and the power second; switching back on goes the other way round.
+  - **Cancel** on the storm warning closes it, doesn't warn about that storm again, and does nothing by itself
+    for it. Doing nothing by itself also holds after you put things back by hand while the storm is close, until
+    it has cleared. The buttons have an antenna and a power sign.
   - **Putting things back** is always done by hand, on the warning or in Settings; nothing switches back on by
     itself. Settings also has Read antennas, Test, and buttons to do each one now.
 
