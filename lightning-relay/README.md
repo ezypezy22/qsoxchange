@@ -37,6 +37,7 @@ There's no volume: nothing is kept but the last 15 minutes, in memory.
 | `QSOX_STRIKES_FEED` | none | The feed's address (`ws://` or `wss://`), as Blitzortung gives it. Without it nothing comes in, and every answer is empty |
 | `QSOX_STRIKES_FEED_HELLO` | none | A message to send when the feed connects, if it asks for one |
 | `QSOX_STRIKES_PER_MINUTE` | `20` | Questions from one address in a minute (QSOXchange asks every 3 minutes) |
+| `QSOX_STRIKES_PER_SECOND` | `50` | Questions from everyone together in a second, so many addresses at once (a botnet) can't keep it busy. Each question looks only at the strikes in a box around its point |
 | `QSOX_STRIKES_TRUST_PROXY` | `1` | Take the asker's address from the proxy's `X-Forwarded-For`. Set `0` if it's reached without the proxy |
 | `QSOX_STRIKES_PATH` | `/strikes` | The path strikes are asked at. One hard to guess (`/strikes-` and ten random letters and digits) keeps casual probing away while staying on 443, so it still works on networks that allow only the usual web ports. Letters, digits, `-` and `_` only |
 
