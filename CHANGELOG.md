@@ -11,6 +11,11 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Added
 
+- **A rotator controller on the network that speaks Yaesu GS-232A**, straight from QSOXchange (Settings › Rotator ›
+  GS-232A on the network): the microHAM ARCO, set to GS-232A, or a GS-232 behind a serial server. No Hamlib or
+  PstRotator in between. Where it points is read as it turns, and elevation is read and turned too when the
+  controller has it; a rotator that overlaps north is turned to 450°. The ARCO takes up to four programs at once.
+
 - **Chat on a phone:** a Chat tab beside Spots and Map, with the same rooms, private messages and callsign key as
   on a computer. It stays connected on the other tabs: a count of new messages shows on the tab, and a notification
   comes with QSOXchange in the background (when notifications are allowed). Chat is turned on in Settings › Chat.

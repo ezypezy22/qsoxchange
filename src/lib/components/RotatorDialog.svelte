@@ -21,7 +21,8 @@
 
   let config = $state<RotatorConfig>(untrack(() => $state.snapshot(initial)) as RotatorConfig);
 
-  const defaultPorts: Record<RotatorKind, number> = { none: 0, hamlib: 0, rotctld: 4533, pst_rotator: 12000 };
+  // A GS-232A controller's TCP port is whatever's set in it (the ARCO's Control protocol): none assumed.
+  const defaultPorts: Record<RotatorKind, number> = { none: 0, hamlib: 0, rotctld: 4533, pst_rotator: 12000, gs232_tcp: 0 };
   const bauds = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
 
   let models = $state<RigModel[]>([]);
@@ -83,6 +84,7 @@
         <option value="hamlib">Controller on a USB or serial port (Hamlib)</option>
         <option value="rotctld">Hamlib rotctld already running</option>
         <option value="pst_rotator">PstRotator</option>
+        <option value="gs232_tcp">GS-232A on the network (microHAM ARCO)</option>
       </select>
     </label>
     {#if config.kind === "hamlib"}
@@ -167,6 +169,14 @@
         <p class="hint">
           For a rotctld you start yourself, e.g. on another computer:
           <code>rotctld -m 601 -r COM4 -s 9600</code>. Run <code>rotctl -l</code> to find your rotator's model number.
+        </p>
+      {:else if config.kind === "gs232_tcp"}
+        <p class="hint">
+          A controller that takes Yaesu GS-232A commands over the network, straight from QSOXchange (no Hamlib or
+          PstRotator in between). On a microHAM ARCO, set its <strong>CONTROL PROTOCOL</strong> (for the LAN) to
+          <strong>GS-232A</strong> and note the TCP port it gives; enter the ARCO's address and that port here. It takes up to four programs at once, so
+          others can share it. Elevation is read and turned too when the controller has it. A GS-232 on a serial port
+          behind a serial server (a Lantronix XPort, say) works the same way, with the server's address and port.
         </p>
       {:else}
         <p class="hint">

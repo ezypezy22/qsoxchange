@@ -824,7 +824,7 @@ export interface BleRadio {
   name: string;
 }
 
-export type RotatorKind = "none" | "hamlib" | "rotctld" | "pst_rotator";
+export type RotatorKind = "none" | "hamlib" | "rotctld" | "pst_rotator" | "gs232_tcp";
 
 /** The antenna rotator: Hamlib (a controller on a serial port), a rotctld already running, or PstRotator. */
 export interface RotatorConfig {

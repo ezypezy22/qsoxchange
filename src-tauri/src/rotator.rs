@@ -1,5 +1,6 @@
 //! Antenna rotator control: through Hamlib's `rotctld` (started here for a controller on a
-//! serial or USB port, or one already running), or PstRotator over UDP.
+//! serial or USB port, or one already running), PstRotator over UDP, or a controller that speaks
+//! Yaesu's GS-232A on the network (a microHAM ARCO, or a GS-232 behind a serial server).
 //!
 //! rotctld: https://hamlib.sourceforge.net/html/rotctld.1.html
 //! PstRotator: `<PST><AZIMUTH>123</AZIMUTH></PST>` to its UDP port (12000), `<PST>AZ?</PST>`
@@ -39,13 +40,15 @@ pub enum RotatorKind {
     /// A rotctld already running, here or on another computer.
     Rotctld,
     PstRotator,
+    /// A controller taking Yaesu GS-232A commands on a TCP port (the microHAM ARCO, set to GS-232A).
+    Gs232Tcp,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RotatorConfig {
     pub kind: RotatorKind,
-    /// rotctld's or PstRotator's address and port.
+    /// rotctld's, PstRotator's or the GS-232A controller's address and port.
     pub host: String,
     pub port: u16,
     /// Hamlib: the rotator model number, serial port and baud rate (0 for the default).
@@ -363,11 +366,151 @@ fn pst_azimuth(text: &str) -> Option<f64> {
     value.trim().parse::<f64>().ok().map(normalize)
 }
 
+// ── GS-232A on the network ──────────────────────────────────────────────────
+//
+// Yaesu's GS-232A, as the microHAM ARCO (and others) take it on a TCP port: a command a line, ending CR.
+// `C2` asks for azimuth and elevation, answered `+0aaa+0eee` (or, as the GS-232B has it, `AZ=aaa EL=eee`);
+// a controller without elevation may answer only the azimuth, or `?>` (not a command it knows), and then `C`
+// is asked instead. `Maaa` turns to an azimuth (to 450 on a rotator that overlaps north), `Waaa eee` to an
+// azimuth and elevation, and `S` stops everything. Turns and stops aren't answered.
+
+struct Gs232 {
+    stream: TcpStream,
+    pending: Vec<u8>,
+    /// It answers `C2` with an elevation: turns are sent with one (`W`), else azimuth only (`M`).
+    elevation: bool,
+    /// `C2` isn't known to it: `C` is asked.
+    azimuth_only: bool,
+}
+
+impl Gs232 {
+    async fn connect(host: &str, port: u16) -> Result<Self, String> {
+        let host = host.trim();
+        if host.is_empty() {
+            return Err("Set the controller's address".into());
+        }
+        if port == 0 {
+            return Err("Set the controller's TCP port: the one set in it for GS-232A (an ARCO's CONTROL PROTOCOL)".into());
+        }
+        let stream = timeout(TIMEOUT, TcpStream::connect((host, port)))
+            .await
+            .map_err(|_| format!("The rotator controller at {host}:{port} didn't answer"))?
+            .map_err(|e| format!("Couldn't reach the rotator controller at {host}:{port}: {e}"))?;
+        let _ = stream.set_nodelay(true);
+        Ok(Gs232 { stream, pending: Vec::new(), elevation: false, azimuth_only: false })
+    }
+
+    async fn send(&mut self, cmd: &str) -> Result<(), String> {
+        self.stream.write_all(format!("{cmd}\r").as_bytes()).await.map_err(|e| format!("The rotator controller: {e}"))
+    }
+
+    /// Whatever's come in unasked (or late, after a question had stopped waiting) is dropped, so an answer is to the
+    /// question just asked.
+    fn drop_pending(&mut self) {
+        self.pending.clear();
+        let mut buf = [0u8; 512];
+        while let Ok(n) = self.stream.try_read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+        }
+    }
+
+    /// The next line it sends (CR, LF or both end one), or None if nothing comes in time.
+    async fn line(&mut self) -> Result<Option<String>, String> {
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        loop {
+            if let Some(i) = self.pending.iter().position(|&b| b == b'\r' || b == b'\n') {
+                let line: Vec<u8> = self.pending.drain(..=i).collect();
+                let text = String::from_utf8_lossy(&line[..i]).trim().to_string();
+                if !text.is_empty() {
+                    return Ok(Some(text));
+                }
+                continue;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            let mut buf = [0u8; 256];
+            match timeout(left, tokio::io::AsyncReadExt::read(&mut self.stream, &mut buf)).await {
+                Err(_) => return Ok(None),
+                Ok(Ok(0)) => return Err("The rotator controller closed the connection (it may take only so many at once)".into()),
+                Ok(Ok(n)) => self.pending.extend_from_slice(&buf[..n]),
+                Ok(Err(e)) => return Err(format!("The rotator controller: {e}")),
+            }
+        }
+    }
+
+    async fn ask(&mut self, cmd: &str) -> Result<Option<String>, String> {
+        self.drop_pending();
+        self.send(cmd).await?;
+        self.line().await
+    }
+
+    async fn position(&mut self) -> Result<(f64, f64), String> {
+        if !self.azimuth_only {
+            // No answer this once (a slow network): `C` this time, `C2` again next.
+            if let Some(reply) = self.ask("C2").await? {
+                match gs232_position(&reply) {
+                    Some((az, el)) => {
+                        self.elevation = el.is_some();
+                        return Ok((az, el.unwrap_or(0.0)));
+                    }
+                    // Not a question it knows (`?>`): `C` from now on.
+                    None => self.azimuth_only = true,
+                }
+            }
+        }
+        let reply = self.ask("C").await?.ok_or("The rotator controller didn't say where it points: is it set to GS-232A?")?;
+        gs232_position(&reply)
+            .map(|(az, _)| (az, 0.0))
+            .ok_or_else(|| format!("The rotator controller answered \"{reply}\", not GS-232A: set its control protocol to GS-232A"))
+    }
+
+    /// To `az` (0 to 450, as it counts) and, with elevation, `el`.
+    async fn turn(&mut self, az: f64, el: f64) -> Result<(), String> {
+        let az = (az.round() as i64).clamp(0, 450);
+        if self.elevation {
+            self.send(&format!("W{az:03} {:03}", (el.round() as i64).clamp(0, 180))).await
+        } else {
+            self.send(&format!("M{az:03}")).await
+        }
+    }
+
+    async fn stop(&mut self) -> Result<(), String> {
+        self.send("S").await
+    }
+}
+
+/// Azimuth and (if it's said) elevation from a GS-232 answer: `+0123`, `+0123+0045`, or `AZ=123 EL=045`.
+fn gs232_position(text: &str) -> Option<(f64, Option<f64>)> {
+    let t = text.trim().to_ascii_uppercase();
+    if t.contains("AZ=") {
+        let num = |key: &str| {
+            let rest = t.split_once(key)?.1;
+            let n: String = rest.trim_start().chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+            n.parse::<f64>().ok()
+        };
+        return Some((num("AZ=")?, num("EL=")));
+    }
+    // +0aaa, then +0eee: each a sign and four digits.
+    let nums: Vec<f64> = t
+        .split('+')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.trim().parse::<f64>())
+        .collect::<Result<_, _>>()
+        .ok()?;
+    match nums.as_slice() {
+        [az] => Some((*az, None)),
+        [az, el] => Some((*az, Some(*el))),
+        _ => None,
+    }
+}
+
 // ── The connection ──────────────────────────────────────────────────────────
 
 enum Conn {
     Rotctld(Box<Rotctld>),
     Pst(PstRotator),
+    Gs232(Box<Gs232>),
 }
 
 /// Where it points: azimuth and elevation, or None (PstRotator, not answering).
@@ -382,6 +525,7 @@ impl Conn {
             }
             RotatorKind::Rotctld => Rotctld::connect(cfg.host.trim(), cfg.port).await.map(|c| Conn::Rotctld(Box::new(c))),
             RotatorKind::PstRotator => PstRotator::connect(&cfg.host, cfg.port).await.map(Conn::Pst),
+            RotatorKind::Gs232Tcp => Gs232::connect(&cfg.host, cfg.port).await.map(|c| Conn::Gs232(Box::new(c))),
             RotatorKind::None => Err("No rotator set up".into()),
         }
     }
@@ -393,6 +537,7 @@ impl Conn {
                 Err(e) => Err(c.why_stopped().await.unwrap_or(e)),
             },
             Conn::Pst(c) => Ok(c.position().await?.map(|az| (az, 0.0))),
+            Conn::Gs232(c) => c.position().await.map(Some),
         }
     }
 
@@ -400,6 +545,7 @@ impl Conn {
         match self {
             Conn::Rotctld(c) => c.turn(az, el).await,
             Conn::Pst(c) => c.turn(az).await,
+            Conn::Gs232(c) => c.turn(normalize(az), el).await,
         }
     }
 
@@ -408,6 +554,8 @@ impl Conn {
         match self {
             Conn::Rotctld(c) => c.turn_exact(az, el).await,
             Conn::Pst(c) => c.turn(normalize(az)).await,
+            // GS-232A goes to 450 (a rotator that overlaps north), not below 0.
+            Conn::Gs232(c) => c.turn(if az < 0.0 { normalize(az) } else { az.min(450.0) }, el).await,
         }
     }
 
@@ -415,6 +563,7 @@ impl Conn {
         match self {
             Conn::Rotctld(c) => c.stop().await,
             Conn::Pst(c) => c.stop().await,
+            Conn::Gs232(c) => c.stop().await,
         }
     }
 }
@@ -638,6 +787,73 @@ mod tests {
         });
         assert_eq!(rot.position().await.unwrap(), Some(140.0), "where it points now, not an earlier answer");
         answer.await.unwrap();
+    }
+
+    #[test]
+    fn reads_gs232_answers() {
+        assert_eq!(gs232_position("+0123"), Some((123.0, None)));
+        assert_eq!(gs232_position("+0359+0045"), Some((359.0, Some(45.0))));
+        assert_eq!(gs232_position("AZ=270 EL=010"), Some((270.0, Some(10.0))));
+        assert_eq!(gs232_position("AZ=090"), Some((90.0, None)));
+        assert_eq!(gs232_position("+0400"), Some((400.0, None)), "past north, on a 450° rotator");
+        assert_eq!(gs232_position("?>"), None);
+    }
+
+    /// A stand-in GS-232A controller on a TCP port, as the ARCO is: `C2` known or not, turns and stops taken (and
+    /// not answered). It says each command it was sent.
+    async fn gs232_stand_in(listener: tokio::net::TcpListener, elevation: bool, said: mpsc::UnboundedSender<String>) {
+        let Ok((s, _)) = listener.accept().await else { return };
+        let (r, mut w) = s.into_split();
+        let mut r = BufReader::new(r);
+        let mut az = 123;
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            if r.read_until(b'\r', &mut buf).await.unwrap_or(0) == 0 {
+                return;
+            }
+            let cmd = String::from_utf8_lossy(&buf).trim().to_string();
+            let _ = said.send(cmd.clone());
+            let reply = match cmd.as_str() {
+                "C2" if elevation => format!("+0{az:03}+0045\r\n"),
+                "C2" => "?>\r\n".to_string(),
+                "C" => format!("+0{az:03}\r\n"),
+                c if c.starts_with('M') || c.starts_with('W') => {
+                    az = c[1..4].parse().unwrap();
+                    continue;
+                }
+                _ => continue,
+            };
+            let _ = w.write_all(reply.as_bytes()).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn gs232_over_the_network() {
+        for elevation in [false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            tokio::spawn(gs232_stand_in(listener, elevation, tx));
+            let mut c = Gs232::connect("127.0.0.1", port).await.unwrap();
+            assert_eq!(c.position().await.unwrap(), (123.0, if elevation { 45.0 } else { 0.0 }));
+            c.turn(270.4, 30.0).await.unwrap();
+            assert_eq!(c.position().await.unwrap().0, 270.0);
+            c.stop().await.unwrap();
+            c.position().await.unwrap();
+            drop(c);
+            let mut sent = Vec::new();
+            while let Some(cmd) = rx.recv().await {
+                sent.push(cmd);
+            }
+            if elevation {
+                assert_eq!(sent, ["C2", "W270 030", "C2", "S", "C2"]);
+            } else {
+                // `C2` not known: asked once, then `C`; turns azimuth only.
+                assert_eq!(sent, ["C2", "C", "M270", "C", "S", "C"]);
+            }
+        }
+        assert!(Gs232::connect("127.0.0.1", 1).await.is_err());
     }
 
     #[test]
