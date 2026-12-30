@@ -2922,12 +2922,26 @@ pub async fn protect_genius_read(genius: crate::protect::GeniusConfig) -> CmdRes
     Ok(crate::protect::genius::read(&genius.address).await?)
 }
 
-/// The radios' antennas disconnected at the Antenna Genius when a storm comes, or put back as they were after.
+/// The UltimaRF antenna selector's status (Settings › Weather alerts › Read status).
+#[tauri::command]
+pub async fn protect_ultima_read(genius: crate::protect::GeniusConfig) -> CmdResult<crate::protect::ultima::Status> {
+    Ok(crate::protect::ultima::read(&genius.address).await?)
+}
+
+/// The radios' antennas disconnected at the antenna switch (an Antenna Genius or an UltimaRF) when a storm comes, or put back as they were after.
 #[tauri::command]
 pub async fn protect_genius_switch(state: State<'_, AppState>, genius: crate::protect::GeniusConfig, disconnect: bool) -> CmdResult<String> {
     let ports = genius.ports();
     // How the radios were before, kept beside the settings, so Reconnect works after QSOXchange has been closed.
     let memory = state.settings_path.with_file_name("antenna-genius-before.json");
+    if genius.kind == crate::protect::SwitchKind::Ultima {
+        let memory = state.settings_path.with_file_name("ultimarf-before.json");
+        return Ok(if disconnect {
+            crate::protect::ultima::disconnect(&genius.address, genius.storm_port, &memory).await?
+        } else {
+            crate::protect::ultima::reconnect(&genius.address, &memory).await?
+        });
+    }
     Ok(if disconnect {
         crate::protect::genius::disconnect(&genius.address, &ports, genius.antenna, &memory).await?
     } else {

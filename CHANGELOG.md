@@ -17,6 +17,11 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
     stop. Each radio is taken off following the band (and off a FlexRadio, if it's on one), so a band change can't
     put an antenna back. Reconnect puts each radio back as it was, even after QSOXchange has been closed. If the
     Antenna Genius won't use the spare port (it has no bands set), it disconnects to no antenna and says so.
+  - **Or an UltimaRF antenna selector:** it can't leave all four ports disconnected, so in a storm it switches
+    to the storm port you choose (a dummy load, or an empty port you don't transmit into). Never while
+    transmitting or faulted. A switch is only reported done once the controller shows it finished; one that isn't
+    seen to finish is reported as unconfirmed. Reconnect puts back the port it was on, and automatic selection if
+    it had it. Read status shows its port, band, SWR and any fault.
   - **The power:** TP-Link Tapo plugs (the P100 and its kin) are switched off, signing in with your Tapo account.
   - **When:** for each, Don't, Ask me (buttons on the storm warning: Disconnect antennas, Power off, or both), or
     Do it by itself, when a thunderstorm is due within the minutes set (30 unless changed; or lightning is seen,

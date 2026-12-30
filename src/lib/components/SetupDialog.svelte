@@ -140,7 +140,7 @@
           pota: { username: pota.username.trim(), password: pota.password },
           protect: {
             plug: { ...protect.plug, addresses: protect.plug.addresses.trim(), username: protect.plug.username.trim() },
-            genius: { ...protect.genius, address: protect.genius.address.trim(), antenna: Math.max(0, Math.round(Number(protect.genius.antenna)) || 0) },
+            genius: { ...protect.genius, address: protect.genius.address.trim(), antenna: Math.max(0, Math.round(Number(protect.genius.antenna)) || 0), storm_port: Math.min(4, Math.max(0, Math.round(Number(protect.genius.storm_port)) || 0)) },
             within_minutes: protectOf($state.snapshot(protect) as ProtectConfig).within_minutes,
           },
         }

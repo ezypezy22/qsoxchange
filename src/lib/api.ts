@@ -867,10 +867,14 @@ export interface PlugConfig {
 /** A 4O3A Antenna Genius: its address, the radio ports disconnected, and the antenna port they go to (0: none). */
 export interface GeniusConfig {
   act: ProtectAct;
+  /** Which switch: a 4O3A Antenna Genius, or an UltimaRF. */
+  kind: "genius" | "ultima";
   address: string;
   port_a: boolean;
   port_b: boolean;
   antenna: number;
+  /** The UltimaRF's port switched to in a storm, 1 to 4 (0: not chosen): it can't leave them all disconnected. */
+  storm_port: number;
 }
 export interface ProtectConfig {
   plug: PlugConfig;
@@ -880,7 +884,7 @@ export interface ProtectConfig {
 }
 export const PROTECT_DEFAULTS: ProtectConfig = {
   plug: { act: "off", addresses: "", username: "", password: "" },
-  genius: { act: "off", address: "", port_a: true, port_b: true, antenna: 0 },
+  genius: { act: "off", kind: "genius", address: "", port_a: true, port_b: true, antenna: 0, storm_port: 0 },
   within_minutes: 30,
 };
 /** What an Antenna Genius says: its firmware, antennas, and radio ports (1 is A, 2 is B). */
@@ -1759,6 +1763,12 @@ export const api = {
   protectPlugSwitch: (plug: PlugConfig, on: boolean) => invoke<string>("protect_plug_switch", { plug, on }),
   /** The Antenna Genius's antennas and radio ports. */
   protectGeniusRead: (genius: GeniusConfig) => invoke<GeniusReading>("protect_genius_read", { genius }),
+  /** The UltimaRF's status: its port, automatic selection, band, and whether it's transmitting or faulted. */
+  protectUltimaRead: (genius: GeniusConfig) =>
+    invoke<{ port: number; auto: boolean; radio: string; band: string; ptt: boolean; rf: boolean; fault: boolean; cause: number; result: number; phase: number; swr: number | null }>(
+      "protect_ultima_read",
+      { genius },
+    ),
   /** The radios disconnected from their antennas (never while transmitting), or put back as they were. */
   protectGeniusSwitch: (genius: GeniusConfig, disconnect: boolean) => invoke<string>("protect_genius_switch", { genius, disconnect }),
   potaTest: (pota: PotaConfig) => invoke<string>("pota_test", { pota }),

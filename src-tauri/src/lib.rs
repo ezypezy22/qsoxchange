@@ -287,6 +287,7 @@ pub fn run() {
             commands::protect_plug_switch,
             commands::protect_genius_read,
             commands::protect_genius_switch,
+            commands::protect_ultima_read,
             commands::park_twins,
             commands::map_at,
             commands::area_map,

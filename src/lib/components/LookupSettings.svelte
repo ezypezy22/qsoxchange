@@ -142,8 +142,26 @@
   const protectNow = () => $state.snapshot(protect) as ProtectConfig;
   const radio = (port: number) => (port === 2 ? "B" : "A");
   const antennaName = (id: number) => geniusAntennas.find((a) => a.id === id)?.name ?? `antenna ${id}`;
+  const ultima = $derived(protect.genius.kind === "ultima");
   async function geniusRead() {
     protectBusy = "genius-read";
+    if (ultima) {
+      try {
+        const u = await api.protectUltimaRead(protectNow().genius);
+        const parts = [
+          `port ${u.port || "changing"}${u.auto ? " (automatic)" : ""}`,
+          u.band && `band ${u.band}`,
+          u.radio && `radio ${u.radio}`,
+          u.swr != null && `SWR ${u.swr.toFixed(2)}`,
+          (u.ptt || u.rf) && "transmitting",
+        ].filter(Boolean);
+        geniusSaid = { text: `UltimaRF: ${parts.join(", ")}${u.fault ? ": a fault is active, clear it on the controller" : ""}`, bad: u.fault };
+      } catch (e) {
+        geniusSaid = { text: errorText(e), bad: true };
+      }
+      protectBusy = "";
+      return;
+    }
     try {
       const r = await api.protectGeniusRead(protectNow().genius);
       geniusAntennas = r.antennas;
@@ -1321,7 +1339,7 @@
       </label>
       <span class="hint within">minutes of a thunderstorm{LIGHTNING_ALLOWED ? ", or lightning seen" : ""}: when <b>Do it by itself</b> acts</span>
     </div>
-    <h4><ProtectIcon kind="antenna" size={13} /> Antennas: 4O3A Antenna Genius</h4>
+    <h4><ProtectIcon kind="antenna" size={13} /> Antennas</h4>
     <div class="row">
       <label>
         When a storm comes
@@ -1329,26 +1347,51 @@
           {#each ACTS as [id, label] (id)}<option value={id}>{label}</option>{/each}
         </select>
       </label>
-      <label title="The Antenna Genius's address on your network (its API's port, 9007, unless another is given)">
+      <label>
+        Antenna switch
+        <select bind:value={protect.genius.kind} onchange={() => (geniusSaid = null)}>
+          <option value="genius">4O3A Antenna Genius</option>
+          <option value="ultima">UltimaRF</option>
+        </select>
+      </label>
+      <label title={ultima ? "The UltimaRF's address on your network (port 5005 unless another is given)" : "The Antenna Genius's address on your network (its API's port, 9007, unless another is given)"}>
         Address
         <input class="mono" bind:value={protect.genius.address} placeholder="192.168.1.40" autocomplete="off" spellcheck="false" />
       </label>
     </div>
+    {#if ultima}
+      <div class="row">
+        <label title="The UltimaRF can't leave all four ports disconnected: in a storm it switches to this one">
+          Storm port
+          <select bind:value={protect.genius.storm_port}>
+            <option value={0}>Choose one…</option>
+            {#each [1, 2, 3, 4] as n (n)}<option value={n}>Port {n}</option>{/each}
+          </select>
+        </label>
+      </div>
+      <p class="hint">
+        The UltimaRF can't leave all four antenna ports disconnected, so in a storm it switches to the storm port.
+        Put a dummy load on it, or leave it empty and <b>don't transmit</b> while it's selected: an empty port is no
+        load. Reconnect puts it back on the port it was on, with automatic selection if it had it. It takes one
+        connection at a time, so close UltimaRF's Windows app if QSOXchange can't reach it.
+      </p>
+    {:else}
+      <div class="row">
+        <label class="check"><input type="checkbox" bind:checked={protect.genius.port_a} /> Radio A</label>
+        <label class="check"><input type="checkbox" bind:checked={protect.genius.port_b} /> Radio B</label>
+        <label title="Where the radios are switched: no antenna at all, or a spare antenna port with nothing on it">
+          Switch them to
+          <select bind:value={protect.genius.antenna}>
+            <option value={0}>No antenna (all disconnected)</option>
+            {#each geniusAntennas.length ? geniusAntennas : Array.from({ length: 8 }, (_, i) => ({ id: i + 1, name: "" })) as a (a.id)}
+              <option value={a.id}>Port {a.id}{a.name ? `: ${a.name}` : ""} (a spare, with nothing on it)</option>
+            {/each}
+          </select>
+        </label>
+      </div>
+    {/if}
     <div class="row">
-      <label class="check"><input type="checkbox" bind:checked={protect.genius.port_a} /> Radio A</label>
-      <label class="check"><input type="checkbox" bind:checked={protect.genius.port_b} /> Radio B</label>
-      <label title="Where the radios are switched: no antenna at all, or a spare antenna port with nothing on it">
-        Switch them to
-        <select bind:value={protect.genius.antenna}>
-          <option value={0}>No antenna (all disconnected)</option>
-          {#each geniusAntennas.length ? geniusAntennas : Array.from({ length: 8 }, (_, i) => ({ id: i + 1, name: "" })) as a (a.id)}
-            <option value={a.id}>Port {a.id}{a.name ? `: ${a.name}` : ""} (a spare, with nothing on it)</option>
-          {/each}
-        </select>
-      </label>
-    </div>
-    <div class="row">
-      <button onclick={geniusRead} disabled={protectBusy !== "" || !protect.genius.address.trim()}>{protectBusy === "genius-read" ? "Reading…" : "Read antennas"}</button>
+      <button onclick={geniusRead} disabled={protectBusy !== "" || !protect.genius.address.trim()}>{protectBusy === "genius-read" ? "Reading…" : ultima ? "Read status" : "Read antennas"}</button>
       <button onclick={() => geniusSwitch(true)} disabled={protectBusy !== "" || !protect.genius.address.trim()}>{protectBusy === "genius-off" ? "Disconnecting…" : "Disconnect now"}</button>
       <button onclick={() => geniusSwitch(false)} disabled={protectBusy !== "" || !protect.genius.address.trim()}>{protectBusy === "genius-on" ? "Reconnecting…" : "Reconnect"}</button>
     </div>
@@ -1383,11 +1426,11 @@
     </div>
     {#if plugSaid}<p class="status" class:bad={plugSaid.bad} class:ok={!plugSaid.bad}>{plugSaid.text}</p>{/if}
     <p class="hint">
-      Both are reached on your own network, so QSOXchange must be running on a computer there. Give the Antenna Genius
-      and each plug a fixed address in your router, so they're always where it looks. The radios are never switched
-      while they're transmitting: it waits up to 20 seconds for them to stop. Disconnecting takes each radio off following the
-      band (and off the FlexRadio, if it's on one), so a band change can't put an antenna back. Reconnect puts each
-      radio back as it was, even after QSOXchange has been closed. The plugs sign in with your Tapo account; if one
+      Both are reached on your own network, so QSOXchange must be running on a computer there. Give the antenna
+      switch and each plug a fixed address in your router, so they're always where it looks. The antennas are never
+      switched while a radio is transmitting: it waits up to 20 seconds for it to stop. An Antenna Genius's radios
+      are taken off following the band (and off the FlexRadio, if they're on one), so a band change can't put an
+      antenna back. Reconnect puts it all back as it was, even after QSOXchange has been closed. The plugs sign in with your Tapo account; if one
       turns the sign-in down, its message says what to change in the Tapo app. The password is kept in QSOXchange's
       settings on this computer, not in your logs.
     </p>

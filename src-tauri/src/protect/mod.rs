@@ -5,9 +5,11 @@
 //!
 //! - A TP-Link Tapo plug (P100 and its kin), on the network (`plug`).
 //! - A 4O3A Antenna Genius (the 8x2 and its kin), on the network (`genius`).
+//! - An UltimaRF antenna selector, on the network (`ultima`).
 
 pub mod genius;
 pub mod plug;
+pub mod ultima;
 
 use serde::{Deserialize, Serialize};
 
@@ -36,23 +38,37 @@ pub struct PlugConfig {
     pub password: String,
 }
 
-/// The antenna switch.
+/// Which antenna switch the station has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchKind {
+    /// A 4O3A Antenna Genius.
+    #[default]
+    Genius,
+    /// An UltimaRF antenna selector.
+    Ultima,
+}
+
+/// The antenna switch (its settings are kept as `genius`, the first there was).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeniusConfig {
     pub act: Act,
-    /// Its address on the network (port 9007 unless another is given).
+    pub kind: SwitchKind,
+    /// Its address on the network (the Antenna Genius's port 9007, or the UltimaRF's 5005, unless another is given).
     pub address: String,
     /// The radio ports disconnected: A and B.
     pub port_a: bool,
     pub port_b: bool,
     /// The antenna port they're switched to: 0 for none (nothing connected), or a spare port with nothing on it.
     pub antenna: u8,
+    /// The UltimaRF's port switched to in a storm, 1 to 4 (0: not chosen): it can't leave them all disconnected.
+    pub storm_port: u8,
 }
 
 impl Default for GeniusConfig {
     fn default() -> Self {
-        GeniusConfig { act: Act::Off, address: String::new(), port_a: true, port_b: true, antenna: 0 }
+        GeniusConfig { act: Act::Off, kind: SwitchKind::Genius, address: String::new(), port_a: true, port_b: true, antenna: 0, storm_port: 0 }
     }
 }
 
