@@ -15,6 +15,9 @@ themselves, and the phone app says when there's a new one. Free, and open source
   which fills in what's needed (with passwords and keys left out).
 - **Supporting it:** QSOXchange is free and will stay free; [here's how you can help](#supporting-qsoxchange).
 
+![QSOXchange's main window: the band spectrum with spots, the entry line and keyer, the log, and the DXCC, band,
+conditions and grey line panels](docs/images/main-window.png)
+
 ## Highlights
 
 - **Over 70 contests with live scoring**, worldwide, Oceania, North American, European and Asian, with dupe
@@ -29,6 +32,17 @@ themselves, and the phone app says when there's a new one. Free, and open source
   want, antennas disconnected at a 4O3A Antenna Genius and power switched off at TP-Link Tapo plugs before it arrives.
 - **Every award in one place:** DXCC, WAZ, WAS, WPX, IOTA, VUCC, the WIA awards and more, from QRZ.com, Club Log, LoTW
   and eQSL confirmations.
+
+<table>
+  <tr>
+    <td width="70%"><img src="docs/images/park-activation.png" alt="A park activation: the park's details and map, progress toward a valid activation for each park, and park spots to hunt"></td>
+    <td width="30%"><img src="docs/images/side-panels.png" alt="The side panels: the rotator's compass, the DX cluster, DXpeditions on the air, and contests coming up"></td>
+  </tr>
+  <tr>
+    <td>A park activation (POTA and WWFF together): the park and its map, kept for the field, how far to a valid activation, and park spots.</td>
+    <td>The rotator, the DX cluster, DXpeditions and contests coming up.</td>
+  </tr>
+</table>
 
 ## What it does
 
@@ -96,6 +110,8 @@ themselves, and the phone app says when there's a new one. Free, and open source
 - **Protecting the station** when a storm comes: antenna switches (4O3A Antenna Genius; UltimaRF) disconnected and
   TP-Link Tapo plugs switched off, on a button on the warning or by themselves when the storm is close. Never while a
   radio is transmitting, and put back only when you say.
+
+  <img src="docs/images/storm-watch.png" width="480" alt="A storm watch warning with buttons to disconnect the antennas and switch the power off, and when that will be done by itself">
 
 ### On screen
 - **DX cluster** with filters, the Reverse Beacon Network and PSK Reporter, an alert when you're spotted, and a
