@@ -5,9 +5,15 @@
 One database for every log, from a weekend contest to years of everyday DX, with POTA, WWFF and SOTA activations that
 work offline in the field, and a phone app that logs at the park and hands the log to the computer at home.
 
-**[Download the latest release](https://github.com/ezypezy22/qsoxchange/releases/latest)**: a Windows installer, a
-universal macOS `.dmg`, Linux `.deb`, `.rpm` and AppImage, and an Android `.apk`. Installed copies on a computer update
-themselves, and the phone app says when there's a new one. Free, and open source under the GPL.
+| Your computer | Get it |
+| --- | --- |
+| **Windows** | **[From the Microsoft Store](https://apps.microsoft.com/detail/9NSB8G11CD1V)** (recommended): signed, so it installs without a warning, and the Store keeps it up to date. The installer (`.exe` or `.msi`) is on the [Releases page](https://github.com/ezypezy22/qsoxchange/releases/latest) too. |
+| **macOS** | The universal `.dmg` from the [Releases page](https://github.com/ezypezy22/qsoxchange/releases/latest). |
+| **Linux** | The `.deb`, `.rpm` or AppImage from the [Releases page](https://github.com/ezypezy22/qsoxchange/releases/latest). |
+| **Android** | The `.apk` from the [Releases page](https://github.com/ezypezy22/qsoxchange/releases/latest), on the phone or tablet (Android 8 or later). |
+
+Copies from the Releases page update themselves, and the phone app says when there's a new one. Free, and open source
+under the GPL.
 
 - **How to use it:** the [user guide on the wiki](https://github.com/ezypezy22/qsoxchange/wiki).
 - **What's changed:** the [CHANGELOG](CHANGELOG.md).
