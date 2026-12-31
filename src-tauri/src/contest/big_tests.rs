@@ -884,6 +884,44 @@ fn iota_scores_island_and_world_stations_differently() {
 }
 
 #[test]
+fn ww_pmc_scores_pmc_and_nonpmc_stations() {
+    let d = def("ww-pmc");
+    // A PMC station, in Ljubljana.
+    let pmc = setup("ww-pmc", "S50A", "LJA");
+    let q = [
+        qso(1, 1, "DL1ABC", "20m", "PH", "LJA", "14"),  // a NONPMC station: 5
+        qso(2, 2, "S51B", "20m", "PH", "LJA", "lja"),   // the same city: 5, and LJA a multiplier (typed small)
+        qso(3, 3, "DL2BER", "20m", "PH", "LJA", "BER"), // another city: 10
+        qso(4, 4, "DL2BER", "20m", "CW", "LJA", "BER"), // the same station on CW: 10, and BER again on CW
+        qso(5, 5, "DL2BER", "20m", "CW", "LJA", "BER"), // again on 20m CW: a dupe
+        qso(6, 6, "JA1ABC", "40m", "PH", "LJA", "TOK"), // 10, a new band
+        qso(7, 7, "JA2ABC", "40m", "PH", "LJA", "TOK"), // the same city, band and mode: points, no new multiplier
+        qso(8, 8, "DL3ABC", "20m", "PH", "LJA", "XYZ"), // neither a city nor a zone
+    ];
+    let e = run(&d, &pmc, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points[..4], [5.0, 5.0, 10.0, 10.0]);
+    assert!(e.results[4].dupe);
+    assert_eq!(points[5..7], [10.0, 10.0]);
+    assert!(e.results[7].warning.as_deref().unwrap().contains("not a PMC reference or a CQ zone"), "{:?}", e.results[7].warning);
+    // 20m phone: LJA, BER; 20m CW: BER; 40m phone: TOK. A CQ zone isn't a multiplier.
+    assert_eq!(e.score.groups[0].mults, 4);
+    assert_eq!(e.results[2].mult, "BER");
+    assert!(!e.results[6].new_mult);
+    assert!(e.results[0].mult.is_empty());
+    // A NONPMC station (zone 30): 25 for a PMC station, 5 for a NONPMC one.
+    let nonpmc = setup("ww-pmc", "VK3AAA", "30");
+    let e = run(&d, &nonpmc, &[qso(1, 1, "S50A", "20m", "PH", "30", "LJA"), qso(2, 2, "ZL1ABC", "20m", "PH", "30", "32")]);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [25.0, 5.0]);
+    assert!(e.results.iter().all(|r| r.warning.is_none()));
+    assert_eq!(e.score.total, 30.0, "30 points times one multiplier (LJA)");
+    // Cabrillo: the city as sent, a zone as two digits.
+    let line = squeeze(&cabrillo::qso_line(&d, "VK3AAA", &qso(1, 1, "S50A", "20m", "PH", "5", "lja")));
+    assert!(line.ends_with("VK3AAA 59 05 S50A 59 LJA"), "{line}");
+}
+
+#[test]
 fn iota_cabrillo_and_import() {
     let d = def("rsgb-iota");
     let mut x = qso(1, 1, "VK9XY", "20m", "PH", "OC-001", "oc003");

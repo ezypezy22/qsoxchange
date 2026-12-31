@@ -1,0 +1,218 @@
+# WW PMC (Peace Messenger Cities) Contest, organised by S59DCD (Slovenj Gradec, a Peace Messenger City)
+# https://www.s59dcd.si/index.php/sl/ww-pmc/ww-pmc-contest-rules
+#
+# The first full weekend of January, 1200 UTC Saturday to 1200 UTC Sunday (2027: 2 and 3 January). 160, 80, 40, 20,
+# 15 and 10 m, CW and SSB. Cabrillo within 7 days, by the upload link:
+# https://www.vhfmanager.net/modules/log_reception.php?ContestID=471
+#
+# A PMC station (within 50 km of a Peace Messenger City's centre, or a member of a club based there, or /P from one)
+# sends RS(T) and its city's PMC reference (59 LJA); everyone else, NONPMC, sends RS(T) and their CQ zone (59 15). Your
+# own: your city's reference if you're a PMC station, your CQ zone if you're not.
+#
+# Points, the same on every band and mode, and scored as RSGB IOTA's islands are: NONPMC to NONPMC 5; a PMC station
+# working a NONPMC one 5, and the NONPMC station 25; two PMC stations in different cities 10 each, in the same city 5.
+# Multipliers: the different PMC references worked on each band on CW, plus those on each band on SSB. Score: points
+# times multipliers. Each station once on each band and mode.
+#
+# The rules give no Cabrillo contest name or category values: WW-PMC is the name used here, and the categories are
+# the standard ones (PMC or NONPMC is told from what you send). Rules checked against the page dated November 2015.
+#
+# The PMC references (the organisers' list of the cities):
+#   ABI Abidjan
+#   ANT Antwerpen
+#   ARN Arnhem
+#   ASI Assisi
+#   ATL Atlanta
+#   BNG Bandung
+#   BAN Bangui
+#   BCA Barcelona
+#   BEI Beijing
+#   BEN Berane
+#   BER Berlin
+#   BGT Bogota
+#   BRV Brighton & Hove
+#   BUA Buenos Aires
+#   CAC Caracas
+#   CAM Cambridge USA
+#   CHA Chiapas
+#   CHI Chicago
+#   COM Como
+#   CON Concord
+#   COV Coventry
+#   DAK Dakar
+#   DEL Delphi
+#   DHA Dhaka
+#   FIR Firenze
+#   FRE Freetown
+#   FHN Friedrichshafen
+#   GEN Geneve
+#   GVD Grandvillard
+#   GMC Gornji Milanovac
+#   HAL Hammam-Lif
+#   HEL Helsinki
+#   HIR Hiroshima
+#   JEU Jeju
+#   JER Jericho
+#   KAL Kalavrita
+#   KTS Kantanos
+#   KIE Kiev
+#   KOB Kobenhavn
+#   KOE Kosice
+#   KTR Kotor
+#   KRA Kragujevac
+#   KRU Krusevac
+#   KMV Kumanovo
+#   KYR Kyrenia
+#   HDL L'Hospitalet de Llobregat
+#   LEF Lefkoniko
+#   LHA La Habana
+#   LAM Lamia
+#   LAP La Paz
+#   LPS La Plaine sur Mer
+#   LIB Libreville
+#   LIG Liege
+#   LIM Lima
+#   LIS Lisboa
+#   LJA Ljubljana
+#   LOM Lome
+#   LUB Lublin
+#   MDI Madrid
+#   MAP Maputo
+#   MRH Marrakech
+#   MZO Marzabotto
+#   MEL Melbourne
+#   MSL Messolonghi
+#   MXY Mexico City
+#   MIL Milano
+#   MKE Milton Keynes
+#   MIN Minsk
+#   MOR Morphou
+#   MOS Moscow
+#   NAB Nablus
+#   NAG Nagasaki
+#   NED New Delhi
+#   NEH New Haven
+#   ORE Orestiada
+#   OSW Oswiecim
+#   PAU Paju
+#   POK Plonsk
+#   PTV Poltava
+#   POR Pori
+#   PLP Prilep
+#   PRA Praha
+#   PUE Puebla
+#   QIO Quito
+#   RAV Ravenna
+#   RIJ Rijswijk
+#   ROM Roma
+#   HRO Rostock
+#   SCA Strumica
+#   SFR San Francisco
+#   SJO San Jose
+#   SPE Sankt-Peterburg
+#   SAR Sarajevo
+#   SHE Sheffield
+#   SLG Slovenj Gradec
+#   SOI Soci
+#   SPA Sparta
+#   SPL Split
+#   SRK Sremski Karlovci
+#   STO Stockholm
+#   SUW Suwon
+#   TAS Tashkent
+#   TBL Tbilisi
+#   TOK Tokyo
+#   TOR Toronto
+#   TON Torun
+#   VAN Vancouver
+#   VER Verdun
+#   VIS Villa El Salvador
+#   VLA Vladivostok
+#   VOL Volgograd
+#   WAR Warszawa
+#   WLN Wielun
+#   WIE Wien
+#   WOL Wollongong
+#   WRO Wroclaw
+#   YSO Yamoussoukro
+#   YOK Yokohama
+#   ZGB Zagreb
+#   ZUR Zurrieq
+id = "ww-pmc"
+name = "WW PMC (Peace Messenger Cities)"
+region = "Europe"
+cabrillo_name = "WW-PMC"
+aliases = ["WWPMC", "PMC"]
+rules_url = "https://www.s59dcd.si/index.php/sl/ww-pmc/ww-pmc-contest-rules"
+duration_minutes = 1440
+default_start_utc = "12:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m"]
+modes = ["PH", "CW"]
+exchange = ["rst", "number"]
+number_label = "PMC ref or CQ zone"
+number_rules = "reference"
+
+[references]
+item = "PMC reference"
+codes = [
+  "ABI", "ANT", "ARN", "ASI", "ATL", "BNG", "BAN", "BCA", "BEI", "BEN", "BER", "BGT",
+  "BRV", "BUA", "CAC", "CAM", "CHA", "CHI", "COM", "CON", "COV", "DAK", "DEL", "DHA",
+  "FIR", "FRE", "FHN", "GEN", "GVD", "GMC", "HAL", "HEL", "HIR", "JEU", "JER", "KAL",
+  "KTS", "KIE", "KOB", "KOE", "KTR", "KRA", "KRU", "KMV", "KYR", "HDL", "LEF", "LHA",
+  "LAM", "LAP", "LPS", "LIB", "LIG", "LIM", "LIS", "LJA", "LOM", "LUB", "MDI", "MAP",
+  "MRH", "MZO", "MEL", "MSL", "MXY", "MIL", "MKE", "MIN", "MOR", "MOS", "NAB", "NAG",
+  "NED", "NEH", "ORE", "OSW", "PAU", "POK", "PTV", "POR", "PLP", "PRA", "PUE", "QIO",
+  "RAV", "RIJ", "ROM", "HRO", "SCA", "SFR", "SJO", "SPE", "SAR", "SHE", "SLG", "SOI",
+  "SPA", "SPL", "SRK", "STO", "SUW", "TAS", "TBL", "TOK", "TOR", "TON", "VAN", "VER",
+  "VIS", "VLA", "VOL", "WAR", "WLN", "WIE", "WOL", "WRO", "YSO", "YOK", "ZGB", "ZUR",
+]
+
+# When it runs, for the contests on now and coming up: the first full weekend of January.
+[[schedule]]
+month = 1
+weekend = "first"
+at = ["12:00"]
+
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "points_times_mults"
+
+# PMC stations are the "islands", NONPMC stations the "world".
+[scoring.points]
+kind = "island"
+island_to_world = 5
+island_same_ref = 5
+island_other_ref = 10
+world_to_world = 5
+world_to_island = 25
+
+[multiplier]
+kind = "reference"
+per = ["band", "mode"]
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (high 1500 W, low 100 W, QRP 5 W; QRP and multi-op are mixed mode only)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["MIXED", "CW", "SSB"]
+default = "MIXED"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Band (all bands only)"
+options = ["ALL"]
+default = "ALL"

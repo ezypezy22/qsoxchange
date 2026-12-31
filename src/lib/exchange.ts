@@ -134,6 +134,12 @@ export function sentNumberProblem(contest: ContestDef, value: string): string | 
     case "arrl10":
       // DX stations send a serial number, which is added for them, so there is nothing to enter.
       return v === "" || /^[A-Z]{2,4}$/.test(v) ? null : "Enter your state or province (like CT) if you're in W, VE or Mexico, otherwise leave it empty.";
+    case "reference": {
+      // Your city's (or other) reference if you have one, your CQ zone if you haven't.
+      const item = contest.references?.item ?? "reference";
+      const zone = /^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 40;
+      return zone || (contest.references?.codes ?? []).includes(v) ? null : `Enter your ${item} (like LJA) if you have one, otherwise your CQ zone, from 1 to 40.`;
+    }
     case "iota":
       // A world station has no reference to send, so empty is right for it.
       return v === "" || /^(AF|AN|AS|EU|NA|OC|SA)-?\d{3}$/.test(v) ? null : "Enter your IOTA reference, like OC-001, or leave it empty if you are not on an island.";

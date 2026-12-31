@@ -360,6 +360,17 @@ fn structured_problem(def: &ContestDef, q: &Qso, places: &Places) -> Option<Stri
         // Island stations send a reference and world stations nothing, so empty is fine.
         NumberRules::Iota => (!x.is_empty() && rules::iota_ref(x).is_none())
             .then(|| format!("{} is not an IOTA reference, like OC-001", x.to_ascii_uppercase())),
+        // A station with a reference sends it (LJA); everyone else their CQ zone.
+        NumberRules::Reference => {
+            let item = def.references.as_ref().map_or("reference", |r| r.item.as_str());
+            (def.reference(x).is_none() && rules::cq_zone(x).is_none()).then(|| {
+                if x.is_empty() {
+                    format!("received {item} or CQ zone missing")
+                } else {
+                    format!("{} is not a {item} or a CQ zone", x.to_ascii_uppercase())
+                }
+            })
+        }
         // Most stations aren't in a park, so empty is fine.
         NumberRules::Pota => (!x.is_empty() && rules::park_refs(x).is_none())
             .then(|| format!("{} is not a park reference, like US-1234", x.to_ascii_uppercase())),
@@ -650,8 +661,9 @@ fn basic_points(def: &ContestDef, setup: &LogSetup, q: &Qso, places: &Places) ->
             world_to_world,
             world_to_island,
         } => {
-            let mine = rules::iota_ref(&setup.sent_number);
-            let theirs = rules::iota_ref(&q.rcvd_exch);
+            // An island's IOTA reference (RSGB IOTA), or a reference from the contest's list (WW PMC's cities).
+            let mine = def.reference(&setup.sent_number);
+            let theirs = def.reference(&q.rcvd_exch);
             let p = match (&mine, &theirs) {
                 (Some(_), None) => *island_to_world,
                 (Some(a), Some(b)) if a == b => *island_same_ref,
@@ -894,6 +906,7 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
         },
         MultKind::Callsign => callsign::normalize(&q.call),
         MultKind::Iota => rules::iota_ref(&q.rcvd_exch)?,
+        MultKind::Reference => def.reference(&q.rcvd_exch)?,
         MultKind::County => {
             // Only a YU or YT station sends a county.
             let theirs = places.of(&q.call)?;
@@ -1193,6 +1206,10 @@ fn kind_name(def: &ContestDef, kind: MultKind) -> String {
         MultKind::Society => "Society".into(),
         MultKind::Callsign => "Callsign".into(),
         MultKind::Iota => "IOTA".into(),
+        MultKind::Reference => def.references.as_ref().map_or("Reference".into(), |r| {
+            let mut c = r.item.chars();
+            c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+        }),
         MultKind::County => "County".into(),
         MultKind::GridField => "Grid field".into(),
         MultKind::HomeArea => "Home area".into(),
