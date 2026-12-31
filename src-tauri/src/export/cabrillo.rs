@@ -30,6 +30,11 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
         // Commonwealth: HQ from a headquarters station, and "--" from everyone else.
         NumberRules::Commonwealth => if rules::is_hq(n) { "HQ".into() } else { "--".into() },
         NumberRules::Iota => rules::iota_ref(n).unwrap_or_default(),
+        // A reference (LJA), or a CQ zone, two digits.
+        NumberRules::Reference => def
+            .reference(n)
+            .or_else(|| rules::cq_zone(n).map(|z| format!("{z:02}")))
+            .unwrap_or_else(|| n.trim().to_ascii_uppercase()),
         // NAQP: the name and location; from outside North America, DX in place of a location.
         NumberRules::Naqp => match rules::naqp(n) {
             Some((name, place)) => format!("{name:<10} {}", place.unwrap_or_else(|| "DX".into())),

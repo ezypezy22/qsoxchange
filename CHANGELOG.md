@@ -7,6 +7,20 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
+## [Unreleased]
+
+### Added
+
+- **The WW PMC (Peace Messenger Cities) contest**, the first full weekend of January, 1200 to 1200 UTC (2027: 2 and 3
+  January), on 160 to 10 m, CW and SSB. A PMC station sends its city's reference (59 LJA) and everyone else their CQ
+  zone (59 15); the 120 cities' references are checked as they're typed. Points as the rules have them: 5 between
+  NONPMC stations, 25 for a NONPMC station working a PMC one (5 the other way), 10 between PMC stations in different
+  cities and 5 in the same one. Multipliers: the cities worked on each band and mode. Cabrillo for the organisers'
+  upload page.
+- **Contests can have a list of references** of their own (`[references]`, with `number_rules = "reference"`): stations
+  that have one send it, everyone else their CQ zone, scored as RSGB IOTA's islands are and counted with a
+  `reference` multiplier. See Custom contests on the wiki.
+
 ## [26.12.49] - 2026-12-31
 
 ### Added

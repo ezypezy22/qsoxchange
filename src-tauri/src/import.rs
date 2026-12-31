@@ -319,6 +319,12 @@ fn n1mm_exchange(rec: &Record, def: &ContestDef) -> String {
             .map(|k| get(rec, k))
             .find_map(|s| s.split_whitespace().find_map(crate::contest::rules::iota_ref))
             .unwrap_or_default(),
+        // A reference from the contest's list (a PMC city), wherever the logger kept it, or else the CQ zone.
+        NumberRules::Reference => ["APP_N1MM_EXCHANGE1", "SRX_STRING", "COMMENT"]
+            .iter()
+            .map(|k| get(rec, k))
+            .find_map(|s| s.split_whitespace().find_map(|w| def.reference(w)))
+            .unwrap_or_else(|| get(rec, "CQZ")),
         // The name: N1MM keeps it in NAME; the serial is SRX, read on its own.
         NumberRules::Name => get(rec, "NAME"),
         NumberRules::Cwt => {

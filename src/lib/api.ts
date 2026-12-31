@@ -37,6 +37,9 @@ export interface ContestDef {
   schedule?: Schedule[];
   /** For `number_rules = "home"`: the home countries' codes, and what everyone else sends. */
   home?: { label: string; codes: string[]; others_send_itu_zone?: boolean } | null;
+  /** For `number_rules = "reference"`: the references stations that have one send (WW PMC's cities); everyone else
+   * sends their CQ zone. */
+  references?: { codes: string[]; item: string } | null;
   /** How long single operators may be on the air, in minutes, where the rules limit it. */
   max_on_minutes?: number | null;
   /** How long a gap must be to count as off time (30 minutes unless the rules say longer). */
@@ -1039,7 +1042,7 @@ export interface KeyerInfo {
 }
 
 /** What the number field holds, for contests whose exchange has a fixed shape. */
-export type NumberRules = "plain" | "cq_zone" | "arrl_dx" | "sweepstakes" | "jidx" | "age" | "cq160" | "iaru" | "arrl10" | "field_day" | "cwt" | "iota" | "yudx" | "pota" | "sota" | "cq_ww_rtty" | "home" | "naqp" | "alara" | "name";
+export type NumberRules = "plain" | "cq_zone" | "arrl_dx" | "sweepstakes" | "jidx" | "age" | "cq160" | "iaru" | "arrl10" | "field_day" | "cwt" | "iota" | "yudx" | "pota" | "sota" | "cq_ww_rtty" | "home" | "naqp" | "alara" | "name" | "reference";
 
 /** A POTA park or WWFF reference: what and where it is. */
 export interface ParkInfo {

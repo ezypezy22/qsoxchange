@@ -90,7 +90,7 @@ conditions and grey line panels](docs/images/main-window.png)
   Digital and Field Day; the North American QSO Party (CW, SSB, RTTY) and the NCCC Sprint.
 - **Europe:** WAE DX (CW, SSB, RTTY), RSGB IOTA and Commonwealth (BERU), EU DX, Russian DX, King of Spain (CW, SSB),
   REF (CW, SSB), UBA DX (CW, SSB), Scandinavian Activity (CW, SSB), Worked All Germany, PACC, SP DX, HA DX, LZ DX, 9A
-  DX, YUDX and Holyland DX.
+  DX, YUDX, Holyland DX and WW PMC (Peace Messenger Cities).
 - **Asia:** All Asian DX (CW, Phone) and JIDX (CW, SSB).
 - A **generic contest** for events that aren't listed, and your own contest definitions (below).
 - **Multi-operator:** several computers on one log, over the network.

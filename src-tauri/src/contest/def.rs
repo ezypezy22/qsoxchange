@@ -110,6 +110,10 @@ pub struct ContestDef {
     /// oblast), and what the code can be. Everyone else sends a serial number, or nothing.
     #[serde(default)]
     pub home: Option<HomeArea>,
+    /// For `number_rules = "reference"`: the references the stations that have one send (WW PMC's Peace Messenger
+    /// Cities, LJA, BER); everyone else sends their CQ zone.
+    #[serde(default)]
+    pub references: Option<References>,
     /// Places at least one of the two stations must be in, as DXCC entity numbers ("339" for Japan), or a
     /// number and a call area ("15:0" for Asiatic Russia's 0 district), as in the Asia-Pacific Sprint.
     #[serde(default)]
@@ -255,6 +259,20 @@ impl HomeArea {
     }
 }
 
+/// A contest's list of references (`number_rules = "reference"`), sent by the stations that have one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct References {
+    /// The valid references, e.g. LJA and BER.
+    pub codes: Vec<String>,
+    /// What one is called, for messages, e.g. "PMC reference".
+    #[serde(default = "default_reference_item")]
+    pub item: String,
+}
+
+fn default_reference_item() -> String {
+    "reference".into()
+}
+
 fn default_number_label() -> String {
     "Nr".into()
 }
@@ -369,6 +387,10 @@ pub enum NumberRules {
     /// The ALARA Contest: the operator's name and whether they're an ALARA member, another YL or an OM ("JENNY
     /// ALARA", "SUE YL", "BOB OM"), in either order.
     Alara,
+    /// A reference from the contest's list (`[references]`) from the stations that have one, a CQ zone from everyone
+    /// else: WW PMC's Peace Messenger Cities. Scored as RSGB IOTA's islands are (`kind = "island"`), and counted by
+    /// a `reference` multiplier.
+    Reference,
 }
 
 /// Who may work whom, in contests where stations are "home" or "away" (W/VE and the rest, or Japan and DX).
@@ -731,6 +753,8 @@ pub enum MultKind {
     Callsign,
     /// An IOTA reference, as in the RSGB IOTA contest.
     Iota,
+    /// A reference from the contest's list (`number_rules = "reference"`): WW PMC's Peace Messenger Cities.
+    Reference,
     /// A Serbian county in a YUDX exchange.
     County,
     /// The grid field (the locator's first two letters, such as QF) received, as in WW Digi.
@@ -803,6 +827,19 @@ pub struct CategoryField {
 }
 
 impl ContestDef {
+    /// The reference in what a station sent, as the contest counts it: an IOTA reference (RSGB IOTA), or one from the
+    /// contest's list (`number_rules = "reference"`). None for a station that has none (a world station, a CQ zone).
+    pub fn reference(&self, sent: &str) -> Option<String> {
+        match self.number_rules {
+            NumberRules::Iota => crate::contest::rules::iota_ref(sent),
+            NumberRules::Reference => {
+                let s = sent.trim().to_ascii_uppercase();
+                self.references.as_ref()?.codes.iter().any(|c| c.eq_ignore_ascii_case(&s)).then_some(s)
+            }
+            _ => None,
+        }
+    }
+
     /// Every multiplier this contest counts.
     pub fn all_multipliers(&self) -> impl Iterator<Item = &Multiplier> {
         self.multiplier.iter().chain(self.multipliers.iter())
@@ -1004,6 +1041,7 @@ impl ContestDef {
                     | MultKind::ItuZone
                     | MultKind::Society
                     | MultKind::Iota
+                    | MultKind::Reference
                     | MultKind::County
             );
             if needs_number && !self.has_field(ExchField::Number) {
@@ -1029,6 +1067,9 @@ impl ContestDef {
             if m.kind == MultKind::Iota && self.number_rules != NumberRules::Iota {
                 return Err(format!("{}: IOTA multipliers need number_rules = \"iota\"", self.id));
             }
+            if m.kind == MultKind::Reference && self.number_rules != NumberRules::Reference {
+                return Err(format!("{}: reference multipliers need number_rules = \"reference\"", self.id));
+            }
             // ITU zones are sent in IARU HF, and by everyone outside the home countries in the 9A DX Contest.
             let zones_sent = self.number_rules == NumberRules::Home && self.home.as_ref().is_some_and(|h| h.others_send_itu_zone);
             if matches!(m.kind, MultKind::ItuZone | MultKind::Society)
@@ -1046,6 +1087,9 @@ impl ContestDef {
         }
         if self.number_rules == NumberRules::Home && self.home.is_none() {
             return Err(format!("{}: number_rules = \"home\" needs [home]", self.id));
+        }
+        if self.number_rules == NumberRules::Reference && self.references.as_ref().is_none_or(|r| r.codes.is_empty()) {
+            return Err(format!("{}: number_rules = \"reference\" needs [references] with its codes", self.id));
         }
         if self.number_rules.is_structured() && !self.has_field(ExchField::Number) {
             return Err(format!("{}: number_rules needs a number in the exchange", self.id));
