@@ -7,7 +7,7 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
-## [Unreleased]
+## [26.12.50] - 2026-12-31
 
 ### Added
 
@@ -20,6 +20,12 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 - **Contests can have a list of references** of their own (`[references]`, with `number_rules = "reference"`): stations
   that have one send it, everyone else their CQ zone, scored as RSGB IOTA's islands are and counted with a
   `reference` multiplier. See Custom contests on the wiki.
+
+### Changed
+
+- **On Windows, the Microsoft Store is the recommended way to install QSOXchange**: its copy is signed by Microsoft, so
+  it installs without a warning, and the Store keeps it up to date. The project page and the release notes now say so;
+  the installer stays for anyone who'd rather not use the Store.
 
 ## [26.12.49] - 2026-12-31
 
