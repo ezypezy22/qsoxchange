@@ -9,12 +9,24 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## [Unreleased]
 
+### Added
+
+- **The DX Marathon Challenge** in Awards: the Marathon's countries and zones counted again on each of 80 to 10 m for the
+  year, with the total over the eight bands.
+- **Entering the DX Marathon**, under **Your entry** in its Awards page: **Export for DX Marathon…** saves the year's
+  contacts from every log kept as your callsigns (up to two) as one ADIF for entry.dxmarathon.com, with each contact's
+  country, zone and WAE region, and without /MM and /AM stations, which don't count. Your class, power, antennas and
+  overlays (Youth, YL, Classic, single band or mode) are kept on the computer, and **Copy entry details** puts them
+  with your score, ready for the entry form.
+
 ### Fixed
 
 - **The DX Marathon counts CQ's countries**, as its log checker does: WAE's own countries (Sicily, African Italy,
   European Turkey, the Vienna International Centre, Shetland and Bear Island) count apart from the DXCC entity they're
   in, as the Marathon's country list has them. A Sicilian station counted as Italy. A spot of one is flagged as a new
   Marathon country too. DXCC and the other awards count them as before.
+- **A UK call with no regional letter** (G0ABC, M3QRS, 2E0ABC) counts as England in the DX Marathon, wherever it is, as
+  its rules have it; a call with one (GM, GW, MM...) counts for its region.
 - **ADIF exports say which WAE country a contact is in** (ADIF's REGION: SY for Sicily, IV for the Vienna International
   Centre, SI for Shetland...), which the DX Marathon's log checker counts by; it matched them by prefix, with a warning
   for each.

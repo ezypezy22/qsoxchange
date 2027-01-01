@@ -29,6 +29,7 @@
     potaLog = false,
     onclose,
     ondxcc,
+    onmarathonexport,
   }: {
     qsos: QsoRow[];
     /** A park activation's log: its exchange is the other station's park. */
@@ -38,7 +39,92 @@
     onclose: () => void;
     /** Open the DXCC window, for the Challenge, 5-Band DXCC and the countries over time. */
     ondxcc?: () => void;
+    /** Export a year's contacts for the DX Marathon, from the logs kept as these callsigns: what was said, or null. */
+    onmarathonexport?: (year: number, calls: string[]) => Promise<string | null>;
   } = $props();
+
+  // ---- The DX Marathon entry: what its entry form asks, kept on this computer to copy in. ----
+  const MARATHON_KEY = "qsoxchange.marathon.entry";
+  const HF_6_BANDS = ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"];
+  const MARATHON_CLASSES = ["Unlimited", "Limited", "Formula 100W", "Formula Unlimited", "QRP Unlimited"];
+  type MarathonEntry = {
+    calls: string;
+    klass: string;
+    power: string;
+    antennas: string;
+    youth: boolean;
+    born: string;
+    yl: boolean;
+    classic: boolean;
+    singleBand: string;
+    singleMode: string;
+  };
+  let entry = $state<MarathonEntry>({
+    calls: "",
+    klass: "Unlimited",
+    power: "",
+    antennas: "",
+    youth: false,
+    born: "",
+    yl: false,
+    classic: false,
+    singleBand: "",
+    singleMode: "",
+    ...(() => {
+      try {
+        return JSON.parse(localStorage.getItem(MARATHON_KEY) ?? "{}");
+      } catch {
+        return {};
+      }
+    })(),
+  });
+  $effect(() => {
+    const text = JSON.stringify(entry);
+    try {
+      localStorage.setItem(MARATHON_KEY, text);
+    } catch {
+      // Not kept: it lasts until the window closes.
+    }
+  });
+  let entryCalls = $derived((entry.calls.trim() || myCall.trim()).toUpperCase().split(/[\s,]+/).filter(Boolean).slice(0, 2));
+  let marathonSaid = $state<{ text: string; bad: boolean } | null>(null);
+  async function exportMarathon() {
+    if (!onmarathonexport || !def) return;
+    marathonSaid = null;
+    try {
+      const said = await onmarathonexport(yearFor(def) ?? thisYear, entryCalls);
+      if (said) marathonSaid = { text: said, bad: false };
+    } catch (e) {
+      marathonSaid = { text: errorText(e), bad: true };
+    }
+  }
+  /** What the entry form asks, as text to copy in. */
+  function entryText(score: string): string {
+    const overlays = [
+      entry.youth ? `Youth (born ${entry.born || "?"})` : "",
+      entry.yl ? "YL" : "",
+      entry.classic ? "Classic (CW and SSB only)" : "",
+      entry.singleBand ? `Single band ${entry.singleBand}` : "",
+      entry.singleMode ? `Single mode ${entry.singleMode}` : "",
+    ].filter(Boolean);
+    return [
+      `DX Marathon ${def ? yearFor(def) : ""}`,
+      `Callsigns: ${entryCalls.join(", ")}`,
+      `Class: ${entry.klass}`,
+      `Power: ${entry.power || "?"} W`,
+      `Antennas: ${entry.antennas || "?"}`,
+      `Overlays: ${overlays.length ? overlays.join(", ") : "none"}`,
+      score,
+    ].join("\n");
+  }
+  async function copyEntry(score: string) {
+    try {
+      await navigator.clipboard.writeText(entryText(score));
+      marathonSaid = { text: "Entry details copied: paste them beside the entry form at entry.dxmarathon.com", bad: false };
+    } catch (e) {
+      marathonSaid = { text: errorText(e), bad: true };
+    }
+  }
 
   const AWARD_KEY = "qsoxchange.awards.award";
   const SOURCES_KEY = "qsoxchange.awards.sources.";
@@ -216,10 +302,23 @@
 
   /** The DX Marathon's score: countries and zones worked in the year. */
   let marathon = $derived.by(() => {
-    if (def?.id !== "marathon") return null;
-    const ids = [...tallies.entries()].filter(([, t]) => cellOf(t, band) > 0).map(([id]) => id);
-    const countries = ids.filter((id) => id.startsWith("C")).length;
-    return { countries, zones: ids.length - countries };
+    if (def?.id !== "marathon" && def?.id !== "marathonchallenge") return null;
+    // Countries are DXCC's (C…) and WAE's own (W…); zones Z….
+    const count = (b: string) => {
+      const ids = [...tallies.entries()].filter(([, t]) => cellOf(t, b) > 0).map(([id]) => id);
+      const zones = ids.filter((id) => id.startsWith("Z")).length;
+      return { countries: ids.length - zones, zones };
+    };
+    if (def.id === "marathonchallenge") {
+      // The Challenge: each band's countries and zones, added up.
+      const each = def.bands.map((b) => count(b));
+      return {
+        countries: each.reduce((n, c) => n + c.countries, 0),
+        zones: each.reduce((n, c) => n + c.zones, 0),
+        challenge: true,
+      };
+    }
+    return { ...count(band), challenge: false };
   });
 
   let claimList = $derived(def ? claims(def, tallies, sources, band) : []);
@@ -324,9 +423,11 @@
           <div class="next">
             {#if marathon}
               <span>
-                Score <b>{marathon.countries + marathon.zones}</b>: {marathon.countries} countries and {marathon.zones} zones worked{band
-                  ? ` on ${band}`
-                  : ""}{cont ? ` with ${contName}` : ""} in {shownYear}
+                Score <b>{marathon.countries + marathon.zones}</b>: {marathon.countries} countries and {marathon.zones} zones worked{marathon.challenge
+                  ? `, added up over ${def.bands.length} bands`
+                  : band
+                    ? ` on ${band}`
+                    : ""}{cont ? ` with ${contName}` : ""} in {shownYear}
               </span>
             {/if}
           </div>
@@ -475,10 +576,54 @@
           {/if}
         </div>
 
+        {#if (def.id === "marathon" || def.id === "marathonchallenge") && marathon}
+          {@const score = `Score ${marathon.countries + marathon.zones}: ${marathon.countries} countries and ${marathon.zones} zones${marathon.challenge ? " (Challenge, over 8 bands)" : ""}`}
+          <details class="entry">
+            <summary>Your {shownYear} entry: export the log, and what the entry form asks</summary>
+            <div class="erow">
+              <label>Callsigns (up to two) <input bind:value={entry.calls} placeholder={myCall} autocomplete="off" spellcheck="false" /></label>
+              <label>Class
+                <select bind:value={entry.klass}>{#each MARATHON_CLASSES as c (c)}<option value={c}>{c}</option>{/each}</select>
+              </label>
+              <label>Power (W) <input bind:value={entry.power} inputmode="numeric" placeholder="100" /></label>
+            </div>
+            <label class="wide">Antennas (type, height, wire lengths: the restricted classes need them)
+              <input bind:value={entry.antennas} placeholder="Vertical 10 m high, 4 radials of 10 m" />
+            </label>
+            <div class="erow">
+              <label class="check"><input type="checkbox" bind:checked={entry.youth} /> Youth</label>
+              {#if entry.youth}<label>Born <input type="date" bind:value={entry.born} /></label>{/if}
+              <label class="check"><input type="checkbox" bind:checked={entry.yl} /> YL</label>
+              <label class="check" title="Only CW and SSB contacts count"><input type="checkbox" bind:checked={entry.classic} /> Classic</label>
+              <label>Single band
+                <select bind:value={entry.singleBand}><option value="">No</option>{#each HF_6_BANDS as b (b)}<option value={b}>{b}</option>{/each}</select>
+              </label>
+              <label>Single mode
+                <select bind:value={entry.singleMode}><option value="">No</option><option>Phone</option><option>CW</option><option>Digital</option></select>
+              </label>
+            </div>
+            <div class="erow">
+              {#if onmarathonexport}
+                <button onclick={exportMarathon} title="This year's contacts from every log kept as these callsigns, on 160 to 6 m, with each one's country, zone and WAE region, as one ADIF for the entry site">Export for DX Marathon…</button>
+              {/if}
+              <button onclick={() => copyEntry(score)}>Copy entry details</button>
+              <a href="https://entry.dxmarathon.com" target="_blank" rel="noreferrer">entry.dxmarathon.com</a>
+            </div>
+            {#if marathonSaid}<p class="small" class:bad={marathonSaid.bad} class:ok={!marathonSaid.bad}>{marathonSaid.text}</p>{/if}
+            <p class="muted small">
+              The export takes every log in your database kept as these callsigns, not just this one, and leaves out /MM and /AM
+              stations. Upload it at the entry site, and fill in the form there: the class, antennas and overlays above, ready to copy.
+              Entries close on 5 January of the next year.
+            </p>
+          </details>
+        {/if}
         <p class="muted small note">
           {#if def.workedOnly}
-            From the contacts in this log{cont ? ` with ${contName}` : ""} in {shownYear}: a contact worked counts, confirmed or not. CQ's Marathon counts a few
-            countries beyond DXCC's (see its rules), which aren't counted here.
+            From the contacts in this log{cont ? ` with ${contName}` : ""} in {shownYear}: a contact worked counts, confirmed or not. CQ's countries are
+            DXCC's, with Sicily, African Italy, European Turkey, the Vienna International Centre, Shetland and Bear Island apart from their
+            parent, and a UK call with no regional letter (G0ABC, M3QRS) is England wherever it is.{def.id === "marathonchallenge"
+              ? " The Challenge counts each country and zone again on each of 80 to 10 m."
+              : ""}
           {:else}
           From the contacts in this log{scope}. Counted as confirmed: {sources.length ? sourceList(sources) : "nothing (tick a source)"}.
           W is worked, not yet confirmed. The claim list gives the first confirmed contact for each {def.unitName}{band
@@ -767,6 +912,36 @@
   }
   .small {
     font-size: 0.78rem;
+  }
+  .entry {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .entry summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .erow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: end;
+    margin-top: 8px;
+  }
+  .entry label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 0.85rem;
+  }
+  .entry label.check {
+    flex-direction: row;
+    align-items: center;
+  }
+  .entry label.wide {
+    margin-top: 8px;
   }
   .note {
     margin: 8px 0 0;

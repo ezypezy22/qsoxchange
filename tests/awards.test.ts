@@ -161,6 +161,33 @@ test("DX Marathon: WAE's own countries (Sicily, Shetland, the VIC) count apart f
   assert.deepEqual([...tally(dxcc, contacts, { mode: "all", sources: [], year: null }).keys()].sort(), ["206", "248"]);
 });
 
+test("DX Marathon: a UK call with no regional letter is England, wherever it is", () => {
+  const m = award("marathon");
+  const units = (call: string, dxcc: number, wae = "") => m.unitOf(qso(call, { dxcc, wae, cqz: 14 })) as string[];
+  assert.deepEqual(units("G0FBJ", 279, "Shetland Islands"), ["C223", "Z14"], "in Shetland by the country file, England by the Marathon");
+  assert.deepEqual(units("M3QRS", 294), ["C223", "Z14"]);
+  assert.deepEqual(units("2E0ABC/P", 279), ["C223", "Z14"]);
+  assert.deepEqual(units("GM4ABC", 279), ["C279", "Z14"], "a regional letter: Scotland");
+  assert.deepEqual(units("MM0VIK", 279, "Shetland Islands"), ["WShetland Islands", "Z14"]);
+  assert.deepEqual(units("GM/G0ABC", 279), ["C279", "Z14"], "a regional prefix before it");
+  assert.deepEqual(units("GB2UFW", 279, "Shetland Islands"), ["WShetland Islands", "Z14"], "a special call, as the checker's Shetland list has it");
+});
+
+test("DX Marathon Challenge: each country and zone again on each of 80 to 10 m", () => {
+  const c = award("marathonchallenge");
+  assert.ok(c.perBand && c.yearly && c.workedOnly);
+  const contacts = [
+    qso("JA1AA", { dxcc: 339, cqz: 25, band: "20m", time: "2026-03-01T00:00:00Z" }),
+    qso("JA2AA", { dxcc: 339, cqz: 25, band: "40m", time: "2026-03-02T00:00:00Z" }),
+    qso("JA3AA", { dxcc: 339, cqz: 25, band: "6m", time: "2026-03-03T00:00:00Z" }), // not a Challenge band
+  ];
+  const t = tally(c, contacts, { mode: "all", sources: [], year: 2026 });
+  const onBand = (b: string) => [...t.entries()].filter(([, u]) => (u.bands.get(b) ?? 0) > 0).map(([id]) => id).sort();
+  assert.deepEqual(onBand("20m"), ["C339", "Z25"]);
+  assert.deepEqual(onBand("40m"), ["C339", "Z25"]);
+  assert.deepEqual(onBand("6m"), []);
+});
+
 test("Any award counted for one year, or one continent", () => {
   const d = award("dxcc");
   const contacts = [
