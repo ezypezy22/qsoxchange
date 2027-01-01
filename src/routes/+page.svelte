@@ -662,7 +662,7 @@
     if (!s.band || Date.now() - new Date(s.time).getTime() > NEEDED_FRESH_MS) return;
     if (settings && !spotAllowed(s, settings.cluster, myCall())) return;
     const detail = `${s.country ?? ""} · ${s.freq_khz.toFixed(1)} at ${hhmmUtc(s.time)}`;
-    alertNeeded({ call: s.call, dxcc: s.dxcc, band: s.band, mode: spotMode(s.band, s.freq_khz, s.comment), cont: s.cont, cqz: s.cqz, country: s.country }, detail, s);
+    alertNeeded({ call: s.call, dxcc: s.dxcc, band: s.band, mode: spotMode(s.band, s.freq_khz, s.comment), cont: s.cont, cqz: s.cqz, country: s.country, wae: s.wae }, detail, s);
   }
 
   // The window: small in Minimal, back as it was in the others.
@@ -2038,6 +2038,25 @@
     const n = await api.exportAdif(withExt(path, "adi"), dayBound(r.from), dayBound(r.to, true));
     say(`Exported ${n.toLocaleString()} contacts to ${withExt(path, "adi")}`);
     return true;
+  }
+
+  /** DX Marathon: a year's contacts from the logs kept as `calls`, as one ADIF for its entry site. What was said, or
+   * null when the save was cancelled. */
+  async function exportMarathon(year: number, calls: string[]): Promise<string | null> {
+    const name = `DX Marathon ${year} ${calls.join(" ")}.adi`;
+    let done: { contacts: number; logs: string[] } | null = null;
+    if (isMobile) {
+      const where = await saveOnPhone(name, "application/octet-stream", async (p) => {
+        done = await api.exportMarathon(p, year, calls);
+      });
+      if (!where || !done) return null;
+      const d: { contacts: number; logs: string[] } = done;
+      return `${d.contacts.toLocaleString()} contacts from ${d.logs.length} log${d.logs.length === 1 ? "" : "s"} saved to ${where}`;
+    }
+    const path = await save({ title: "Export for DX Marathon", defaultPath: name, filters: [{ name: "ADIF", extensions: ["adi"] }] });
+    if (!path) return null;
+    const d = await api.exportMarathon(withExt(path, "adi"), year, calls);
+    return `${d.contacts.toLocaleString()} contacts from ${d.logs.join(", ")}, saved to ${withExt(path, "adi")}`;
   }
 
   async function chooseAdifImport() {
@@ -3973,6 +3992,7 @@
       myCall={view.setup.station.callsign}
       potaLog={view.contest.number_rules === "pota"}
       onclose={() => (awardsOpen = false)}
+      onmarathonexport={exportMarathon}
       ondxcc={() => {
         awardsOpen = false;
         awardMissing = false;

@@ -386,6 +386,8 @@ pub fn run() {
             commands::call_place,
             commands::dxcc_coords,
             commands::dxcc_entities,
+            commands::wae_countries,
+            commands::export_marathon,
             commands::call_places,
             commands::save_png,
             commands::save_html,

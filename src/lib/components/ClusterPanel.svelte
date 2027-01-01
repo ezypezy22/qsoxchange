@@ -69,7 +69,7 @@
 
   /** What a spot is worth: every reason, most wanted first, and the beam heading. */
   const verdictFor = (s: Spot) =>
-    stationVerdict({ call: s.call, dxcc: s.dxcc, band: s.band, mode: modeOf(s) || null, cont: s.cont, cqz: s.cqz, country: s.country }, qsos, {
+    stationVerdict({ call: s.call, dxcc: s.dxcc, band: s.band, mode: modeOf(s) || null, cont: s.cont, cqz: s.cqz, country: s.country, wae: s.wae }, qsos, {
       general,
       myCall,
       locator,

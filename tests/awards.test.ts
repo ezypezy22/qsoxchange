@@ -139,6 +139,55 @@ test("DX Marathon: countries and zones worked in one year, no confirmation neede
   assert.equal(tally(m, contacts, { mode: "all", sources: [], year: 2025 }).size, 2);
 });
 
+test("DX Marathon: WAE's own countries (Sicily, Shetland, the VIC) count apart from their parent", () => {
+  const withWae = awardDefs([...ENTITIES, { dxcc: 248, name: "Italy", prefix: "I" }, { dxcc: 206, name: "Austria", prefix: "OE" }], {
+    wae: [
+      { name: "Sicily", prefix: "IT9" },
+      { name: "Vienna Intl Ctr", prefix: "4U1V" },
+    ],
+  });
+  const m = withWae.find((d) => d.id === "marathon")!;
+  const contacts = [
+    qso("I1AA", { dxcc: 248, cqz: 15, time: "2026-03-01T00:00:00Z" }),
+    qso("IT9ZIR", { dxcc: 248, wae: "Sicily", cqz: 15, time: "2026-03-02T00:00:00Z" }),
+    qso("4U1A", { dxcc: 206, wae: "Vienna Intl Ctr", cqz: 15, time: "2026-03-03T00:00:00Z" }),
+  ];
+  const t = tally(m, contacts, { mode: "all", sources: [], year: 2026 });
+  // Italy, Sicily and the VIC: three countries (Austria itself not worked), and zone 15.
+  assert.deepEqual([...t.keys()].sort(), ["C248", "WSicily", "WVienna Intl Ctr", "Z15"]);
+  assert.equal(m.units!.find((u) => u.id === "WSicily")?.tag, "IT9");
+  // DXCC still counts Sicily as Italy.
+  const dxcc = withWae.find((d) => d.id === "dxcc")!;
+  assert.deepEqual([...tally(dxcc, contacts, { mode: "all", sources: [], year: null }).keys()].sort(), ["206", "248"]);
+});
+
+test("DX Marathon: a UK call with no regional letter is England, wherever it is", () => {
+  const m = award("marathon");
+  const units = (call: string, dxcc: number, wae = "") => m.unitOf(qso(call, { dxcc, wae, cqz: 14 })) as string[];
+  assert.deepEqual(units("G0FBJ", 279, "Shetland Islands"), ["C223", "Z14"], "in Shetland by the country file, England by the Marathon");
+  assert.deepEqual(units("M3QRS", 294), ["C223", "Z14"]);
+  assert.deepEqual(units("2E0ABC/P", 279), ["C223", "Z14"]);
+  assert.deepEqual(units("GM4ABC", 279), ["C279", "Z14"], "a regional letter: Scotland");
+  assert.deepEqual(units("MM0VIK", 279, "Shetland Islands"), ["WShetland Islands", "Z14"]);
+  assert.deepEqual(units("GM/G0ABC", 279), ["C279", "Z14"], "a regional prefix before it");
+  assert.deepEqual(units("GB2UFW", 279, "Shetland Islands"), ["WShetland Islands", "Z14"], "a special call, as the checker's Shetland list has it");
+});
+
+test("DX Marathon Challenge: each country and zone again on each of 80 to 10 m", () => {
+  const c = award("marathonchallenge");
+  assert.ok(c.perBand && c.yearly && c.workedOnly);
+  const contacts = [
+    qso("JA1AA", { dxcc: 339, cqz: 25, band: "20m", time: "2026-03-01T00:00:00Z" }),
+    qso("JA2AA", { dxcc: 339, cqz: 25, band: "40m", time: "2026-03-02T00:00:00Z" }),
+    qso("JA3AA", { dxcc: 339, cqz: 25, band: "6m", time: "2026-03-03T00:00:00Z" }), // not a Challenge band
+  ];
+  const t = tally(c, contacts, { mode: "all", sources: [], year: 2026 });
+  const onBand = (b: string) => [...t.entries()].filter(([, u]) => (u.bands.get(b) ?? 0) > 0).map(([id]) => id).sort();
+  assert.deepEqual(onBand("20m"), ["C339", "Z25"]);
+  assert.deepEqual(onBand("40m"), ["C339", "Z25"]);
+  assert.deepEqual(onBand("6m"), []);
+});
+
 test("Any award counted for one year, or one continent", () => {
   const d = award("dxcc");
   const contacts = [

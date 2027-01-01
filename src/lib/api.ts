@@ -250,6 +250,8 @@ export interface Country {
   cont: string;
   cqz: number;
   ituz: number;
+  /** The WAE country, where the station is in one of its own (Sicily in Italy), else empty. */
+  wae?: string;
 }
 
 export interface QsoResult {
@@ -1908,6 +1910,11 @@ export const api = {
   dxccCoords: () => invoke<[number, number, number][]>("dxcc_coords"),
   /** Every current DXCC entity, from the country file, by prefix. */
   dxccEntities: () => invoke<DxccEntity[]>("dxcc_entities"),
+  /** WAE's own countries (Sicily, Shetland...), with their DXCC parent's number: the DX Marathon counts them apart. */
+  waeCountries: () => invoke<DxccEntity[]>("wae_countries"),
+  /** DX Marathon: a year's contacts from the logs kept as `calls` (the open log's when none), as one ADIF to upload. */
+  exportMarathon: (path: string, year: number, calls: string[]) =>
+    invoke<{ contacts: number; logs: string[] }>("export_marathon", { path, year, calls }),
   /** Save a PNG picture (its bytes) to a file. */
   savePng: (path: string, data: number[]) => invoke<void>("save_png", { path, data }),
   /** Write a web page (the contest report) to a file the user chose, ending in .html. */

@@ -3221,6 +3221,94 @@ pub fn export_adif(
     Ok(n)
 }
 
+/// What went into a DX Marathon export.
+#[derive(Debug, Serialize)]
+pub struct MarathonExport {
+    pub contacts: usize,
+    /// The logs they came from, by name.
+    pub logs: Vec<String>,
+}
+
+/// The bands the DX Marathon counts.
+const MARATHON_BANDS: [&str; 11] = ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"];
+
+/// DX Marathon: `year`'s contacts from every log in the database kept as one of `calls` (the Marathon takes up to two
+/// callsigns for an entry; the open log's when none), on 160 to 6 m, as one ADIF file for entry.dxmarathon.com: with
+/// each contact's DXCC, CQ zone and, for a WAE country (Sicily), its REGION, which the log checker counts by. Not /MM
+/// or /AM stations, which don't count, nor QTCs. A contact in two logs (a copy) goes once. Nothing's changed in the
+/// logs.
+#[tauri::command(async)]
+pub fn export_marathon(state: State<AppState>, path: String, year: i32, calls: Vec<String>) -> CmdResult<MarathonExport> {
+    marathon_export(&state, &path, year, calls)
+}
+
+fn marathon_export(state: &AppState, path: &str, year: i32, calls: Vec<String>) -> CmdResult<MarathonExport> {
+    let norm = |c: &str| c.trim().to_ascii_uppercase();
+    let mut calls: Vec<String> = calls.iter().map(|c| norm(c)).filter(|c| !c.is_empty()).collect();
+    if calls.is_empty() {
+        let open = state.log.guard().as_ref().map(|l| norm(&l.setup.station.callsign)).unwrap_or_default();
+        if open.is_empty() {
+            return Err("Give the callsign your entry is for".into());
+        }
+        calls.push(open);
+    }
+    let in_year = |t: DateTime<Utc>| chrono::Datelike::year(&t) == year;
+    let counts = |q: &Qso| {
+        let call = q.call.trim().to_ascii_uppercase();
+        MARATHON_BANDS.contains(&q.band.as_str())
+            && !call.ends_with("/MM")
+            && !call.ends_with("/AM")
+            && engine::qtc_series(q).is_none()
+    };
+    let mut body = String::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = MarathonExport { contacts: 0, logs: Vec::new() };
+    {
+        let db = state.database.guard();
+        let db = db.as_ref().ok_or("Open your database first")?;
+        let cty = state.cty.guard();
+        for info in db.logs()? {
+            if !calls.contains(&norm(&info.station)) {
+                continue;
+            }
+            let (store, setup, name) = db.read_log(info.id)?;
+            let Ok(def) = state.contest_for(&setup) else { continue };
+            let qsos: Vec<Qso> = store
+                .qsos()?
+                .into_iter()
+                .filter(|q| in_year(q.time) && counts(q))
+                .filter(|q| {
+                    let key = if q.details.record_id.is_empty() {
+                        format!("{}|{}|{}", q.call.to_ascii_uppercase(), q.time.timestamp() / 60, q.band)
+                    } else {
+                        q.details.record_id.clone()
+                    };
+                    seen.insert(key)
+                })
+                .collect();
+            if qsos.is_empty() {
+                continue;
+            }
+            let text = adif::render(&def, &setup, &qsos, &cty, VERSION);
+            body.push_str(text.split_once("<EOH>\n").map_or("", |(_, b)| b));
+            out.contacts += qsos.len();
+            out.logs.push(name);
+        }
+    }
+    if out.contacts == 0 {
+        return Err(format!("No contacts in {year} in the logs kept as {}", calls.join(" or ")));
+    }
+    let header = format!(
+        "QSOXchange DX Marathon export: {year}, {} contacts from {} ({})\n<ADIF_VER:5>3.1.4 <PROGRAMID:10>QSOXchange <PROGRAMVERSION:{}>{VERSION} <EOH>\n",
+        out.contacts,
+        calls.join(" and "),
+        out.logs.join(", "),
+        VERSION.len()
+    );
+    std::fs::write(path, header + &body).map_err(|e| format!("{path}: {e}"))?;
+    Ok(out)
+}
+
 /// The open log's files, to upload or keep: a park activation's upload files (one for each park and UTC day, for POTA
 /// and WWFF), and the whole log as ADIF (for a summit, AUSParks, or your own logbook). Names and contents.
 pub(crate) fn files_to_share(state: &AppState) -> CmdResult<(String, Vec<(String, String)>)> {
@@ -5133,6 +5221,13 @@ pub fn dxcc_entities(state: State<AppState>) -> Vec<crate::dxcc::EntityInfo> {
     state.cty.guard().entities()
 }
 
+/// WAE's own countries (Sicily, Shetland, European Turkey...), each with its DXCC parent's number: counted apart by
+/// the DX Marathon, as CQ's contests count them.
+#[tauri::command]
+pub fn wae_countries(state: State<AppState>) -> Vec<crate::dxcc::EntityInfo> {
+    state.cty.guard().wae_countries()
+}
+
 /// Where every country is, as (DXCC number, latitude, longitude): what the world map draws spots and contacts at.
 #[tauri::command]
 pub fn dxcc_coords(state: State<AppState>) -> Vec<(u32, f64, f64)> {
@@ -5548,6 +5643,27 @@ mod tests {
             worked,
             vec![(291, "20m".into(), "PH", false, false), (339, "20m".into(), "PH", false, false), (339, "40m".into(), "CW", true, true)]
         );
+    }
+
+    #[test]
+    fn a_dx_marathon_export_takes_the_year_from_the_logs_kept_as_the_calls() {
+        // VK2YI's log in 2026: JA1AA counts, a maritime mobile doesn't.
+        let log = general_log(&["JA1AA", "W1AW/MM", "IT9ZIR"]);
+        let dir = log.path.parent().unwrap().to_path_buf();
+        let state = AppState::new(&dir, &dir);
+        *state.cty.guard() = Cty::parse("JA,Japan,339,AS,25,45,36.40,-138.38,-9.0,JA;\nK,United States,291,NA,5,8,37.60,91.87,5.0,K W;\n*IT9,Sicily,248,EU,15,28,37.50,-14.00,-1.0,IT9;\nI,Italy,248,EU,15,28,42.82,-12.58,-1.0,I;\n");
+        *state.database.guard() = Some(Database::open(&log.path).unwrap());
+        let out = dir.join("marathon.adi");
+        let done = marathon_export(&state, out.to_str().unwrap(), 2026, vec!["vk2yi".into()]).unwrap();
+        assert_eq!((done.contacts, done.logs.as_slice()), (2, ["Test".to_string()].as_slice()));
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert!(text.starts_with("QSOXchange DX Marathon export: 2026, 2 contacts from VK2YI (Test)"), "{text}");
+        assert!(text.contains("<CALL:5>JA1AA ") && !text.contains("W1AW/MM"), "{text}");
+        assert!(text.contains("<CALL:6>IT9ZIR ") && text.contains("<REGION:2>SY "), "{text}");
+        assert_eq!(text.matches("<EOH>").count(), 1);
+        // Another year, or another callsign: nothing to export.
+        assert!(marathon_export(&state, out.to_str().unwrap(), 2025, vec!["VK2YI".into()]).unwrap_err().contains("No contacts in 2025"));
+        assert!(marathon_export(&state, out.to_str().unwrap(), 2026, vec!["VK3AAA".into()]).is_err());
     }
 
     #[test]

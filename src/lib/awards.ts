@@ -41,6 +41,8 @@ export interface AwardContact {
   state: string;
   /** An IOTA reference (OC-001), or "". */
   iota: string;
+  /** The WAE country, where the station is in one of its own (Sicily, Shetland), or "". */
+  wae?: string;
   /** The parks the station was in (AU-1961, VKFF-0195), hunted or park-to-park; none for most. */
   parks?: string[];
   /** Who has confirmed it. */
@@ -304,17 +306,45 @@ export const CONTINENTS: Unit[] = [
   { id: "OC", name: "Oceania" },
 ];
 
+/** The bands the DX Marathon Challenge counts, each on its own. */
+export const MARATHON_CHALLENGE_BANDS = ["80m", "40m", "30m", "20m", "17m", "15m", "12m", "10m"];
+
+/** The UK's DXCC entities: England, Scotland, Wales, Northern Ireland, the Isle of Man, Jersey and Guernsey. */
+const UK_DXCC = new Set([223, 279, 294, 265, 114, 122, 106]);
+
+/** A contact's DX Marathon country and zone. CQ's countries: DXCC's, with a WAE country (Sicily, Shetland) apart from
+ * its parent; and a UK call with no regional letter (G0ABC, M3QRS, 2E0ABC) is England wherever it is, as the
+ * Marathon's rules have it (GM0ABC, MW3QRS and the like count for their region). */
+export function marathonUnits(c: AwardContact): string[] {
+  const out: string[] = [];
+  const first = c.call.trim().toUpperCase().split("/")[0];
+  if (c.dxcc != null && UK_DXCC.has(c.dxcc) && /^(G|M|2E)\d/.test(first)) out.push("C223");
+  else if (c.wae) out.push(`W${c.wae}`);
+  else if (c.dxcc != null) out.push(`C${c.dxcc}`);
+  if (c.cqz >= 1 && c.cqz <= 40) out.push(`Z${c.cqz}`);
+  return out;
+}
+
 /** The awards, given the current DXCC entities (from the country file). */
 export function awardDefs(
   entities: readonly { dxcc: number; name: string; prefix: string; cont?: string }[],
-  /** `vk`: the station is in Australia (its own rules for some WIA awards). */
-  opts: { vk?: boolean } = {},
+  /** `vk`: the station is in Australia (its own rules for some WIA awards). `wae`: WAE's own countries (Sicily,
+   * Shetland...), which the DX Marathon counts apart from their DXCC parent. */
+  opts: { vk?: boolean; wae?: readonly { name: string; prefix: string }[] } = {},
 ): AwardDef[] {
   const dxccUnits = entities.map((e) => ({ id: String(e.dxcc), name: e.name, tag: e.prefix }));
-  return [...ownAwards(dxccUnits), ...wiaAwards(entities, dxccUnits, !!opts.vk)];
+  const waeUnits = (opts.wae ?? []).map((e) => ({ id: `W${e.name}`, name: e.name, tag: e.prefix }));
+  return [...ownAwards(dxccUnits, waeUnits), ...wiaAwards(entities, dxccUnits, !!opts.vk)];
 }
 
-function ownAwards(dxccUnits: Unit[]): AwardDef[] {
+function ownAwards(dxccUnits: Unit[], waeUnits: Unit[]): AwardDef[] {
+  // The DX Marathon's countries and zones: DXCC's, with WAE's own (Sicily, African Italy, European Turkey, the Vienna
+  // International Centre, Shetland, Bear Island) apart from their parent, and the 40 CQ zones.
+  const marathonList: Unit[] = [
+    ...dxccUnits.map((u) => ({ ...u, id: `C${u.id}` })),
+    ...waeUnits,
+    ...Array.from({ length: 40 }, (_, i) => ({ id: `Z${i + 1}`, name: `CQ zone ${i + 1}`, tag: "Zone" })),
+  ];
   return [
     {
       id: "dxcc",
@@ -412,17 +442,28 @@ function ownAwards(dxccUnits: Unit[]): AwardDef[] {
       rulesUrl: "https://www.dxmarathon.com/",
       unitName: "country or zone",
       unitsName: "countries and zones",
-      unitOf: (c) => {
-        const out: string[] = [];
-        if (c.dxcc != null) out.push(`C${c.dxcc}`);
-        if (c.cqz >= 1 && c.cqz <= 40) out.push(`Z${c.cqz}`);
-        return out;
-      },
-      units: [
-        ...dxccUnits.map((u) => ({ ...u, id: `C${u.id}` })),
-        ...Array.from({ length: 40 }, (_, i) => ({ id: `Z${i + 1}`, name: `CQ zone ${i + 1}`, tag: "Zone" })),
-      ],
+      unitOf: marathonUnits,
+      units: marathonList,
       bands: HF_6,
+      byMode: false,
+      levels: () => [],
+      sources: [],
+      yearly: true,
+      workedOnly: true,
+    },
+    {
+      // The DX Marathon Challenge: the same countries and zones, counted again on each of eight bands, for the year.
+      id: "marathonchallenge",
+      name: "DX Marathon Challenge",
+      sponsor: "CQ",
+      rulesUrl: "https://www.dxmarathon.com/rules/",
+      unitName: "country or zone",
+      unitsName: "countries and zones",
+      unitOf: marathonUnits,
+      units: marathonList,
+      bands: MARATHON_CHALLENGE_BANDS,
+      bandOf: (b) => (MARATHON_CHALLENGE_BANDS.includes(b) ? b : null),
+      perBand: true,
       byMode: false,
       levels: () => [],
       sources: [],
