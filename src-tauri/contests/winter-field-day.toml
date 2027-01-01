@@ -1,0 +1,60 @@
+# Winter Field Day (the Winter Field Day Association)
+# https://winterfieldday.org/sop.php
+#
+# The fourth full weekend of January, 1600 UTC Saturday to 2159 UTC Sunday (2027: 23 and 24 January). All bands but
+# the WARC ones, HF, VHF and UHF; phone, CW and digital, but not FT8, FT4 or JT9. Exchange: your class, the number of
+# transmitters and where you are (H home, I indoors, O outdoors, M mobile), and your ARRL or RAC section, MX in Mexico
+# or DX elsewhere: "1O WTX". No report. Each station once on each band and mode. Points: 1 a phone contact, 2 CW or
+# digital. Score: the points times your objective multipliers, which you claim on the entry form (they aren't
+# counted here). Power: LP 100 W, QRP 5 W CW and 10 W phone. Cabrillo WFD, by 1 March.
+#
+# The Association's rules page wasn't readable when this was written: the points, exchange, times and Cabrillo name
+# are from the WA7BNM Contest Calendar and N1MM's set-up notes, and the power multipliers and objectives from your
+# own copy of the rules.
+id = "winter-field-day"
+name = "Winter Field Day"
+region = "North America"
+cabrillo_name = "WFD"
+aliases = ["WINTERFIELDDAY", "WINTER-FD"]
+rules_url = "https://winterfieldday.org/sop.php"
+duration_minutes = 1800
+default_start_utc = "16:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m", "6m", "2m", "1.25m", "70cm", "33cm", "1.2G"]
+modes = ["PH", "CW", "DG", "RY"]
+exchange = ["number"]
+number_label = "Class and section"
+number_rules = "field_day"
+field_day_classes = "HIMO"
+field_day_sections = ["MX"]
+
+# Digital counts as one mode, RTTY included.
+[mode_groups]
+RY = "DG"
+
+[rework]
+kind = "never"
+per = ["band", "mode"]
+
+[scoring]
+formula = "sum_points"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+mode_points = { PH = 1, CW = 2, RY = 2, DG = 2 }
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+options = ["SINGLE-OP", "MULTI-OP"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (LOW 100 W; QRP 5 W CW, 10 W phone)"
+options = ["HIGH", "LOW", "QRP"]
+default = "LOW"
+
+[[schedule]]
+month = 1
+weekend = "fourth"
+at = ["16:00"]

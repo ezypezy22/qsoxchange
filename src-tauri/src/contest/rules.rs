@@ -347,8 +347,10 @@ pub fn county(s: &str) -> Option<String> {
     ((2..=3).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphabetic())).then_some(s)
 }
 
-/// An ARRL Field Day exchange, "3A CT": the class (transmitters and category) and the section.
-pub fn field_day(s: &str) -> Option<(String, String)> {
+/// A Field Day exchange, class and section: "3A CT" in ARRL Field Day (the class is transmitters and a category
+/// letter). The class ends in one of `letters` ("1O WTX" in Winter Field Day), with a section that's an
+/// ARRL or RAC one, DX, or one of `extra` (MX).
+pub fn field_day_in(s: &str, letters: &str, extra: &[String]) -> Option<(String, String)> {
     let parts: Vec<String> = s.split_whitespace().map(|p| p.to_ascii_uppercase()).collect();
     let [class, section] = parts.as_slice() else {
         return None;
@@ -360,9 +362,9 @@ pub fn field_day(s: &str) -> Option<(String, String)> {
     let digits = class.len() - 1;
     let ok = (1..=2).contains(&digits)
         && class[..digits].chars().all(|c| c.is_ascii_digit())
-        && class[digits..].chars().all(|c| ('A'..='G').contains(&c))
+        && class[digits..].chars().all(|c| letters.contains(c))
         && class[..digits].parse::<u8>().is_ok_and(|n| n >= 1);
-    (ok && is_ss_section(section)).then(|| (class.clone(), section.clone()))
+    (ok && (is_ss_section(section) || extra.iter().any(|x| x.eq_ignore_ascii_case(section)))).then(|| (class.clone(), section.clone()))
 }
 
 /// A CWT exchange, "BOB 1234": a name, then a member number, state, province or prefix.
@@ -468,9 +470,14 @@ mod tests {
 
     #[test]
     fn a_field_day_class_that_isnt_ascii_is_refused_not_a_panic() {
+        let field_day = |s: &str| field_day_in(s, "ABCDEFG", &[]);
         assert!(field_day("3A CT").is_some());
         assert_eq!(field_day("3\u{410} CT"), None);
         assert_eq!(field_day("\u{ff13}\u{ff21} \u{ff23}\u{ff34}"), None);
+        // Winter Field Day: its own letters, and MX beside the sections and DX.
+        let wfd = |s: &str| field_day_in(s, "HIMO", &["MX".to_string()]);
+        assert!(wfd("1O WTX").is_some() && wfd("2h mx").is_some() && wfd("3I DX").is_some());
+        assert!(wfd("3A CT").is_none() && field_day("1O WTX").is_none() && field_day("1A MX").is_none());
     }
 
     #[test]

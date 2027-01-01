@@ -354,9 +354,10 @@ fn structured_problem(def: &ContestDef, q: &Qso, places: &Places) -> Option<Stri
             },
             _ => None,
         },
-        NumberRules::FieldDay => rules::field_day(x)
-            .is_none()
-            .then(|| "received class and section missing, like 3A CT".to_string()),
+        NumberRules::FieldDay => def.field_day(x).is_none().then(|| {
+            let like = if def.field_day_classes.is_empty() { "3A CT" } else { "1O WTX" };
+            format!("received class and section missing, like {like}")
+        }),
         // Island stations send a reference and world stations nothing, so empty is fine.
         NumberRules::Iota => (!x.is_empty() && rules::iota_ref(x).is_none())
             .then(|| format!("{} is not an IOTA reference, like OC-001", x.to_ascii_uppercase())),
