@@ -972,7 +972,7 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
         }
         MultKind::Section => {
             let section = rules::parse_sweepstakes(&q.rcvd_exch)?.section;
-            // A DX "section" is a valid exchange, but not one of the 83.
+            // A DX "section" is a valid exchange, but not one of the 85.
             if !rules::SS_SECTIONS.contains(&section.as_str()) {
                 return None;
             }
