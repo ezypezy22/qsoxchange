@@ -12,9 +12,12 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 ### Fixed
 
 - **The DX Marathon counts CQ's countries**, as its log checker does: WAE's own countries (Sicily, African Italy,
-  European Turkey, the Vienna International Centre, Shetland, Bear Island and Kosovo) count apart from the DXCC entity
-  they're in. A Sicilian station counted as Italy. A spot of one is flagged as a new Marathon country too. DXCC and the
-  other awards count them as before.
+  European Turkey, the Vienna International Centre, Shetland and Bear Island) count apart from the DXCC entity they're
+  in, as the Marathon's country list has them. A Sicilian station counted as Italy. A spot of one is flagged as a new
+  Marathon country too. DXCC and the other awards count them as before.
+- **ADIF exports say which WAE country a contact is in** (ADIF's REGION: SY for Sicily, IV for the Vienna International
+  Centre, SI for Shetland...), which the DX Marathon's log checker counts by; it matched them by prefix, with a warning
+  for each.
 - **4U1A and the Vienna International Centre's other calls** were taken as Austria alone: the country file lists them
   on Austria's line and the VIC's, and Austria's won. Where a WAE country shares a call or prefix with its parent, the
   WAE country is known for it now. CQ WW's Missing mults lists WAE's countries as well, as it counts them.

@@ -26,6 +26,19 @@ fn header(out: &mut String, name: &str, value: &str) {
     let _ = write!(out, "<{name}:{}>{value} ", value.len());
 }
 
+/// ADIF's REGION code for a WAE country, as the country file names it: the ones CQ counts apart from their DXCC entity.
+fn wae_region(wae: &str) -> &'static str {
+    match wae {
+        "Vienna Intl Ctr" => "IV",
+        "African Italy" => "AI",
+        "Sicily" => "SY",
+        "Bear Island" => "BI",
+        "Shetland Islands" => "SI",
+        "European Turkey" => "ET",
+        _ => "",
+    }
+}
+
 pub fn render(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty, version: &str) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "QSOXchange export: {}", def.name);
@@ -146,11 +159,18 @@ pub fn render(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty, versi
         }
         r.field(crate::import::RECORD_ID, &d.record_id);
         r.field("STATION_CALLSIGN", &mycall);
-        let country = d.dxcc.and_then(|n| cty.by_number(n)).or_else(|| cty.lookup(&q.call));
+        // The call's own entry where it's the same country: it knows the WAE country (Sicily) and the prefix's zones.
+        let looked = cty.lookup(&q.call);
+        let country = match d.dxcc {
+            Some(n) => looked.filter(|c| c.dxcc == n).or_else(|| cty.by_number(n)),
+            None => looked,
+        };
         if let Some(n) = d.dxcc.or(country.as_ref().map(|c| c.dxcc)) {
             r.field("DXCC", &n.to_string());
         }
         if let Some(c) = country {
+            // A WAE country (Sicily, Shetland): ADIF's REGION, which the DX Marathon's log checker counts it by.
+            r.field("REGION", wae_region(&c.wae));
             r.field("COUNTRY", &c.country);
             r.field("CONT", &c.cont);
             if c.cqz > 0 {
@@ -221,5 +241,36 @@ mod tests {
         assert!(!qsos[0].details.adif.contains_key("APP_QSOX_RECORD_ID"));
         assert_eq!(text.matches("APP_QSOX_RECORD_ID").count(), 1);
         assert_eq!(again[0].details.record_id, "0a1b2c3d4e5f-7");
+    }
+
+    #[test]
+    fn a_wae_country_goes_out_as_its_region() {
+        let def = load_all(None).0.into_iter().find(|d| d.id == "general").unwrap();
+        let setup = LogSetup {
+            contest_id: "general".into(),
+            start: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+            station: Station { callsign: "VK3AAA".into(), ..Default::default() },
+            sent_number: String::new(),
+            serial_per_band: false,
+            utc_offset_minutes: 600,
+            location: String::new(),
+            categories: Default::default(),
+            bonus_bands: Default::default(),
+            soapbox: String::new(),
+            generic: Default::default(),
+        };
+        let file = "<EOH><CALL:6>IT9ZIR <QSO_DATE:8>20260105 <TIME_ON:4>0830 <BAND:3>20m <MODE:3>SSB <DXCC:3>248 <EOR>\
+                    <CALL:5>I1ABC <QSO_DATE:8>20260105 <TIME_ON:4>0831 <BAND:3>20m <MODE:3>SSB <EOR>\
+                    <CALL:4>4U1A <QSO_DATE:8>20260105 <TIME_ON:4>0832 <BAND:3>20m <MODE:3>SSB <EOR>";
+        let (qsos, _) = import::select(&import::parse(file.as_bytes()), &def, &setup, &[], None, None);
+        let cty = Cty::parse(
+            "*4U1V,Vienna Intl Ctr,206,EU,15,28,48.20,-16.30,-1.0,=4U1A;\n*IT9,Sicily,248,EU,15,28,37.50,-14.00,-1.0,IT9;\n\
+             I,Italy,248,EU,15,28,42.82,-12.58,-1.0,I;\nOE,Austria,206,EU,15,28,47.33,-13.33,-1.0,OE =4U1A;\n",
+        );
+        let text = render(&def, &setup, &qsos, &cty, "1.0");
+        let records: Vec<&str> = text.split("<EOR>").collect();
+        assert!(records[0].contains("<REGION:2>SY ") && records[0].contains("<DXCC:3>248 "), "{}", records[0]);
+        assert!(!records[1].contains("REGION"), "mainland Italy has none");
+        assert!(records[2].contains("<REGION:2>IV ") && records[2].contains("<DXCC:3>206 "), "{}", records[2]);
     }
 }
