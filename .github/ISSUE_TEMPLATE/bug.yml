@@ -19,7 +19,7 @@ body:
     attributes:
       label: QSOXchange version
       description: In QSOXchange's About window (on Android, the menu's About, and the diagnostics report).
-      placeholder: 26.12.44
+      placeholder: 27.1.1
     validations:
       required: true
   - type: dropdown

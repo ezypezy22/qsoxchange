@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The release to submit (e.g. v26.12.33)"
+        description: "The release to submit (e.g. v27.1.1)"
         required: true
 
 jobs:
