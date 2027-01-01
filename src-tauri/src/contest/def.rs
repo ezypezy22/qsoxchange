@@ -495,6 +495,9 @@ pub enum Formula {
     PointsTimesMults,
     /// Sum over blocks of (points in block x multipliers in block).
     BlockPointsTimesMults,
+    /// Points, plus `mult_bonus` for each multiplier (the RSGB 1.8 MHz contests: 5 for each new district and
+    /// country).
+    PointsPlusMultBonus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -535,6 +538,9 @@ pub struct Scoring {
     /// DXCC entities whose contacts score nothing and count for no multiplier (UBA: Russia and Belarus).
     #[serde(default)]
     pub no_score_dxcc: Vec<u32>,
+    /// For `points_plus_mult_bonus`: the points each multiplier adds.
+    #[serde(default)]
+    pub mult_bonus: f64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

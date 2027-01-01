@@ -1,0 +1,74 @@
+# RSGB 1.8 MHz Contests (the 1st in February, CW and SSB; the 2nd in November, CW)
+# https://www.rsgbcc.org/hf/rules/2027/r160m.shtml (updated 9 November 2026)
+#
+# 2000 to 2259 UTC (a contact at the end time doesn't count): 2027, Saturday 13 February (CW and SSB) and Saturday 20
+# November (CW only). 160 m, CW 1810-1850 and SSB 1840-1900 kHz. Exchange: RST and a serial number from 1, and from a
+# UK or Crown Dependencies station its 2-letter district code too. Anyone works anyone (stations outside the UK work
+# each other, for points and bonuses); in February the same station counts again on the other mode. 2 points a
+# contact. Bonuses: 5 points for the first contact with each UK district, and 5 for the first with each DXCC entity
+# outside the UK and Crown Dependencies, each once whatever the mode. Score: points plus bonuses. Sections: UK or not,
+# assisted or not, CW, SSB or both. Cabrillo RSGB-160, by 2359 UTC the day after.
+id = "rsgb-160"
+name = "RSGB 1.8 MHz Contest"
+region = "Europe"
+cabrillo_name = "RSGB-160"
+aliases = ["RSGB160", "RSGB-1.8"]
+rules_url = "https://www.rsgbcc.org/hf/rules/2027/r160m.shtml"
+duration_minutes = 180
+default_start_utc = "20:00"
+bands = ["160m"]
+modes = ["CW", "PH"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your district code (UK and Crown Dependencies only)"
+number_rules = "home"
+trade = "any"
+
+# England, Northern Ireland, Scotland, Wales, the Isle of Man, Jersey and Guernsey.
+[home]
+dxcc = [223, 265, 279, 294, 114, 122, 106]
+label = "District code"
+name = "UK"
+home_sends_serial = true
+# A station outside the home country has this in the Cabrillo in place of a code, so the columns line up.
+cabrillo_none = "--"
+
+[rework]
+kind = "never"
+per = ["mode"]
+
+[scoring]
+formula = "points_plus_mult_bonus"
+mult_bonus = 5
+
+[scoring.points]
+kind = "fixed"
+base = 2
+
+# Each UK district, once.
+[multiplier]
+kind = "home_area"
+
+# Each DXCC entity outside the UK and Crown Dependencies, once.
+[[multipliers]]
+kind = "country"
+exclude_home = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assisted"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode (MIXED or SSB in February only)"
+options = ["MIXED", "CW", "SSB"]
+default = "MIXED"
+
+[[schedule]]
+dates = ["2027-02-13 20:00", "2027-11-20 20:00"]

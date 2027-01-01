@@ -1179,6 +1179,7 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
                 .values()
                 .map(|(p, m)| p * m.len() as f64)
                 .sum(),
+            Formula::PointsPlusMultBonus => t.points + def.scoring.mult_bonus * t.mults.len() as f64,
         }
         .ceil();
         score.qsos += t.qsos;

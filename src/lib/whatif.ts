@@ -3,7 +3,7 @@
 // with the contact a contact's usual points, in the group the band counts in.
 
 export type WhatIfInput = {
-  formula?: "sum_points" | "points_times_mults" | "block_points_times_mults";
+  formula?: "sum_points" | "points_times_mults" | "block_points_times_mults" | "points_plus_mult_bonus";
   /** The contest's score groups (bands counted apart, as WIA field days are), or none for one group. */
   scoreGroups: { name: string; bands: string[] }[];
   /** The score's groups, in the same order (one, "Total", when there are no score groups). */
@@ -22,7 +22,8 @@ export type Worth = {
 /** What a new multiplier on `band` is worth now, or null where multipliers don't multiply (points only), or there's
  * nothing yet to go on. Blocks (the field days' periods) are taken as one, which is near enough to rank by. */
 export function multWorth(input: WhatIfInput, band: string): Worth | null {
-  if (input.formula === "sum_points") return null;
+  // Points only, or a multiplier that adds a fixed bonus (the RSGB 1.8 MHz contests): nothing multiplies.
+  if (input.formula === "sum_points" || input.formula === "points_plus_mult_bonus") return null;
   const index = input.scoreGroups.length ? input.scoreGroups.findIndex((g) => g.bands.includes(band)) : 0;
   const g = input.groups[index];
   if (!g || g.qsos === 0) return null;

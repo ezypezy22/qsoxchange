@@ -98,7 +98,7 @@ export interface ContestDef {
   rover: { category: string; value: string; move_minutes: number } | null;
   scoring: {
     /** How the score is worked out: the points, the points times the multipliers, or that in each block. */
-    formula?: "sum_points" | "points_times_mults" | "block_points_times_mults";
+    formula?: "sum_points" | "points_times_mults" | "block_points_times_mults" | "points_plus_mult_bonus";
     bonus: Bonus[];
     /** Only "fixed" points have `local_time`: a points factor between two local times (e.g. RD's 01:00-06:00 x3). */
     points: { kind: string; local_time?: { from: string; to: string; factor: number } | null };
