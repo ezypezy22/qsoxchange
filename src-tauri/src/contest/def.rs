@@ -541,6 +541,10 @@ pub struct Scoring {
     /// DXCC entities whose contacts score nothing and count for no multiplier (UBA: Russia and Belarus).
     #[serde(default)]
     pub no_score_dxcc: Vec<u32>,
+    /// What a contact with one of these stations scores, whatever its distance or anything else (UKEICC's bonus
+    /// stations, 15 each). The station's own call, without /P and the like.
+    #[serde(default)]
+    pub call_points: BTreeMap<String, f64>,
     /// For `points_plus_mult_bonus`: the points each multiplier adds.
     #[serde(default)]
     pub mult_bonus: f64,

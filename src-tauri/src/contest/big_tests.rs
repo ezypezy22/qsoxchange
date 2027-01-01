@@ -1831,13 +1831,14 @@ fn ukeicc_80m_scores_by_distance_in_500_km_steps() {
         q.rcvd_locator = loc.into();
         q
     };
-    let q = [at(1, "G4ABC", "IO91VL"), at(2, "DL1ABC", "JO62QM"), at(3, "W1AW", "FN31PR"), at(4, "G4ABC", "IO91VL")];
+    let q = [at(1, "G4ABC", "IO91VL"), at(2, "DL1ABC", "JO62QM"), at(3, "W1AW", "FN31PR"), at(4, "G4ABC", "IO91VL"), at(5, "EI5G", "IO63AA"), at(6, "GW5GEI/P", "IO81AA")];
     let e = run(&d, &s, &q);
     let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
     // Next door 1; London to Berlin, about 930 km, 2; across the Atlantic, over 5000 km, 10 at most.
     assert_eq!(points[..3], [1.0, 2.0, 10.0]);
     assert!(e.results[3].dupe, "each station once");
-    assert_eq!(e.score.total, 13.0);
+    assert_eq!(points[4..], [15.0, 15.0], "the bonus stations, whatever the distance");
+    assert_eq!(e.score.total, 43.0);
     assert!(e.results[..3].iter().all(|r| r.warning.is_none()));
 }
 
