@@ -40,6 +40,7 @@
   let wsjtx = $state<WsjtxConfig>(untrack(() => copy(settings.wsjtx)));
   let backup = $state<BackupConfig>(untrack(() => copy(settings.backup)));
   let checkUpdates = $state(untrack(() => settings.check_updates));
+  let checkIn = $state(untrack(() => settings.check_in ?? true));
 
   let step = $state<Step>("welcome");
   let index = $derived(STEPS.findIndex(([s]) => s === step));
@@ -100,6 +101,7 @@
     s.wsjtx = copy(wsjtx);
     s.backup = { ...copy(backup), folder: backup.folder.trim(), keep: Math.max(1, Math.round(Number(backup.keep)) || 20) };
     s.check_updates = checkUpdates;
+    s.check_in = checkIn;
     s.welcome_done = true;
     return s;
   }
@@ -225,6 +227,16 @@
         Look for a new version when QSOXchange starts
       </label>
       <p class="muted small">When there is one, an Update button appears in the toolbar. Nothing installs without you.</p>
+      <h3>Anonymous check-in</h3>
+      <label class="check">
+        <input type="checkbox" bind:checked={checkIn} />
+        Say once a day, anonymously, that this copy is in use
+      </label>
+      <p class="muted small">
+        A random ID made for this copy, QSOXchange's version, your system and its version, where it came from and your
+        system's language: how many use QSOXchange, on what, and which languages to translate into. No callsign, no
+        position, nothing from your logs. You can turn it off any time in About.
+      </p>
     {:else}
       <div class="welcome">
         <h3>You're set up{station.callsign.trim() ? `, ${station.callsign.trim().toUpperCase()}` : ""}.</h3>

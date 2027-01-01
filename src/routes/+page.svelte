@@ -1181,8 +1181,10 @@
       for (const s of spots) if (s.dxpedition && new Date(s.time).getTime() >= recent) alertDxpedition(s);
       // A little after starting, so it doesn't hold anything up.
       if (settings?.check_updates) setTimeout(lookForUpdate, 8000);
-      // The anonymous check-in (About): once a day, a little after starting; the Rust side skips it if it's off.
-      setTimeout(() => void api.telemetryCheckIn(STORE_BUILD ? "store" : /Android/.test(navigator.userAgent) ? "android" : "github", navigator.language || "").catch(() => {}), 20_000);
+      // The anonymous check-in (About): once a day, a little after starting; the Rust side skips it if it's off. Not
+      // before the setup guide has been through it, where it can be turned off first: a new install's is next time. A
+      // phone (and a field view) has no setup guide: its switch is in About.
+      setTimeout(() => (settings?.welcome_done || fieldView) && void api.telemetryCheckIn(STORE_BUILD ? "store" : /Android/.test(navigator.userAgent) ? "android" : "github", navigator.language || "").catch(() => {}), 20_000);
       // And again every few hours, for a QSOXchange left running for days.
       setInterval(() => settings?.check_updates && lookForUpdate(), UPDATE_EVERY_MS);
       // The storm watch: soon after starting, and every 15 minutes.
