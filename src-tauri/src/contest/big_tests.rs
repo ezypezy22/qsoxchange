@@ -1602,6 +1602,26 @@ fn rtty_roundup_counts_states_and_countries_once() {
 }
 
 #[test]
+fn ukeicc_80m_scores_by_distance_in_500_km_steps() {
+    let d = def("ukeicc-80m-cw");
+    let s = setup("ukeicc-80m-cw", "G3XXX", "");
+    let at = |id: i64, call: &str, loc: &str| {
+        let mut q = qso(id, id, call, "80m", "CW", "", "");
+        q.sent_locator = "IO91WM".into();
+        q.rcvd_locator = loc.into();
+        q
+    };
+    let q = [at(1, "G4ABC", "IO91VL"), at(2, "DL1ABC", "JO62QM"), at(3, "W1AW", "FN31PR"), at(4, "G4ABC", "IO91VL")];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    // Next door 1; London to Berlin, about 930 km, 2; across the Atlantic, over 5000 km, 10 at most.
+    assert_eq!(points[..3], [1.0, 2.0, 10.0]);
+    assert!(e.results[3].dupe, "each station once");
+    assert_eq!(e.score.total, 13.0);
+    assert!(e.results[..3].iter().all(|r| r.warning.is_none()));
+}
+
+#[test]
 fn arrl_digital_and_stew_perry_score_steps_of_distance() {
     let km = |a: &str, b: &str| crate::geo::distance_km(a, b).unwrap();
     let d = def("arrl-digi");
