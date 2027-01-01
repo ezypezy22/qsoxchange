@@ -89,7 +89,8 @@ pub fn run() {
             )
             .build(),
     );
-    // Updates: found and installed from the page, which then restarts the app.
+    // Updates: found and installed from the page, which then restarts the app. On Windows the page has QSOXchange
+    // shut down first (`prepare_for_update`), as the updater ends it without the usual way out.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     builder
@@ -284,6 +285,7 @@ pub fn run() {
             commands::weather_at,
             commands::weather_watch,
             commands::lightning_near,
+            commands::prepare_for_update,
             commands::telemetry_check_in,
             commands::protect_plug_read,
             commands::protect_plug_switch,
@@ -444,28 +446,38 @@ pub fn run() {
                 }
             }
             if let tauri::RunEvent::Exit = event {
-                let state = app.state::<AppState>();
-                // Quitting during a message: unkey the radio while the connection is still there, as the message's own
-                // PTT-off won't get to run. Only then: another program may be transmitting through the same radio.
-                if state.keyer.status().playing.is_some() {
-                    tauri::async_runtime::block_on(async {
-                        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), state.rig.ptt(false)).await;
-                    });
-                }
-                state.keyer.stop();
-                state.keyer.winkeyer.close();
-                state.rig.shutdown();
-                state.rotator.shutdown();
-                // What was logged in the last moment before closing goes to the ADIF backups too.
-                state.finish_adif_backups();
-                // A last backup on the way out, if the database has changed: waited for here.
-                let db = state.database.guard().as_ref().map(|d| d.path().to_path_buf());
-                if let Some(path) = db {
-                    let cfg = state.settings.guard().backup.clone();
-                    if let Err(e) = backup::back_up(&cfg, &path, false) {
-                        eprintln!("{e}");
-                    }
-                }
+                shut_down(app);
             }
         });
+}
+
+/// What QSOXchange does on its way out, on any close, and before an update's installer takes over: the radio unkeyed
+/// and let go, the rotator and keyer too, and the last backups made. Once only: an update's close doesn't do it twice.
+pub(crate) fn shut_down(app: &tauri::AppHandle) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    // Quitting during a message: unkey the radio while the connection is still there, as the message's own
+    // PTT-off won't get to run. Only then: another program may be transmitting through the same radio.
+    if state.keyer.status().playing.is_some() {
+        tauri::async_runtime::block_on(async {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), state.rig.ptt(false)).await;
+        });
+    }
+    state.keyer.stop();
+    state.keyer.winkeyer.close();
+    state.rig.shutdown();
+    state.rotator.shutdown();
+    // What was logged in the last moment before closing goes to the ADIF backups too.
+    state.finish_adif_backups();
+    // A last backup on the way out, if the database has changed: waited for here.
+    let db = state.database.guard().as_ref().map(|d| d.path().to_path_buf());
+    if let Some(path) = db {
+        let cfg = state.settings.guard().backup.clone();
+        if let Err(e) = backup::back_up(&cfg, &path, false) {
+            eprintln!("{e}");
+        }
+    }
 }
