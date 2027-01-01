@@ -7,7 +7,7 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
-## [Unreleased]
+## [27.1.2] - 2027-01-02
 
 ### Added
 
@@ -15,7 +15,21 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
   version, the system and its version, the processor, where it came from (GitHub, the Microsoft Store, Android) and the
   system's language, so it's known how many copies are in use and on what (and which languages to translate into
   first). No callsign, no position, nothing from the logs; turning it off forgets the ID. The server is
-  `telemetry-server/`.
+  `telemetry-server/`. The setup guide shows it, with its tick box, and a new install's first check-in waits until
+  the guide is done; **What's sent** beside the switch in About opens the
+  [privacy policy](https://github.com/ezypezy22/qsoxchange/wiki/Privacy#the-daily-check-in)'s account of it.
+- **Eight more contests**, each written from its sponsor's current rules with a test of its scoring:
+  - **DARC 10m Contest** (second Sunday of January): DOKs and WAE countries on each mode.
+  - **ARRL January VHF** (16 to 18 January 2027): grid squares on each band, 1 to 8 points by band.
+  - **Winter Field Day** (23 and 24 January): classes like 1O WTX; the objectives are claimed on the entry form. Written
+    from the WA7BNM Contest Calendar and N1MM's notes, as the Association's rules page couldn't be read: check it.
+  - **BARTG RTTY Sprint** (fourth full weekend of January): points × countries and call areas × continents.
+  - **UKEICC 80m**, CW and SSB (Wednesday evenings): 1 point for each 500 km, 10 at most, and 15 for the bonus stations
+    EI5G and G5GEI.
+  - **RSGB 1.8 MHz** (13 February and 20 November): 2 points a contact and 5 for each new district and country.
+  - **KCJ Topband** (13 and 14 February): prefecture codes from Japan, CQ zones from everyone else.
+  - **YL-OM**, SSB and CW (13 and 14 February): sections, provinces and countries, with the power factor.
+- **WW PMC** checked against a real 2026 log from the official results: it scores as the organisers scored it.
 - **Settings › WSJT-X › Put the station I choose in WSJT-X or JTDX in the Call box** (#128, thanks to VK5IR): on as it was,
   for the rotator, heading and details to follow the station; off for those who let WSJT-X or JTDX do the logging.
 - **Dates shown as you like** (#127, thanks to VK5IR): 2027-01-31 (as before), 31-01-2027 or 31/01/2027, under **View ›
@@ -30,6 +44,9 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 - **A call WSJT-X or JTDX put in the Call box is cleared once it's logged** from them (#128), so pressing Enter doesn't log it
   a second time. One you typed yourself stays.
+- **The ARRL's sections as they are now**, 85 of them: New Brunswick (NB), Nova Scotia (NS) and Prince Edward Island (PE) in
+  place of Maritime (MAR), and TER for the territories (NT is still taken). A station sending NB, NS or PE was refused in
+  Sweepstakes, Field Day and the other section contests.
 
 ## [27.1.1] - 2027-01-01
 
