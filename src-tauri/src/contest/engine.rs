@@ -504,6 +504,10 @@ fn points(def: &ContestDef, setup: &LogSetup, bonuses: &[AppliedBonus], q: &Qso,
         return (0.0, None);
     }
     let (p, dist) = basic_points(def, setup, q, places);
+    // A bonus station (UKEICC's EI5G) scores its own points, whatever else.
+    if let Some(&bonus) = def.scoring.call_points.get(&callsign::station(&q.call)) {
+        return (bonus, dist);
+    }
     let p = def.scoring.round.apply(p * bonus_factor(bonuses, &q.band));
     // Points added for contacts at some UTC times (the 9A DX Contest's night hours).
     let extra = def.scoring.utc_bonus.as_ref().filter(|_| p > 0.0).map_or(0.0, |b| utc_bonus(q.time, b));

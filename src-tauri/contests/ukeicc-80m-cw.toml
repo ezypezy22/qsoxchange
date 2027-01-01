@@ -5,8 +5,9 @@
 # the dates are set each season (below, 2026-27). 80 m only, 3510-3560 kHz. The exchange is the 6-character locator, no report
 # (UK stations send their regional locator). Anyone works anyone. Points by the distance between the two locators'
 # centres: 1 up to 500 km, 2 up to 1000, and so on, 10 at most (5000 km and over). Score: the points; no
-# multipliers. Not counted here: double points with a station that enters Low Power, four times with a QRP entry (the
-# checking knows, from their logs), and 15 points each for the bonus stations EI5G and G5GEI (GW5GEI, GM5GEI...).
+# multipliers. The bonus stations, EI5G and G5GEI (or GW5GEI, GM5GEI...), score 15 each, whatever the distance (30 at
+# most). Not counted here: double points with a station that enters Low Power, four times with a QRP entry (the
+# checking knows, from their logs).
 # Log within the hour after, by 2200 UTC.
 id = "ukeicc-80m-cw"
 name = "UKEICC 80m Contest (CW)"
@@ -30,6 +31,16 @@ formula = "sum_points"
 kind = "distance"
 max_locator_chars = 6
 band_table = { "80m" = [[500, 1], [1000, 2], [1500, 3], [2000, 4], [2500, 5], [3000, 6], [3500, 7], [4000, 8], [4500, 9], [100000, 10]] }
+
+[scoring.call_points]
+EI5G = 15
+G5GEI = 15
+GW5GEI = 15
+GM5GEI = 15
+GI5GEI = 15
+GD5GEI = 15
+GJ5GEI = 15
+GU5GEI = 15
 
 [[categories]]
 key = "CATEGORY-OPERATOR"
