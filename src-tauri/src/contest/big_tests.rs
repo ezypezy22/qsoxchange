@@ -1563,6 +1563,36 @@ fn cqww_rtty_scores_zones_countries_and_states() {
 }
 
 #[test]
+fn bartg_sprint_multiplies_by_continents_on_their_own() {
+    let qso_nr = |id: i64, minute: i64, call: &str, band: &str, mode: &str, sent: &str, rcvd: &str| {
+        let mut q = qso(id, minute, call, band, mode, sent, rcvd);
+        q.rcvd_nr = (id + 100).to_string();
+        q
+    };
+    let d = def("bartg-sprint");
+    let s = setup("bartg-sprint", "G3XXX", "");
+    let q = [
+        qso_nr(1, 1, "W1AW", "20m", "RY", "", ""),    // W1
+        qso_nr(2, 2, "K6ABC", "20m", "RY", "", ""),   // W6, another call area
+        qso_nr(3, 3, "VE3ABC", "20m", "RY", "", ""),  // VE3
+        qso_nr(4, 4, "JA1ABC", "40m", "RY", "", ""),  // JA1, Asia
+        qso_nr(5, 5, "VK2ABC", "40m", "RY", "", ""),  // VK2, Oceania
+        qso_nr(6, 6, "DL1ABC", "20m", "RY", "", ""),  // Germany, Europe
+        qso_nr(7, 7, "DL1ABC", "40m", "RY", "", ""),  // a point on a new band, no new multiplier
+        qso_nr(8, 8, "DL1ABC", "20m", "RY", "", ""),  // a dupe
+        qso_nr(9, 9, "ZS1ABC", "15m", "RY", "", ""),  // South Africa, Africa
+    ];
+    let e = run(&d, &s, &q);
+    assert!(e.results[7].dupe);
+    assert!(!e.results[6].new_mult);
+    assert!(e.results.iter().all(|r| r.warning.is_none()));
+    // 8 points x 7 countries and call areas x 5 continents (NA, AS, OC, EU, AF).
+    assert_eq!(e.score.total, 280.0);
+    let line = squeeze(&cabrillo::qso_line(&d, "G3XXX", &q[0]));
+    assert!(line.ends_with("G3XXX 1 W1AW 101"), "a serial and no report: {line}");
+}
+
+#[test]
 fn cqwpx_rtty_doubles_the_low_bands() {
     let d = def("cqwpx-rtty");
     let s = setup("cqwpx-rtty", "VK3AAA", "");
