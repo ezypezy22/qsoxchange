@@ -7,7 +7,7 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
-## [Unreleased]
+## [27.1.1] - 2027-01-01
 
 ### Added
 
@@ -33,6 +33,11 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 - **4U1A and the Vienna International Centre's other calls** were taken as Austria alone: the country file lists them
   on Austria's line and the VIC's, and Austria's won. Where a WAE country shares a call or prefix with its parent, the
   WAE country is known for it now. CQ WW's Missing mults lists WAE's countries as well, as it counts them.
+
+### Changed
+
+- **Version numbers are now year, month and the release that month:** this is 27.1.1, the first release of January
+  2027; the next this month is 27.1.2, and February's first 27.2.1. They still go up, so updates find them as before.
 
 ## [26.12.50] - 2026-12-31
 
