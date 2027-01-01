@@ -26,7 +26,10 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
             Some((z, state)) => format!("{z:02} {:<2}", state.unwrap_or_else(|| "DX".into())),
             None => num(n),
         },
-        NumberRules::Home => n.trim().to_ascii_uppercase(),
+        NumberRules::Home => match def.home.as_ref() {
+            Some(h) if n.trim().is_empty() => h.cabrillo_none.clone(),
+            _ => n.trim().to_ascii_uppercase(),
+        },
         // Commonwealth: HQ from a headquarters station, and "--" from everyone else.
         NumberRules::Commonwealth => if rules::is_hq(n) { "HQ".into() } else { "--".into() },
         NumberRules::Iota => rules::iota_ref(n).unwrap_or_default(),
@@ -68,7 +71,7 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
                 let home = def.home.as_ref();
                 home.is_some_and(|h| h.home_sends_serial) || (number.is_empty() && !home.is_some_and(|h| h.others_send_nothing))
             }
-            (NumberRules::Home, ExchField::Number) => !number.is_empty(),
+            (NumberRules::Home, ExchField::Number) => !number.is_empty() || def.home.as_ref().is_some_and(|h| !h.cabrillo_none.is_empty()),
             _ => true,
         })
         .map(|f| match f {

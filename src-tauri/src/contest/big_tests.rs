@@ -1463,6 +1463,34 @@ fn naqp_counts_states_provinces_and_north_american_countries_on_each_band() {
 }
 
 #[test]
+fn darc_10m_counts_doks_and_countries_on_each_mode() {
+    let qso_nr = |id: i64, minute: i64, call: &str, band: &str, mode: &str, sent: &str, rcvd: &str| {
+        let mut q = qso(id, minute, call, band, mode, sent, rcvd);
+        q.rcvd_nr = (id + 100).to_string();
+        q
+    };
+    let d = def("darc-10m");
+    let s = setup("darc-10m", "DQ4W", "Z06");
+    let q = [
+        qso_nr(1, 1, "DK0MN", "10m", "CW", "Z06", "L06"), // L06 and Germany on CW
+        qso_nr(2, 2, "DK0MN", "10m", "PH", "Z06", "L06"), // again on SSB: both again
+        qso_nr(3, 3, "DK0MN", "10m", "CW", "Z06", "L06"), // a dupe
+        qso_nr(4, 4, "F5ABC", "10m", "CW", "Z06", ""),    // France on CW: no DOK from outside Germany
+        qso_nr(5, 5, "DL2ABC", "10m", "CW", "Z06", "NM"), // no DOK: NM isn't a multiplier
+    ];
+    let e = run(&d, &s, &q);
+    assert!(e.results[2].dupe);
+    assert!(e.results.iter().all(|r| r.warning.is_none()), "{:?}", e.results.iter().map(|r| &r.warning).collect::<Vec<_>>());
+    assert_eq!(e.score.groups[0].mults, 5, "CW: L06, Germany, France; SSB: L06, Germany");
+    assert_eq!(e.score.total, 20.0, "4 points x 5");
+    // Cabrillo: the serial and DOK, and "-" for a station outside Germany, as the DARC's examples have it.
+    let line = squeeze(&cabrillo::qso_line(&d, "DQ4W", &q[0]));
+    assert!(line.ends_with("DQ4W 59 1 Z06 DK0MN 59 101 L06"), "{line}");
+    let line = squeeze(&cabrillo::qso_line(&d, "F5ABC", &qso_nr(1, 1, "DR1A", "10m", "CW", "", "L06")));
+    assert!(line.ends_with("F5ABC 59 1 - DR1A 59 101 L06"), "{line}");
+}
+
+#[test]
 fn sac_scores_each_side_by_its_own_rules() {
     let d = def("sac-cw");
     let with_nr = |id: i64, minute: i64, call: &str, band: &str| {

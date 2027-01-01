@@ -211,6 +211,10 @@ pub struct HomeArea {
     /// What the home stations are called in messages, e.g. "Scandinavian" ("W/VE" if not given).
     #[serde(default)]
     pub name: String,
+    /// What the Cabrillo log has in a code's place for a station that sends none, where the column has to be there
+    /// (the DARC 10m Contest "-", the RSGB 1.8 MHz "--"). Empty leaves the column out.
+    #[serde(default)]
+    pub cabrillo_none: String,
     /// The valid codes. Empty takes any letters and digits.
     #[serde(default)]
     pub codes: Vec<String>,
