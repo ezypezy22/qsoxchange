@@ -18,8 +18,9 @@ pub const SS_SECTIONS: &[&str] = &[
     "CO", "NM", "UT", "WY", // Southwestern
     "AZ", "LAX", "ORG", "SB", "SDG", // Pacific
     "EB", "NV", "PAC", "SCV", "SF", "SJV", "SV", // Northwestern
-    "AK", "EWA", "ID", "MT", "OR", "WWA", // Canada
-    "MAR", "NL", "QC", "ONE", "ONN", "ONS", "GH", "MB", "SK", "AB", "BC", "NT",
+    "AK", "EWA", "ID", "MT", "OR", "WWA", // Canada, as the ARRL has it from May 2023: New Brunswick, Nova Scotia and
+    // Prince Edward Island in place of Maritime (MAR), and TER for the three territories
+    "NB", "NL", "NS", "PE", "QC", "ONE", "ONN", "ONS", "GH", "MB", "SK", "AB", "BC", "TER",
 ];
 
 /// Stations outside the United States and Canada send this as their section. It is
@@ -63,7 +64,7 @@ pub fn parse_sweepstakes(s: &str) -> Option<SsExchange> {
     Some(SsExchange {
         precedence,
         check: check.clone(),
-        section: section.clone(),
+        section: ss_section(section),
     })
 }
 
@@ -79,8 +80,14 @@ pub fn sweepstakes_problem(s: &str) -> Option<String> {
     (!is_ss_section(&x.section)).then(|| format!("{} is not a Sweepstakes section", x.section))
 }
 
+/// A section as it's counted: NT, the territories' section before the ARRL named it TER, is TER.
+pub fn ss_section(s: &str) -> String {
+    let s = s.trim().to_ascii_uppercase();
+    if s == "NT" { "TER".into() } else { s }
+}
+
 pub fn is_ss_section(s: &str) -> bool {
-    let s = s.to_ascii_uppercase();
+    let s = ss_section(s);
     s == SS_DX || SS_SECTIONS.contains(&s.as_str())
 }
 
@@ -481,12 +488,15 @@ mod tests {
     }
 
     #[test]
-    fn sweepstakes_has_83_unique_sections() {
-        assert_eq!(SS_SECTIONS.len(), 83);
+    fn sweepstakes_has_the_arrls_85_sections() {
+        assert_eq!(SS_SECTIONS.len(), 85);
         let mut sorted = SS_SECTIONS.to_vec();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted.len(), 83);
+        assert_eq!(sorted.len(), 85);
+        // Canada since May 2023: NB, NS and PE, not MAR; TER, which NT is taken as.
+        assert!(["NB", "NS", "PE", "TER"].iter().all(|s| is_ss_section(s)) && !is_ss_section("MAR"));
+        assert!(is_ss_section("nt") && parse_sweepstakes("A 72 NT").unwrap().section == "TER");
     }
 
     #[test]

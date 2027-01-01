@@ -228,7 +228,7 @@ pub struct HomeArea {
     /// The codes are the 48 states, DC and the Canadian provinces and territories, as ARRL DX has them.
     #[serde(default)]
     pub arrl_states: bool,
-    /// The codes are the ARRL/RAC sections (TER, for the northern territories, counts as NT).
+    /// The codes are the ARRL/RAC sections (NT, the territories' old section, counts as TER).
     #[serde(default)]
     pub sections: bool,
     /// Everyone else sends their ITU zone (the 9A DX Contest), not a serial number.
@@ -266,7 +266,7 @@ impl HomeArea {
             return crate::contest::rules::arrl_state(&s);
         }
         if self.sections {
-            let s = if s == "TER" { "NT".to_string() } else { s };
+            let s = crate::contest::rules::ss_section(&s);
             return crate::contest::rules::SS_SECTIONS.contains(&s.as_str()).then_some(s);
         }
         if !self.codes.is_empty() {
