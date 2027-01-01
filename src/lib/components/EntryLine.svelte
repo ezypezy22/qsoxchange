@@ -670,6 +670,13 @@
     fromDigital = { call: call, grid };
   }
 
+  /** WSJT-X or JTDX logged `logged`: a call it put in the Call box (not one typed) is done with, and cleared, so Enter
+   * doesn't log it again. */
+  export function doneWithDigital(logged: string) {
+    const c = call.trim().toUpperCase();
+    if (c && c === fromDigital.call.toUpperCase() && c === logged.trim().toUpperCase()) clear();
+  }
+
   export function clear() {
     fromDigital = { call: "", grid: "" };
     huntPark = null;

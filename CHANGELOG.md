@@ -7,6 +7,18 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
+## [Unreleased]
+
+### Added
+
+- **Settings › WSJT-X › Put the station I choose in WSJT-X or JTDX in the Call box** (#128, thanks to VK5IR): on as it was,
+  for the rotator, heading and details to follow the station; off for those who let WSJT-X or JTDX do the logging.
+
+### Fixed
+
+- **A call WSJT-X or JTDX put in the Call box is cleared once it's logged** from them (#128), so pressing Enter doesn't log it
+  a second time. One you typed yourself stays.
+
 ## [27.1.1] - 2027-01-01
 
 ### Added
