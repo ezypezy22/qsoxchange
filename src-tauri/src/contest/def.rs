@@ -759,6 +759,8 @@ pub enum MultKind {
     County,
     /// The grid field (the locator's first two letters, such as QF) received, as in WW Digi.
     GridField,
+    /// The grid square (the locator's first four characters, such as FN31) received, as in the ARRL VHF contests.
+    GridSquare,
     /// The code a home station sends (`number_rules = "home"`): a state, a section, an oblast.
     HomeArea,
 }
@@ -901,6 +903,8 @@ impl ContestDef {
     pub fn locator_chars(&self) -> usize {
         match &self.scoring.points {
             Points::Distance { max_locator_chars: Some(n), .. } => (*n).min(6),
+            // Grid squares as multipliers, with no distances: the 4-character square is the exchange (ARRL VHF).
+            _ if self.all_multipliers().any(|m| m.kind == MultKind::GridSquare) => 4,
             _ => 6,
         }
     }
@@ -1050,8 +1054,8 @@ impl ContestDef {
             if m.kind == MultKind::HomeArea && self.number_rules != NumberRules::Home {
                 return Err(format!("{}: home area multipliers need number_rules = \"home\"", self.id));
             }
-            if m.kind == MultKind::GridField && !self.has_field(ExchField::Locator) {
-                return Err(format!("{}: grid field multipliers need a locator in the exchange", self.id));
+            if matches!(m.kind, MultKind::GridField | MultKind::GridSquare) && !self.has_field(ExchField::Locator) {
+                return Err(format!("{}: grid multipliers need a locator in the exchange", self.id));
             }
             if m.kind == MultKind::State
                 && !matches!(

@@ -1495,6 +1495,39 @@ fn ft_challenge_scores_as_ww_digi_on_80_to_10() {
 }
 
 #[test]
+fn arrl_january_vhf_scores_grids_on_each_band() {
+    let d = def("arrl-vhf-jan");
+    let s = setup("arrl-vhf-jan", "W1AW", "");
+    let at = |id: i64, call: &str, band: &str, loc: &str| {
+        let mut q = qso(id, id, call, band, "PH", "", "");
+        q.sent_locator = "FN31".into();
+        q.rcvd_locator = loc.into();
+        q
+    };
+    let q = [
+        at(1, "K1ABC", "6m", "FN42"),     // 1, FN42 on 6 m
+        at(2, "K1ABC", "2m", "FN42"),     // 1, FN42 on 2 m
+        at(3, "K1ABC", "70cm", "FN42"),   // 2
+        at(4, "K1ABC", "1.2G", "FN42"),   // 4
+        at(5, "K1ABC", "10G", "FN42"),    // 8
+        at(6, "K1ABC", "6m", "FN42"),     // a dupe
+        at(7, "W2XYZ/R", "6m", "FN20"),   // a rover, 1
+        at(8, "W2XYZ/R", "6m", "FN21"),   // the rover from a new grid: new again, and FN21
+    ];
+    let e = run(&d, &s, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points[..5], [1.0, 1.0, 2.0, 4.0, 8.0]);
+    assert!(e.results[5].dupe && !e.results[7].dupe);
+    assert!(e.results.iter().all(|r| r.warning.is_none()), "a 4-character grid is the exchange");
+    assert_eq!(e.score.groups[0].mults, 7);
+    assert_eq!(e.score.total, 18.0 * 7.0);
+    // A DX station works W/VE only.
+    let dx = setup("arrl-vhf-jan", "G4ABC", "");
+    let e = run(&d, &dx, &[at(1, "DL1ABC", "6m", "JO62")]);
+    assert!(e.results[0].invalid.is_some());
+}
+
+#[test]
 fn ww_digi_scores_distance_and_grid_fields() {
     let d = def("ww-digi");
     let s = setup("ww-digi", "VK2YI", "");

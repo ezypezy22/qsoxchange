@@ -1,0 +1,90 @@
+# ARRL January VHF Contest
+# https://www.arrl.org/january-vhf (rules: JanJunSep-VHF-Rules.pdf, version 1.2)
+#
+# The third or fourth full weekend of January, as the ARRL announces, 1900 UTC Saturday to 0359 UTC Monday (33
+# hours, no off times). Any band above 50 MHz, any mode. Exchange: the 4-character grid square (a report is
+# optional). W/VE stations work anyone; DX stations work W/VE only (KH0-KH9, KL7, KP1-KP5, CY9 and CY0 count as W/VE
+# here). Each station once on each band from each grid: a rover is new again from each grid it moves to. Points: 1 on
+# 50 and 144 MHz, 2 on 222 and 432, 4 on 902 and 1296, 8 on 2.3 GHz and up. Multipliers: each grid square on each
+# band. Score: points times multipliers. A rover adds one multiplier for each grid it made a contact from, which isn't
+# counted here: add them yourself. Cabrillo ARRL-VHF-JAN within 10 days. FM contacts are logged as PH; an FM-only
+# entry says so with CATEGORY-BAND VHF-FM-ONLY and CATEGORY-MODE FM.
+#
+# Categories: Single Operator Low (200 W on 50 and 144, 100 W on 222 and 432, 50 W above) or High power; Single
+# Operator Portable (10 W, portable power); 3-Band (50, 144 and 432 only); FM-Only; Classic, Limited and Unlimited
+# Rover; Limited (four bands' logs) and Unlimited Multioperator.
+id = "arrl-vhf-jan"
+name = "ARRL January VHF Contest"
+region = "North America"
+cabrillo_name = "ARRL-VHF-JAN"
+aliases = ["ARRLVHFJAN", "JANVHF", "ARRL-VHF-JANUARY"]
+rules_url = "https://www.arrl.org/january-vhf"
+duration_minutes = 1980
+default_start_utc = "19:00"
+bands = ["6m", "2m", "1.25m", "70cm", "33cm", "1.2G", "2.3G", "3.4G", "5.7G", "10G", "24G", "47G", "75G", "122G", "134G", "241G"]
+modes = ["CW", "PH", "DG", "RY"]
+exchange = ["locator"]
+trade = "no_away_to_away"
+
+# W/VE, as this contest has it: the US (Alaska, Hawaii and the Pacific and Caribbean possessions too) and Canada
+# (St Paul and Sable Islands too).
+[home]
+dxcc = [291, 1, 6, 110, 166, 20, 103, 123, 174, 197, 134, 138, 9, 515, 297, 182, 285, 202, 43, 252, 211]
+name = "W/VE"
+
+[rework]
+kind = "never"
+per = ["band"]
+new_square_resets = true
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+band = { "1.25m" = 2, "70cm" = 2, "33cm" = 4, "1.2G" = 4, "2.3G" = 8, "3.4G" = 8, "5.7G" = 8, "10G" = 8, "24G" = 8, "47G" = 8, "75G" = 8, "122G" = 8, "134G" = 8, "241G" = 8 }
+
+# Each grid square on each band.
+[multiplier]
+kind = "grid_square"
+per = ["band"]
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-STATION"
+label = "Station (PORTABLE is Single Op Portable, 10 W)"
+options = ["FIXED", "PORTABLE", "ROVER", "ROVER-LIMITED", "ROVER-UNLIMITED"]
+default = "FIXED"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (LOW: 200 W on 6 and 2 m, 100 W on 222 and 432, 50 W above; QRP for portable)"
+options = ["LOW", "HIGH", "QRP"]
+default = "LOW"
+
+[[categories]]
+key = "CATEGORY-BAND"
+label = "Bands (3-band: 50, 144 and 432; FM-only)"
+options = ["ALL", "VHF-3-BAND", "VHF-FM-ONLY"]
+default = "ALL"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Multioperator (LIMITED: up to four bands' logs)"
+options = ["", "LIMITED", "UNLIMITED"]
+default = ""
+
+[[categories]]
+key = "CATEGORY-MODE"
+options = ["MIXED", "FM"]
+default = "MIXED"
+
+[[schedule]]
+month = 1
+weekend = "third"
+at = ["19:00"]
