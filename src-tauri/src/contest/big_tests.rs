@@ -921,6 +921,35 @@ fn ww_pmc_scores_pmc_and_nonpmc_stations() {
     assert!(line.ends_with("VK3AAA 59 05 S50A 59 LJA"), "{line}");
 }
 
+/// A real log: UA0SBQ's in WW PMC 2026 (QRP, CW, a NONPMC station in zone 18), as the organisers' checking shows it
+/// (vhfmanager.net, ContestID 471): 5 contacts, 45 points, one multiplier (POR, Pori), a score of 45. Brought in as a
+/// logger's ADIF would have it.
+#[test]
+fn ww_pmc_scores_a_real_log_as_the_organisers_did() {
+    let rec = |call: &str, date: &str, time: &str, band: &str, got: &str| {
+        format!("<CALL:{}>{call} <QSO_DATE:8>{date} <TIME_ON:4>{time} <BAND:3>{band} <MODE:2>CW <RST_SENT:3>599 <RST_RCVD:3>599 <STX_STRING:2>18 <SRX_STRING:{}>{got} <STATION_CALLSIGN:6>UA0SBQ <CONTEST_ID:6>WW-PMC <EOR>\n", call.len(), got.len())
+    };
+    let adi = ["<EOH>\n".to_string(),
+        rec("S51DI", "20260104", "0807", "15M", "15"),
+        rec("UN8PT", "20260104", "0916", "15M", "17"),
+        rec("OH1ZAA", "20260104", "0921", "15M", "POR"),
+        rec("OG3B", "20260104", "1042", "20M", "15"),
+        rec("OY1CT", "20260104", "1118", "20M", "14"),
+    ].concat();
+    let (d, mut s, qsos, _) = import_adif(adi.as_bytes(), "UA0SBQ");
+    assert_eq!(d.id, "ww-pmc");
+    s.sent_number = "18".into();
+    assert_eq!(qsos.len(), 5);
+    let e = run(&d, &s, &qsos);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points, [5.0, 5.0, 25.0, 5.0, 5.0], "as the organisers scored each");
+    assert_eq!(e.score.groups[0].mults, 1);
+    assert_eq!(e.score.total, 45.0, "the official result");
+    assert!(e.results.iter().all(|r| r.warning.is_none() && !r.dupe && r.invalid.is_none()));
+    let line = squeeze(&cabrillo::qso_line(&d, "UA0SBQ", &qsos[2]));
+    assert!(line.ends_with("UA0SBQ 599 18 OH1ZAA 599 POR"), "{line}");
+}
+
 #[test]
 fn iota_cabrillo_and_import() {
     let d = def("rsgb-iota");
