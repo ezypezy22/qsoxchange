@@ -1,0 +1,53 @@
+# UKEICC 80m Contest (CW), the UK and Ireland Contest Club's monthly hour
+# https://ukeicc.com/80m-rules.php (version 64, 22 August 2026)
+#
+# Wednesdays, 2000 to 2059:59 UTC (a contact at 2100 doesn't count), from September to April, SSB and CW in turn:
+# the dates are set each season (below, 2026-27). 80 m only, 3510-3560 kHz. The exchange is the 6-character locator, no report
+# (UK stations send their regional locator). Anyone works anyone. Points by the distance between the two locators'
+# centres: 1 up to 500 km, 2 up to 1000, and so on, 10 at most (5000 km and over). Score: the points; no
+# multipliers. Not counted here: double points with a station that enters Low Power, four times with a QRP entry (the
+# checking knows, from their logs), and 15 points each for the bonus stations EI5G and G5GEI (GW5GEI, GM5GEI...).
+# Log within the hour after, by 2200 UTC.
+id = "ukeicc-80m-cw"
+name = "UKEICC 80m Contest (CW)"
+region = "Europe"
+cabrillo_name = "UKEICC-80MCW"
+rules_url = "https://ukeicc.com/80m-rules.php"
+duration_minutes = 60
+default_start_utc = "20:00"
+bands = ["80m"]
+modes = ["CW"]
+exchange = ["locator"]
+
+[rework]
+kind = "never"
+
+[scoring]
+formula = "sum_points"
+
+# 1 point for each 500 km or part of it, 10 at most.
+[scoring.points]
+kind = "distance"
+max_locator_chars = 6
+band_table = { "80m" = [[500, 1], [1000, 2], [1500, 3], [2000, 4], [2500, 5], [3000, 6], [3500, 7], [4000, 8], [4500, 9], [100000, 10]] }
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+options = ["SINGLE-OP"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assisted (spotting, skimmer, self-spotting, auto-fill from a database)"
+options = ["NON-ASSISTED", "ASSISTED"]
+default = "NON-ASSISTED"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH, LOW 100 W, QRP 5 W; don't sign /QRP or /LP)"
+options = ["HIGH", "LOW", "QRP"]
+default = "LOW"
+
+[[schedule]]
+dates = ["2026-09-30 20:00", "2026-10-28 20:00", "2026-11-25 20:00", "2027-01-27 20:00", "2027-02-24 20:00", "2027-03-31 20:00", "2027-04-28 20:00"]
+minutes = 60
