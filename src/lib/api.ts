@@ -36,7 +36,7 @@ export interface ContestDef {
   /** When it runs: empty for logs that aren't contests. */
   schedule?: Schedule[];
   /** For `number_rules = "home"`: the home countries' codes, and what everyone else sends. */
-  home?: { label: string; codes: string[]; others_send_itu_zone?: boolean } | null;
+  home?: { label: string; codes: string[]; others_send_itu_zone?: boolean; others_send_cq_zone?: boolean } | null;
   /** For `number_rules = "reference"`: the references stations that have one send (WW PMC's cities); everyone else
    * sends their CQ zone. */
   references?: { codes: string[]; item: string } | null;

@@ -615,6 +615,33 @@ fn jidx_scores_prefectures_for_a_dx_station() {
 }
 
 #[test]
+fn kcj_topband_from_japan_and_from_outside() {
+    let d = def("kcj-topband");
+    let ja = setup("kcj-topband", "JA1ABC", "TK");
+    let q = [
+        qso(1, 1, "JA2ABC", "160m", "CW", "TK", "AC"),  // 1 point, AC
+        qso(2, 2, "JA3ABC", "160m", "CW", "TK", "os"),  // 1, OS
+        qso(3, 3, "W1AW", "160m", "CW", "TK", "5"),     // 2, zone 5
+        qso(4, 4, "VK2ABC", "160m", "CW", "TK", "30"),  // 2, zone 30
+        qso(5, 5, "JA2XYZ", "160m", "CW", "TK", "AC"),  // 1, AC again
+        qso(6, 6, "JA4ABC", "160m", "CW", "TK", "XX"),  // not a code
+    ];
+    let e = run(&d, &ja, &q);
+    let points: Vec<f64> = e.results.iter().map(|r| r.points).collect();
+    assert_eq!(points[..5], [1.0, 1.0, 2.0, 2.0, 1.0]);
+    assert!(e.results[5].warning.as_deref().unwrap().contains("XX"), "{:?}", e.results[5].warning);
+    assert_eq!(e.score.groups[0].mults, 4, "AC, OS, zones 5 and 30");
+    // From outside Japan: 2 for a Japanese station, 1 for DX; only the prefectures are multipliers.
+    let dx = setup("kcj-topband", "W1AW", "05");
+    let q = [qso(1, 1, "JA1ABC", "160m", "CW", "05", "TK"), qso(2, 2, "VK2ABC", "160m", "CW", "05", "30"), qso(3, 3, "DL1ABC", "160m", "CW", "05", "14")];
+    let e = run(&d, &dx, &q);
+    assert!(e.results.iter().all(|r| r.warning.is_none() && r.invalid.is_none()), "DX works DX");
+    assert_eq!(e.score.total, 4.0, "(2 + 1 + 1) x TK");
+    let line = squeeze(&cabrillo::qso_line(&d, "W1AW", &qso(1, 1, "JA1ABC", "160m", "CW", "5", "tk")));
+    assert!(line.ends_with("W1AW 59 05 JA1ABC 59 TK"), "{line}");
+}
+
+#[test]
 fn all_asian_scores_only_asian_contacts_and_counts_prefixes_per_band() {
     let d = def("aadx-ssb");
     let s = setup("aadx-ssb", "VK3AAA", "44");

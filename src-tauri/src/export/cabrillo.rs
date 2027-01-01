@@ -28,6 +28,8 @@ fn exch(def: &ContestDef, call: &str, rst: &str, nr: &str, number: &str, locator
         },
         NumberRules::Home => match def.home.as_ref() {
             Some(h) if n.trim().is_empty() => h.cabrillo_none.clone(),
+            // KCJ: a zone, two digits (599 03).
+            Some(h) if h.others_send_cq_zone && h.code(n).is_none() => rules::cq_zone(n).map_or_else(|| n.trim().to_ascii_uppercase(), |z| format!("{z:02}")),
             _ => n.trim().to_ascii_uppercase(),
         },
         // Commonwealth: HQ from a headquarters station, and "--" from everyone else.
