@@ -58,16 +58,19 @@
   }
 
   let entities = $state<DxccEntity[]>([]);
+  /** WAE's own countries, which the DX Marathon counts apart (Sicily, Shetland). */
+  let waeCountries = $state<DxccEntity[]>([]);
   let loadError = $state("");
   onMount(() => {
     api
       .dxccEntities()
       .then((e) => (entities = e))
       .catch((e) => (loadError = errorText(e)));
+    api.waeCountries().then((e) => (waeCountries = e)).catch(() => {});
   });
 
   /** A station in Australia has its own rules for some WIA awards. */
-  let defs = $derived(awardDefs(entities, { vk: /^(VK|AX|VI)\d/i.test(myCall.trim()) }));
+  let defs = $derived(awardDefs(entities, { vk: /^(VK|AX|VI)\d/i.test(myCall.trim()), wae: waeCountries }));
   let awardId = $state(load(AWARD_KEY) ?? "dxcc");
   let def = $derived(defs.find((d) => d.id === awardId) ?? defs[0]);
 
@@ -146,6 +149,7 @@
         grid: r.rcvd_locator,
         state: r.state ?? "",
         iota: r.iota ?? "",
+        wae: r.wae ?? "",
         // Hunted parks, and in a park log the park-to-park ones (its exchange).
         parks: parkRefs(r.park || (potaLog ? r.rcvd_exch : "")).filter((p) => PARK_REF.test(p)),
         confirmed: confirmations(r),

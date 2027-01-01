@@ -5133,6 +5133,13 @@ pub fn dxcc_entities(state: State<AppState>) -> Vec<crate::dxcc::EntityInfo> {
     state.cty.guard().entities()
 }
 
+/// WAE's own countries (Sicily, Shetland, European Turkey...), each with its DXCC parent's number: counted apart by
+/// the DX Marathon, as CQ's contests count them.
+#[tauri::command]
+pub fn wae_countries(state: State<AppState>) -> Vec<crate::dxcc::EntityInfo> {
+    state.cty.guard().wae_countries()
+}
+
 /// Where every country is, as (DXCC number, latitude, longitude): what the world map draws spots and contacts at.
 #[tauri::command]
 pub fn dxcc_coords(state: State<AppState>) -> Vec<(u32, f64, f64)> {

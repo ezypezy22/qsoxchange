@@ -73,6 +73,9 @@ pub struct Country {
 #[derive(Debug, Default)]
 pub struct Cty {
     entities: Vec<Entity>,
+    /// WAE's own countries (Sicily, Shetland, European Turkey...), each part of a DXCC entity: counted apart by CQ's
+    /// contests and the DX Marathon. The entity number is the parent's.
+    wae_countries: Vec<Entity>,
     /// Entity for each DXCC number.
     by_dxcc: HashMap<u32, usize>,
     exact: HashMap<String, Hit>,
@@ -129,8 +132,15 @@ impl Cty {
             cty.by_dxcc.entry(dxcc).or_insert(cty.entities.len());
             cty.entities.push(entity_of(f, dxcc));
         }
-        for f in &rows {
+        // The entities' own lines, then WAE's (Sicily, Shetland, the Vienna International Centre): a WAE line wins for
+        // the prefixes and calls it shares with its parent (4U1A is on Austria's line and the VIC's), so the WAE
+        // country is known for it; the entity stays the parent's.
+        let (own, wae): (Vec<&Vec<&str>>, Vec<&Vec<&str>>) = rows.iter().partition(|f| !f[0].starts_with('*'));
+        for f in own.into_iter().chain(wae) {
             let Ok(dxcc) = f[2].trim().parse::<u32>() else { continue };
+            if f[0].starts_with('*') && cty.by_dxcc.contains_key(&dxcc) {
+                cty.wae_countries.push(entity_of(f, dxcc));
+            }
             let entity = match cty.by_dxcc.get(&dxcc) {
                 Some(&i) => i,
                 None => {
@@ -152,12 +162,15 @@ impl Cty {
                 if prefix.is_empty() {
                     continue;
                 }
+                // A WAE line takes a prefix or call from its own parent, not from another entity's line.
+                let takes = |have: Option<&Hit>| !f[0].starts_with('*') || have.is_none_or(|h| h.entity == entity);
                 if exact {
-                    cty.exact.insert(prefix, hit);
+                    if takes(cty.exact.get(&prefix)) {
+                        cty.exact.insert(prefix, hit);
+                    }
                 } else {
                     cty.longest = cty.longest.max(prefix.len());
-                    // The parent entity's own line wins over a WAE-only one.
-                    if !f[0].starts_with('*') || !cty.prefixes.contains_key(&prefix) {
+                    if takes(cty.prefixes.get(&prefix)) {
                         cty.prefixes.insert(prefix, hit);
                     }
                 }
@@ -211,6 +224,18 @@ impl Cty {
             .entities
             .iter()
             .filter(|e| wae || !e.wae_only)
+            .chain(self.wae_countries.iter().filter(|_| wae))
+            .map(|e| EntityInfo { dxcc: e.dxcc, name: e.name.clone(), prefix: e.prefix.clone(), cont: e.cont.clone() })
+            .collect();
+        out.sort_by(|a, b| a.prefix.cmp(&b.prefix));
+        out
+    }
+
+    /// WAE's own countries (Sicily, Shetland...), each with its DXCC parent's number: the countries CQ counts apart.
+    pub fn wae_countries(&self) -> Vec<EntityInfo> {
+        let mut out: Vec<EntityInfo> = self
+            .wae_countries
+            .iter()
             .map(|e| EntityInfo { dxcc: e.dxcc, name: e.name.clone(), prefix: e.prefix.clone(), cont: e.cont.clone() })
             .collect();
         out.sort_by(|a, b| a.prefix.cmp(&b.prefix));
@@ -306,6 +331,30 @@ VK9X,Christmas Island,35,OC,29,54,-10.48,-105.62,-7.0,VK9X;
     }
 
     #[test]
+    fn a_wae_line_wins_for_the_calls_it_shares_with_its_parent() {
+        // As the country file has them: 4U1A on Austria's line and the Vienna International Centre's (listed first).
+        let cty = Cty::parse(
+            "*4U1V,Vienna Intl Ctr,206,EU,15,28,48.20,-16.30,-1.0,=4U1A =4U1VIC;\n\
+             *IT9,Sicily,248,EU,15,28,37.50,-14.00,-1.0,IT9 IW9;\n\
+             I,Italy,248,EU,15,28,42.82,-12.58,-1.0,I IT9X;\n\
+             OE,Austria,206,EU,15,28,47.33,-13.33,-1.0,OE =4U1A =4U1VIC;\n\
+             VP8/h,South Shetland Islands,241,SA,13,73,-62.08,58.67,4.0,CE9 XR9 =HF0ARC;\n",
+        );
+        let c = cty.lookup("4U1A").unwrap();
+        assert_eq!((c.dxcc, c.country.as_str(), c.wae.as_str()), (206, "Austria", "Vienna Intl Ctr"));
+        assert_eq!(cty.lookup("OE1ABC").unwrap().wae, "", "the rest of Austria is Austria");
+        assert_eq!(cty.lookup("IW9ABC").unwrap().wae, "Sicily");
+        assert_eq!(cty.lookup("I1ABC").unwrap().wae, "");
+        let hf0 = cty.lookup("HF0ARC").unwrap();
+        assert_eq!((hf0.dxcc, hf0.country.as_str()), (241, "South Shetland Islands"));
+        // The WAE countries are listed apart, with their parent's number; DXCC's list hasn't them.
+        let wae: Vec<(String, u32)> = cty.wae_countries().into_iter().map(|e| (e.name, e.dxcc)).collect();
+        assert_eq!(wae, [("Vienna Intl Ctr".to_string(), 206), ("Sicily".to_string(), 248)]);
+        assert_eq!(cty.entities().len(), 3);
+        assert_eq!(cty.entities_with(true).len(), 5, "CQ WW's countries: DXCC's and WAE's");
+    }
+
+    #[test]
     fn lists_the_dxcc_entities_without_wae_only_ones() {
         let cty = Cty::parse(SAMPLE);
         let all = cty.entities();
@@ -365,3 +414,4 @@ VK9X,Christmas Island,35,OC,29,54,-10.48,-105.62,-7.0,VK9X;
         assert_eq!(cty.by_number(1), None);
     }
 }
+

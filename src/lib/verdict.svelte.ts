@@ -9,6 +9,8 @@ import { chased } from "./chase.svelte";
 import { awardNews, verdictOf, type AwardsWorked, type Verdict } from "./verdict";
 
 let entities = $state.raw<DxccEntity[]>([]);
+/** WAE's own countries, which the DX Marathon counts apart (Sicily, Shetland). */
+let waeCountries = $state.raw<DxccEntity[]>([]);
 let coords = $state.raw<Map<number, [number, number]>>(new Map());
 let asked = false;
 
@@ -17,6 +19,7 @@ export function loadVerdictData() {
   if (asked) return;
   asked = true;
   api.dxccEntities().then((e) => (entities = e)).catch(() => (asked = false));
+  api.waeCountries().then((e) => (waeCountries = e)).catch(() => {});
   api.dxccCoords().then((c) => (coords = new Map(c.map(([d, lat, lon]) => [d, [lat, lon]])))).catch(() => (asked = false));
 }
 
@@ -29,13 +32,13 @@ const confirmations = (r: QsoRow): AwardContact["confirmed"] => {
   return out;
 };
 
-const awardsCache = new WeakMap<readonly QsoRow[], { entities: DxccEntity[]; vk: boolean; worked: AwardsWorked }>();
+const awardsCache = new WeakMap<readonly QsoRow[], { entities: DxccEntity[]; wae: DxccEntity[]; vk: boolean; worked: AwardsWorked }>();
 
 /** Each award's units worked in this log, as the Awards window counts them (this year, for a yearly one). */
 function awardsWorked(qsos: readonly QsoRow[], myCall: string): AwardsWorked {
   const vk = /^(VK|AX|VI)\d/i.test(myCall.trim());
   const hit = awardsCache.get(qsos);
-  if (hit && hit.entities === entities && hit.vk === vk) return hit.worked;
+  if (hit && hit.entities === entities && hit.vk === vk && hit.wae === waeCountries) return hit.worked;
   const contacts = byTime(
     qsos
       .filter((r) => !r.qtc)
@@ -52,20 +55,21 @@ function awardsWorked(qsos: readonly QsoRow[], myCall: string): AwardsWorked {
         grid: r.rcvd_locator,
         state: r.state ?? "",
         iota: r.iota ?? "",
+        wae: r.wae ?? "",
         confirmed: confirmations(r),
         eqslAg: !!r.eqsl_ag,
       })),
   );
   const year = new Date().getUTCFullYear();
   const worked = entities.length
-    ? awardDefs(entities, { vk })
+    ? awardDefs(entities, { vk, wae: waeCountries })
         .filter((d) => d.id !== "dxcc")
         .map((def) => ({
           def,
           units: new Set(tally(def, contacts, { mode: "all", sources: def.sources, year: def.yearly ? year : null, sorted: true }).keys()),
         }))
     : [];
-  awardsCache.set(qsos, { entities, vk, worked });
+  awardsCache.set(qsos, { entities, wae: waeCountries, vk, worked });
   return worked;
 }
 
@@ -77,6 +81,8 @@ export interface OnAir {
   cont?: string | null;
   cqz?: number | null;
   country?: string | null;
+  /** The WAE country (Sicily, Shetland), where the station is in one: a DX Marathon country of its own. */
+  wae?: string | null;
 }
 
 /** What `s` is worth to you. `general`: an everyday log, where the chase list and the awards count. */
@@ -100,6 +106,7 @@ export function stationVerdict(s: OnAir, qsos: readonly QsoRow[], opts: { genera
           grid: "",
           state: "",
           iota: "",
+          wae: s.wae ?? "",
           confirmed: [],
         },
         newCountry,

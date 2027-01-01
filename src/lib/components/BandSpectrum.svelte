@@ -402,7 +402,7 @@
     for (const s of spots) {
       if (!general || s.band !== band || out.has(s.call)) continue;
       const v = stationVerdict(
-        { call: s.call, dxcc: s.dxcc, band: s.band, mode: spotMode(s.band, s.freq_khz, s.comment) ?? null, cont: s.cont, cqz: s.cqz, country: s.country },
+        { call: s.call, dxcc: s.dxcc, band: s.band, mode: spotMode(s.band, s.freq_khz, s.comment) ?? null, cont: s.cont, cqz: s.cqz, country: s.country, wae: s.wae },
         qsos,
         { general, myCall, locator },
       );

@@ -41,6 +41,8 @@ export interface AwardContact {
   state: string;
   /** An IOTA reference (OC-001), or "". */
   iota: string;
+  /** The WAE country, where the station is in one of its own (Sicily, Shetland), or "". */
+  wae?: string;
   /** The parks the station was in (AU-1961, VKFF-0195), hunted or park-to-park; none for most. */
   parks?: string[];
   /** Who has confirmed it. */
@@ -307,14 +309,16 @@ export const CONTINENTS: Unit[] = [
 /** The awards, given the current DXCC entities (from the country file). */
 export function awardDefs(
   entities: readonly { dxcc: number; name: string; prefix: string; cont?: string }[],
-  /** `vk`: the station is in Australia (its own rules for some WIA awards). */
-  opts: { vk?: boolean } = {},
+  /** `vk`: the station is in Australia (its own rules for some WIA awards). `wae`: WAE's own countries (Sicily,
+   * Shetland...), which the DX Marathon counts apart from their DXCC parent. */
+  opts: { vk?: boolean; wae?: readonly { name: string; prefix: string }[] } = {},
 ): AwardDef[] {
   const dxccUnits = entities.map((e) => ({ id: String(e.dxcc), name: e.name, tag: e.prefix }));
-  return [...ownAwards(dxccUnits), ...wiaAwards(entities, dxccUnits, !!opts.vk)];
+  const waeUnits = (opts.wae ?? []).map((e) => ({ id: `W${e.name}`, name: e.name, tag: e.prefix }));
+  return [...ownAwards(dxccUnits, waeUnits), ...wiaAwards(entities, dxccUnits, !!opts.vk)];
 }
 
-function ownAwards(dxccUnits: Unit[]): AwardDef[] {
+function ownAwards(dxccUnits: Unit[], waeUnits: Unit[]): AwardDef[] {
   return [
     {
       id: "dxcc",
@@ -412,14 +416,18 @@ function ownAwards(dxccUnits: Unit[]): AwardDef[] {
       rulesUrl: "https://www.dxmarathon.com/",
       unitName: "country or zone",
       unitsName: "countries and zones",
+      // CQ's countries: DXCC's, with WAE's own (Sicily, African Italy, European Turkey, the Vienna International
+      // Centre, Shetland, Bear Island, Kosovo) counted apart from their parent, as the Marathon's log checker does.
       unitOf: (c) => {
         const out: string[] = [];
-        if (c.dxcc != null) out.push(`C${c.dxcc}`);
+        if (c.wae) out.push(`W${c.wae}`);
+        else if (c.dxcc != null) out.push(`C${c.dxcc}`);
         if (c.cqz >= 1 && c.cqz <= 40) out.push(`Z${c.cqz}`);
         return out;
       },
       units: [
         ...dxccUnits.map((u) => ({ ...u, id: `C${u.id}` })),
+        ...waeUnits,
         ...Array.from({ length: 40 }, (_, i) => ({ id: `Z${i + 1}`, name: `CQ zone ${i + 1}`, tag: "Zone" })),
       ],
       bands: HF_6,

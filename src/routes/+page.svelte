@@ -662,7 +662,7 @@
     if (!s.band || Date.now() - new Date(s.time).getTime() > NEEDED_FRESH_MS) return;
     if (settings && !spotAllowed(s, settings.cluster, myCall())) return;
     const detail = `${s.country ?? ""} · ${s.freq_khz.toFixed(1)} at ${hhmmUtc(s.time)}`;
-    alertNeeded({ call: s.call, dxcc: s.dxcc, band: s.band, mode: spotMode(s.band, s.freq_khz, s.comment), cont: s.cont, cqz: s.cqz, country: s.country }, detail, s);
+    alertNeeded({ call: s.call, dxcc: s.dxcc, band: s.band, mode: spotMode(s.band, s.freq_khz, s.comment), cont: s.cont, cqz: s.cqz, country: s.country, wae: s.wae }, detail, s);
   }
 
   // The window: small in Minimal, back as it was in the others.

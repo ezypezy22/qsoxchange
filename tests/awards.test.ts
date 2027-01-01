@@ -139,6 +139,28 @@ test("DX Marathon: countries and zones worked in one year, no confirmation neede
   assert.equal(tally(m, contacts, { mode: "all", sources: [], year: 2025 }).size, 2);
 });
 
+test("DX Marathon: WAE's own countries (Sicily, Shetland, the VIC) count apart from their parent", () => {
+  const withWae = awardDefs([...ENTITIES, { dxcc: 248, name: "Italy", prefix: "I" }, { dxcc: 206, name: "Austria", prefix: "OE" }], {
+    wae: [
+      { name: "Sicily", prefix: "IT9" },
+      { name: "Vienna Intl Ctr", prefix: "4U1V" },
+    ],
+  });
+  const m = withWae.find((d) => d.id === "marathon")!;
+  const contacts = [
+    qso("I1AA", { dxcc: 248, cqz: 15, time: "2026-03-01T00:00:00Z" }),
+    qso("IT9ZIR", { dxcc: 248, wae: "Sicily", cqz: 15, time: "2026-03-02T00:00:00Z" }),
+    qso("4U1A", { dxcc: 206, wae: "Vienna Intl Ctr", cqz: 15, time: "2026-03-03T00:00:00Z" }),
+  ];
+  const t = tally(m, contacts, { mode: "all", sources: [], year: 2026 });
+  // Italy, Sicily and the VIC: three countries (Austria itself not worked), and zone 15.
+  assert.deepEqual([...t.keys()].sort(), ["C248", "WSicily", "WVienna Intl Ctr", "Z15"]);
+  assert.equal(m.units!.find((u) => u.id === "WSicily")?.tag, "IT9");
+  // DXCC still counts Sicily as Italy.
+  const dxcc = withWae.find((d) => d.id === "dxcc")!;
+  assert.deepEqual([...tally(dxcc, contacts, { mode: "all", sources: [], year: null }).keys()].sort(), ["206", "248"]);
+});
+
 test("Any award counted for one year, or one continent", () => {
   const d = award("dxcc");
   const contacts = [
