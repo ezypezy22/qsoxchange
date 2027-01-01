@@ -106,6 +106,7 @@
     onsettings,
     onclusterlogin,
     onspotbox,
+    onspotme,
     alertSpotted = true,
     entryCall = "",
     onrotator,
@@ -181,6 +182,8 @@
     /** Log in to the DX cluster as another name, after a clash with another program. */
     onclusterlogin?: (login: string) => void;
     onspotbox?: () => void;
+    /** Spot yourself, where it's offered. */
+    onspotme?: () => void;
     /** Mark your own callsign when it's spotted. */
     alertSpotted?: boolean;
     /** The callsign on the entry line, for the rotator to turn to. */
@@ -825,6 +828,7 @@
       {onsettings}
       onlogin={onclusterlogin}
       onspotbox={only ? undefined : onspotbox}
+      onspotme={only ? undefined : onspotme}
       {alertSpotted}
       myCall={stationCall}
       onpopout={pop("cluster")}

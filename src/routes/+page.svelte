@@ -361,7 +361,22 @@
     worked?: string;
     mode?: string;
     reference?: string;
+    /** A spot of yourself (#126). */
+    self?: boolean;
   } | null>(null);
+  /** Spotting yourself (#126), offered in an everyday log and an assisted (or open) contest entry: not in a
+   * non-assisted one, where a spot would make it assisted, nor in a park or summit log, which has its own Spot me. */
+  let spotMeOffered = $derived(
+    !!view && !!myCall() && !assistedNote(view) && view.contest.number_rules !== "pota" && view.contest.number_rules !== "sota",
+  );
+  function openSpotMe() {
+    spotBox = {
+      call: myCall().toUpperCase(),
+      freq: rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null,
+      mode: rig.connected ? (rig.rig_mode ?? "") : "",
+      self: true,
+    };
+  }
   function openSpotBox() {
     spotBox = { call: typedCall.trim().toUpperCase(), freq: rig.connected && rig.freq_hz != null ? rig.freq_hz / 1000 : null };
   }
@@ -2895,6 +2910,7 @@
           onsettings={() => openSettings("cluster")}
           onclusterlogin={useClusterLogin}
           onspotbox={openSpotBox}
+          onspotme={spotMeOffered ? openSpotMe : undefined}
           alertSpotted={settings?.cluster.alert_spotted ?? true}
           {ownSpots}
           {heard}
@@ -3230,6 +3246,7 @@
                     onsettings={() => openSettings("cluster")}
                     onlogin={useClusterLogin}
                     onspotbox={openSpotBox}
+                    onspotme={spotMeOffered ? openSpotMe : undefined}
                     alertSpotted={settings?.cluster.alert_spotted ?? true}
                     myCall={myCall()}
                     onmove={moveCluster}
@@ -3695,6 +3712,8 @@
       worked={spotBox.worked ?? null}
       mode={spotBox.mode ?? ""}
       reference={spotBox.reference ?? ""}
+      self={spotBox.self ?? false}
+      contest={!!view && !view.contest.general}
       spotter={myCall()}
       connected={clusterStatus.connected}
       onsent={(said, problem) => {
