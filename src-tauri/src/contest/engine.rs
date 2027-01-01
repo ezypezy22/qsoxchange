@@ -415,6 +415,9 @@ fn structured_problem(def: &ContestDef, q: &Qso, places: &Places) -> Option<Stri
                     None if x.is_empty() => Some(format!("received {} missing", home.label.to_lowercase())),
                     None => Some(format!("{} is not a {} I know", x.to_ascii_uppercase(), home.label.to_lowercase())),
                 },
+                _ if home.others_send_cq_zone => rules::cq_zone(x)
+                    .is_none()
+                    .then(|| "received CQ zone missing or not 1 to 40".to_string()),
                 _ if home.others_send_itu_zone => (!matches!(rules::iaru(x), Some(rules::IaruExchange::Zone(_))))
                     .then(|| "received ITU zone missing or not 1 to 90".to_string()),
                 _ => None,
@@ -870,7 +873,14 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
         }
         MultKind::CqZone => {
             // CQ WW sends the zone; elsewhere it's the country file's zone for the call.
-            let zone = if matches!(def.number_rules, NumberRules::CqZone | NumberRules::Jidx) {
+            let zones_sent = def.number_rules == NumberRules::Home && def.home.as_ref().is_some_and(|h| h.others_send_cq_zone);
+            let zone = if zones_sent {
+                // KCJ: the zones the stations outside the home country send; a home station sends its code instead.
+                if def.home_dxcc().contains(&places.of(&q.call)?.dxcc) {
+                    return None;
+                }
+                rules::cq_zone(&q.rcvd_exch)?
+            } else if matches!(def.number_rules, NumberRules::CqZone | NumberRules::Jidx) {
                 rules::cq_zone(&q.rcvd_exch)?
             } else if def.number_rules == NumberRules::CqWwRtty {
                 rules::cqww_rtty(&q.rcvd_exch)?.0

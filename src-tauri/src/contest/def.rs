@@ -234,6 +234,9 @@ pub struct HomeArea {
     /// Everyone else sends their ITU zone (the 9A DX Contest), not a serial number.
     #[serde(default)]
     pub others_send_itu_zone: bool,
+    /// Everyone else sends their CQ zone (the KCJ Topband), not a serial number.
+    #[serde(default)]
+    pub others_send_cq_zone: bool,
     /// Everyone else sends nothing beyond the report (ARRL 160), not a serial number.
     #[serde(default)]
     pub others_send_nothing: bool,

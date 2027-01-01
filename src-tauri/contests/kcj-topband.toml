@@ -1,0 +1,87 @@
+# KCJ Topband Contest (the Keymen's Club of Japan)
+# https://kcj-cw.com/php/contest_info.php?k=dx (rules: 2027_43_top_dx_t.pdf; scoring: score_dx.pdf)
+#
+# 1200 UTC Saturday to 1200 UTC Sunday in February (2027: 13 and 14 February). 160 m CW (Japanese stations
+# 1801-1820 kHz; 1820-1825 to answer DX). Exchange: a Japanese station sends RST and its prefecture or district code
+# (599 TK), everyone else RST and their CQ zone (599 03). Anyone works anyone, each station once. Points: a Japanese
+# station scores 1 for another and 2 for DX; a station outside Japan 2 for a Japanese one and 1 for DX. Multipliers:
+# for a Japanese station, each prefecture or district and each CQ zone worked (zones from DX stations: a Japanese
+# station's zone 25 isn't one); for everyone else, each prefecture or district. Score: points times multipliers.
+# Single operators may use spotting. Logs by 1 March, at the KCJ website or by email. The rules don't give a
+# Cabrillo contest name: KCJ-TOPBAND is used here.
+#
+# Categories: CP up to 5 W (QRP), CL up to 50 W and CM up to 100 W (LOW), CH above 100 W (HIGH), CMM multi-operator,
+# DX for a station outside Japan. A Japanese station logs its times in JST on paper; the Cabrillo here is UTC.
+id = "kcj-topband"
+name = "KCJ Topband Contest"
+region = "Asia"
+cabrillo_name = "KCJ-TOPBAND"
+aliases = ["KCJTOPBAND", "KCJ-TOP", "KCJTOP"]
+rules_url = "https://kcj-cw.com/php/contest_info.php?k=dx"
+duration_minutes = 1440
+default_start_utc = "12:00"
+bands = ["160m"]
+modes = ["CW"]
+exchange = ["rst", "number"]
+number_label = "Prefecture code (Japan), or CQ zone"
+number_rules = "home"
+trade = "any"
+
+# Japan, and Ogasawara and Minami Torishima (OG and MT).
+[home]
+dxcc = [339, 192, 177]
+label = "Prefecture code"
+name = "Japanese"
+others_send_cq_zone = true
+codes = [
+  "CB", "GM", "IB", "KN", "MT", "OG", "ST", "TG", "TK", "YN",
+  "AC", "GF", "ME", "SO",
+  "HG", "KT", "NR", "OS", "SI", "WK",
+  "HS", "OY", "SN", "TT", "YG",
+  "EH", "KA", "KC", "TS",
+  "FO", "KG", "KM", "MZ", "NS", "ON", "OT", "SG",
+  "AM", "AT", "FS", "IT", "MG", "YM",
+  "HD", "HY", "IR", "IS", "KK", "KR", "NM", "OH", "OM", "RM", "SB", "SC", "SY", "TC",
+  "FI", "IK", "TY",
+  "NI", "NN",
+]
+
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "home_away"
+home_home = 1
+home_away = 2
+away_home = 2
+away_away = 1
+
+# The prefectures and districts, for everyone.
+[multiplier]
+kind = "home_area"
+
+# The CQ zones DX stations send, for a Japanese station.
+[[multipliers]]
+kind = "cq_zone"
+when_home = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator (MULTI-OP is CMM)"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (QRP is CP, 5 W; LOW is CL or CM, to 100 W: give the watts in the soapbox; HIGH is CH)"
+options = ["HIGH", "LOW", "QRP"]
+default = "LOW"
+
+[[schedule]]
+month = 2
+weekend = "second"
+at = ["12:00"]
