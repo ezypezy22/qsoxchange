@@ -688,6 +688,32 @@ fn iaru_scores_by_zone_and_counts_zones_and_societies_per_band() {
 }
 
 #[test]
+fn rsgb_160_adds_a_bonus_for_each_new_district_and_country() {
+    let qso_nr = |id: i64, minute: i64, call: &str, band: &str, mode: &str, sent: &str, rcvd: &str| {
+        let mut q = qso(id, minute, call, band, mode, sent, rcvd);
+        q.rcvd_nr = (id + 100).to_string();
+        q
+    };
+    let d = def("rsgb-160");
+    let s = setup("rsgb-160", "G3QSL", "NL");
+    let q = [
+        qso_nr(1, 1, "G3SJJ", "160m", "CW", "NL", "NG"),  // 2, and 5 for NG
+        qso_nr(2, 2, "G3SJJ", "160m", "PH", "NL", "NG"),  // 2 on the other mode; NG's bonus once
+        qso_nr(3, 3, "PA0INA", "160m", "CW", "NL", ""),   // 2, and 5 for the Netherlands
+        qso_nr(4, 4, "DL1ABC", "160m", "CW", "NL", ""),   // 2, and 5 for Germany
+        qso_nr(5, 5, "GM3ABC", "160m", "CW", "NL", "AB"), // 2, and 5 for AB (Scotland is home: no country bonus)
+        qso_nr(6, 6, "G3SJJ", "160m", "CW", "NL", "NG"),  // a dupe
+    ];
+    let e = run(&d, &s, &q);
+    assert!(e.results[5].dupe);
+    assert!(!e.results[1].new_mult);
+    assert_eq!(e.score.groups[0].mults, 4);
+    assert_eq!(e.score.total, 30.0, "10 points and 4 bonuses of 5");
+    let line = squeeze(&cabrillo::qso_line(&d, "G3QSL", &q[2]));
+    assert!(line.ends_with("G3QSL 59 3 NL PA0INA 59 103 --"), "{line}");
+}
+
+#[test]
 fn cq160_scores_by_country_and_counts_states_and_countries() {
     let d = def("cq160-ssb");
     let s = setup("cq160-ssb", "W1AW", "CT");
