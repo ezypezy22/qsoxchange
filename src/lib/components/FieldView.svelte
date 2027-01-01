@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dateFormat, DATE_FORMATS, setDateFormat } from "$lib/timezone.svelte";
   import { onMount, tick, untrack } from "svelte";
   import ActivationPanel from "./ActivationPanel.svelte";
   import SummitPanel from "./SummitPanel.svelte";
@@ -1337,6 +1338,12 @@
               <button role="radio" aria-checked={theme.mode === "light"} class:on={theme.mode === "light"} onclick={() => setTheme("light")}
                 >☀ Light, for bright sun</button
               >
+            </div>
+            <span class="sub">Dates</span>
+            <div class="themes" role="radiogroup" aria-label="Date format">
+              {#each DATE_FORMATS as [f, label] (f)}
+                <button role="radio" aria-checked={dateFormat.format === f} class:on={dateFormat.format === f} onclick={() => setDateFormat(f)}>{label}</button>
+              {/each}
             </div>
             <span class="sub">Size of everything</span>
             <div class="sizes" role="radiogroup" aria-label="Size">

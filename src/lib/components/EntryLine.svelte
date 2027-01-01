@@ -718,7 +718,7 @@
       return;
     }
     if (manualTime && !parseDateTimeText(timeText)) {
-      error = `Time must be YYYY-MM-DD HH:MM (${zoneLabel()}).`;
+      error = `Time must be a date and time, like ${dateTimeText(new Date().toISOString())} (${zoneLabel()}).`;
       return;
     }
     busy = true;
@@ -989,7 +989,7 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
         </button>
         {#if manualTime}
-          <input class="mono time" bind:value={timeText} title="QSO time, {zoneLabel()} (YYYY-MM-DD HH:MM)" aria-label="QSO time" />
+          <input class="mono time" bind:value={timeText} title="QSO time, {zoneLabel()} (a date and time, like {dateTimeText(new Date().toISOString())})" aria-label="QSO time" />
           {#if futureTime}<span class="warn">In the future</span>{/if}
         {/if}
       {/if}

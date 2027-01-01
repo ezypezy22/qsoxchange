@@ -180,7 +180,7 @@
   function save() {
     const t = parseDateTimeText(timeText);
     if (!t) {
-      error = `Time must be YYYY-MM-DD HH:MM (${zoneLabel()}).`;
+      error = `Time must be a date and time, like ${dateTimeText(new Date().toISOString())} (${zoneLabel()}).`;
       return;
     }
     // Only reports being changed are checked: imported ones may be anything.
