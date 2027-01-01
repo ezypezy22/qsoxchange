@@ -18,6 +18,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("wia-ha.toml", include_str!("../../contests/wia-ha.toml")),
     ("wia-jmmfd.toml", include_str!("../../contests/wia-jmmfd.toml")),
     ("wia-vhfuhf.toml", include_str!("../../contests/wia-vhfuhf.toml")),
+    ("arrl-vhf-jan.toml", include_str!("../../contests/arrl-vhf-jan.toml")),
     ("wia-vkshires.toml", include_str!("../../contests/wia-vkshires.toml")),
     ("nzart-vhf-dx.toml", include_str!("../../contests/nzart-vhf-dx.toml")),
     ("nzart-vhf-lowband.toml", include_str!("../../contests/nzart-vhf-lowband.toml")),

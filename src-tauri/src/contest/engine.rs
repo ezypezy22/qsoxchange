@@ -948,6 +948,13 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
             }
             loc[..2].to_ascii_uppercase()
         }
+        MultKind::GridSquare => {
+            let loc = q.rcvd_locator.trim();
+            if loc.len() < 4 || !geo::is_valid(loc) {
+                return None;
+            }
+            loc[..4].to_ascii_uppercase()
+        }
         MultKind::Section => {
             let section = rules::parse_sweepstakes(&q.rcvd_exch)?.section;
             // A DX "section" is a valid exchange, but not one of the 83.
@@ -1228,6 +1235,7 @@ fn kind_name(def: &ContestDef, kind: MultKind) -> String {
         }),
         MultKind::County => "County".into(),
         MultKind::GridField => "Grid field".into(),
+        MultKind::GridSquare => "Grid square".into(),
         MultKind::HomeArea => "Home area".into(),
         #[allow(unreachable_patterns)]
         other => format!("{other:?}"),
