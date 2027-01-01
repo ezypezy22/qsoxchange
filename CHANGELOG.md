@@ -21,7 +21,8 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Fixed
 
-- **The DX Marathon counts CQ's countries**, as its log checker does: WAE's own countries (Sicily, African Italy,
+- **The DX Marathon counts CQ's countries** (thanks to VK3IK, Chris B., whose DX Marathon log check showed what needed
+  fixing, and led to the rest of this release's Marathon work), as its log checker does: WAE's own countries (Sicily, African Italy,
   European Turkey, the Vienna International Centre, Shetland and Bear Island) count apart from the DXCC entity they're
   in, as the Marathon's country list has them. A Sicilian station counted as Italy. A spot of one is flagged as a new
   Marathon country too. DXCC and the other awards count them as before.
