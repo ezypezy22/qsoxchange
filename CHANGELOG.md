@@ -7,6 +7,8 @@ QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon
 Eatough, ZL2BRG. Entries up to and including 0.6.0, and the unreleased work
 merged into OpenVKCL before the fork, are OpenVKCL's.
 
+## [Unreleased]
+
 ## [27.1.2] - 2027-01-02
 
 ### Added
@@ -42,7 +44,7 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Fixed
 
-- **A call WSJT-X or JTDX put in the Call box is cleared once it's logged** from them (#128), so pressing Enter doesn't log it
+- **A call WSJT-X or JTDX put in the Call box is cleared once it's logged** from them (#128, thanks to VK5IR), so pressing Enter doesn't log it
   a second time. One you typed yourself stays.
 - **The ARRL's sections as they are now**, 85 of them: New Brunswick (NB), Nova Scotia (NS) and Prince Edward Island (PE) in
   place of Maritime (MAR), and TER for the territories (NT is still taken). A station sending NB, NS or PE was refused in

@@ -6,7 +6,7 @@
 # Exchange: serial number, precedence (Q QRP, A low power, B high power, U unlimited,
 # M multi-operator, S school), check (the last two digits of the year first
 # licensed) and ARRL or RAC section, typed as "A 72 CT". Each contact is 2 points,
-# the multipliers are the 83 sections, once each for the whole contest, and a QRP
+# the multipliers are the 85 sections, once each for the whole contest, and a QRP
 # entry doubles the score. Each station can be worked once, whatever the band.
 id = "arrl-ss-ssb"
 name = "ARRL Sweepstakes Phone"

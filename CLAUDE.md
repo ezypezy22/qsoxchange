@@ -35,14 +35,15 @@ Versions are **YY.M.N** from January 2027: the two-digit year, the month, and th
 (27.1.1, 27.1.2, then 27.2.1). A release, when the maintainer asks for one:
 
 1. `CHANGELOG.md`: `## [Unreleased]` becomes `## [YY.M.N] - date`, with an entry for everything merged since the last tag.
-2. The version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `Cargo.lock` and `tauri.conf.json`; a PR,
-   merged.
-3. A signed tag, `git tag -s vYY.M.N -m "Version YY.M.N"`, pushed: this builds Windows, Linux, the Store MSIX and the
+2. A new empty `## [Unreleased]` above it, for the next changes.
+3. The version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `Cargo.lock` and `tauri.conf.json`, and the
+   example version in `.github/ISSUE_TEMPLATE/bug.yml`; a PR, merged.
+4. A signed tag, `git tag -s vYY.M.N -m "Version YY.M.N"`, pushed: this builds Windows, Linux, the Store MSIX and the
    Android APK onto a draft release.
-4. Straight after: `gh workflow run release.yml --ref vYY.M.N -f platforms=macos` for the DMG (it isn't automatic).
+5. Straight after: `gh workflow run release.yml --ref vYY.M.N -f platforms=macos` for the DMG (it isn't automatic).
    If GitHub cancels it for want of a Mac, `mac-retry.yml` reruns it; check the DMG and `latest.json` after.
-5. In the release notes, a `### Thanks` section naming contributors (`git log --format=%an vPREV..vNEW`) and the people
+6. In the release notes, a `### Thanks` section naming contributors (`git log --format=%an vPREV..vNEW`) and the people
    whose reports led to fixes. Don't assume anyone's pronouns.
-6. The maintainer publishes the draft; then update the wiki (`https://github.com/ezypezy22/qsoxchange.wiki.git`).
+7. The maintainer publishes the draft; then update the wiki (`https://github.com/ezypezy22/qsoxchange.wiki.git`).
 
 The winget workflow fails until a first version is in winget-pkgs: that's expected.
