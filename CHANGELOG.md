@@ -11,6 +11,11 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ### Added
 
+- **An anonymous check-in, once a day** (on unless turned off in **About**): a random ID made for the copy, QSOXchange's
+  version, the system and its version, the processor, where it came from (GitHub, the Microsoft Store, Android) and the
+  system's language, so it's known how many copies are in use and on what (and which languages to translate into
+  first). No callsign, no position, nothing from the logs; turning it off forgets the ID. The server is
+  `telemetry-server/`.
 - **Settings › WSJT-X › Put the station I choose in WSJT-X or JTDX in the Call box** (#128, thanks to VK5IR): on as it was,
   for the rotator, heading and details to follow the station; off for those who let WSJT-X or JTDX do the logging.
 - **Dates shown as you like** (#127, thanks to VK5IR): 2027-01-31 (as before), 31-01-2027 or 31/01/2027, under **View ›

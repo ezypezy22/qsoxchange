@@ -20,6 +20,17 @@ impl Default for CheckUpdates {
     }
 }
 
+/// Whether to send the anonymous daily check-in (telemetry.rs): on unless turned off, settings from before included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CheckIn(pub bool);
+
+impl Default for CheckIn {
+    fn default() -> Self {
+        CheckIn(true)
+    }
+}
+
 /// The chat server a new install talks on, until it's changed: on the usual HTTPS port, so a hotel's or a field
 /// network's firewall lets it through.
 pub const DEFAULT_CHAT_SERVER: &str = "wss://chat.vk2yi.com/ws";
@@ -109,6 +120,8 @@ pub struct Settings {
     pub pota: crate::pota_upload::PotaConfig,
     /// Look for a new version when QSOXchange starts.
     pub check_updates: CheckUpdates,
+    /// Say once a day, anonymously, that this copy is in use and on what (telemetry.rs).
+    pub check_in: CheckIn,
     /// The first-launch setup guide has been gone through (or skipped). False only for a
     /// new install: settings saved before the guide existed count as set up already.
     #[serde(default = "already_set_up")]

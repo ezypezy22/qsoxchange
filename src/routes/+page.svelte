@@ -133,7 +133,7 @@
   import { spotAllowed } from "$lib/spotfilter";
   import { rowMax, rowMin, watch, within } from "$lib/tilemin";
   import { bandLock, multiSingle } from "$lib/bandrule";
-  import { checkForUpdate, checkPhoneUpdate, restartNow, reviewUpdate, updates } from "$lib/updates.svelte";
+  import { checkForUpdate, checkPhoneUpdate, restartNow, reviewUpdate, STORE_BUILD, updates } from "$lib/updates.svelte";
   import { fieldView, isMobile } from "$lib/platform";
   import { readable, saveOnPhone } from "$lib/phonefiles";
   import FieldView from "$lib/components/FieldView.svelte";
@@ -1181,6 +1181,8 @@
       for (const s of spots) if (s.dxpedition && new Date(s.time).getTime() >= recent) alertDxpedition(s);
       // A little after starting, so it doesn't hold anything up.
       if (settings?.check_updates) setTimeout(lookForUpdate, 8000);
+      // The anonymous check-in (About): once a day, a little after starting; the Rust side skips it if it's off.
+      setTimeout(() => void api.telemetryCheckIn(STORE_BUILD ? "store" : /Android/.test(navigator.userAgent) ? "android" : "github", navigator.language || "").catch(() => {}), 20_000);
       // And again every few hours, for a QSOXchange left running for days.
       setInterval(() => settings?.check_updates && lookForUpdate(), UPDATE_EVERY_MS);
       // The storm watch: soon after starting, and every 15 minutes.
@@ -2360,6 +2362,16 @@
     if (!settings) return;
     try {
       settings.open_database = on;
+      await api.saveSettings($state.snapshot(settings) as Settings);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  async function saveCheckIn(on: boolean) {
+    if (!settings) return;
+    try {
+      settings.check_in = on;
       await api.saveSettings($state.snapshot(settings) as Settings);
     } catch (e) {
       say(errorText(e), true);
@@ -3625,6 +3637,8 @@
       {version}
       checkUpdates={settings?.check_updates ?? true}
       oncheckupdates={settings ? saveCheckUpdates : undefined}
+      checkIn={settings?.check_in ?? true}
+      oncheckin={settings ? saveCheckIn : undefined}
       openDatabase={opensDatabaseAtStart()}
       onopendatabase={settings ? saveOpenDatabase : undefined}
       onsetup={settings
