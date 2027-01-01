@@ -173,6 +173,14 @@ same. Support is thanks, never a key: every feature of QSOXchange is for everyon
 
 Not able to tip? Reporting bugs, suggesting features and telling other hams about QSOXchange help just as much.
 
+## Privacy
+
+Your logs, settings and keys stay on your computer or phone, and go only where you send them (QRZ, LoTW, Club Log, a
+cloud folder, the chat). Once a day QSOXchange also says, anonymously, that a copy is in use: a random ID it made for
+itself, its version, the system and its version, where it came from (GitHub, the Store, Android) and the system's
+language. No callsign, no position, nothing from your logs. It shows how many use QSOXchange and on what, and which
+languages are wanted. Turn it off in **About**, and the ID is forgotten. The server is [telemetry-server/](telemetry-server/).
+
 ## About
 
 QSOXchange is a fork of [OpenVKCL](https://github.com/zl2brg/openvkcl) by Simon Eatough, ZL2BRG, itself in the spirit of

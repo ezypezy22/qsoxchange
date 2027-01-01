@@ -12,6 +12,8 @@
     version,
     checkUpdates = true,
     oncheckupdates,
+    checkIn = true,
+    oncheckin,
     openDatabase = true,
     onopendatabase,
     onsetup,
@@ -22,6 +24,9 @@
     /** Look for a new version at startup. */
     checkUpdates?: boolean;
     oncheckupdates?: (on: boolean) => void;
+    /** Send the anonymous daily check-in. */
+    checkIn?: boolean;
+    oncheckin?: (on: boolean) => void;
     /** Open the last database at startup. */
     openDatabase?: boolean;
     onopendatabase?: (on: boolean) => void;
@@ -144,6 +149,12 @@
       <label class="check small">
         <input type="checkbox" checked={checkUpdates} onchange={(e) => oncheckupdates(e.currentTarget.checked)} />
         Look for a new version when QSOXchange starts
+      </label>
+    {/if}
+    {#if oncheckin}
+      <label class="check small" title="Once a day: a random ID made for this copy, QSOXchange's version, the system and its version, where it came from (GitHub, the Store, Android) and the system's language. No callsign, no position, nothing from your logs.">
+        <input type="checkbox" checked={checkIn} onchange={(e) => oncheckin(e.currentTarget.checked)} />
+        Say anonymously that this copy is in use (version, system, language): it shows what to work on
       </label>
     {/if}
     {#if onopendatabase}

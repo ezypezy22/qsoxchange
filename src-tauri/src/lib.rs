@@ -57,6 +57,7 @@ mod settings_backup;
 mod store;
 mod strikes;
 mod summits;
+mod telemetry;
 mod tts;
 mod wsjtx;
 
@@ -283,6 +284,7 @@ pub fn run() {
             commands::weather_at,
             commands::weather_watch,
             commands::lightning_near,
+            commands::telemetry_check_in,
             commands::protect_plug_read,
             commands::protect_plug_switch,
             commands::protect_genius_read,

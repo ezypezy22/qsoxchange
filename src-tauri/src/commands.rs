@@ -1079,6 +1079,10 @@ pub fn save_settings(app: AppHandle, state: State<AppState>, mut settings: Setti
     if old.wsjtx != settings.wsjtx {
         state.wsjtx.start(app, settings.wsjtx);
     }
+    // The check-in turned off: this copy's ID goes too, and a new one is made if it's turned on again.
+    if old.check_in.0 && !settings.check_in.0 {
+        crate::telemetry::forget(&state.config_dir);
+    }
     Ok(())
 }
 
@@ -2900,6 +2904,17 @@ pub async fn park_spots() -> CmdResult<Vec<crate::parks::ParkSpot>> {
 #[tauri::command]
 pub async fn my_spots(call: String, references: Vec<String>) -> CmdResult<Vec<crate::parks::ParkSpot>> {
     Ok(crate::parks::spots_of(&call, &references).await?)
+}
+
+/// The anonymous daily check-in (telemetry.rs), if it's on: `source` is "store", "android" or "github", `lang` the
+/// system's language. True when one was sent.
+#[tauri::command]
+pub async fn telemetry_check_in(state: State<'_, AppState>, source: String, lang: String) -> CmdResult<bool> {
+    if !state.settings.guard().check_in.0 {
+        return Ok(false);
+    }
+    let dir = state.config_dir.clone();
+    crate::telemetry::check_in(&dir, &source, &lang).await
 }
 
 /// Lightning detected within `radius_km` of a position in the last 15 minutes (switched off until Blitzortung agrees).

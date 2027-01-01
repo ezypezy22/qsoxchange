@@ -1281,6 +1281,8 @@ export interface Settings {
   pota: PotaConfig;
   /** Look for a new version when QSOXchange starts. */
   check_updates: boolean;
+  /** Say once a day, anonymously, that this copy is in use and on what (telemetry.rs): on unless turned off. */
+  check_in: boolean;
   /** The first-launch setup guide has been gone through or skipped. */
   welcome_done: boolean;
   /** Open the last database when QSOXchange starts; null is the platform's way (not on macOS). */
@@ -1746,6 +1748,8 @@ export const api = {
   /** The weather at a position, in a line. */
   /** The storm watch at a position: the first thunderstorm, and the first gust of `gustKmh` or more, in the next
    * `hours` (times in Unix seconds; a storm's value its WMO code, a gust's its km/h). */
+  /** The anonymous daily check-in, if it's on and today's hasn't gone: true when one was sent. */
+  telemetryCheckIn: (source: "store" | "android" | "github", lang: string) => invoke<boolean>("telemetry_check_in", { source, lang }),
   /** Lightning detected near a position in the last 15 minutes (off until Blitzortung agrees: an error then). */
   lightningNear: (latitude: number, longitude: number, radiusKm: number) =>
     invoke<import("$lib/lightning").Near | null>("lightning_near", { latitude, longitude, radiusKm }),

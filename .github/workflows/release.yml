@@ -36,8 +36,12 @@ on:
 # The lightning relay's address (with its hard-to-guess path), compiled into the app and kept out of the source: set
 # it as the QSOX_STRIKES_URL secret (Settings › Secrets and variables › Actions). Unset, the app is built without
 # one, and lightning near you stays off (see src-tauri/src/strikes.rs).
+#
+# The check-in server's address (telemetry-server/), the same way: the QSOX_TELEMETRY_URL secret. Unset, the app
+# sends no check-in (see src-tauri/src/telemetry.rs).
 env:
   QSOX_STRIKES_URL: ${{ secrets.QSOX_STRIKES_URL }}
+  QSOX_TELEMETRY_URL: ${{ secrets.QSOX_TELEMETRY_URL }}
 
 jobs:
   build:
