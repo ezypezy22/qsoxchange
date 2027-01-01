@@ -16,6 +16,10 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 - **Dates shown as you like** (#127, thanks to VK5IR): 2027-01-31 (as before), 31-01-2027 or 31/01/2027, under **View ›
   Dates** on a computer and **Display** on a phone. It's what's shown, in the log, the search, awards and reports; files
   keep their own formats (ADIF 20270131, Cabrillo 2027-01-31). A date and time typed by hand are taken either way round.
+- **Spot me on the DX cluster** (#126, thanks to VK2WW): a button beside **Spot…** in the DX cluster panel opens the spot box
+  with your call, the radio's frequency and mode; add a comment, and nothing goes out until you press Spot. In a contest
+  log it reminds you that many contests don't allow self-spotting; it isn't offered in a non-assisted entry, nor in a
+  park or summit log, which has its own Spot me.
 
 ### Fixed
 

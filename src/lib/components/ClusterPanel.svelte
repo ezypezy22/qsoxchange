@@ -19,6 +19,7 @@
     onsettings,
     onlogin,
     onspotbox,
+    onspotme,
     myCall = "",
     alertSpotted = true,
     onpopout,
@@ -44,6 +45,9 @@
     onlogin?: (login: string) => void;
     /** Open the box to spot a station by typing its call, frequency and comment; none in a window of its own. */
     onspotbox?: () => void;
+    /** Spot yourself (#126): the spot box with your call, the radio's frequency and mode. None where it isn't offered
+     * (a non-assisted contest entry; a park or summit log, which has its own Spot me). */
+    onspotme?: () => void;
     /** Your own callsign: when it's spotted, its row is marked here. */
     myCall?: string;
     alertSpotted?: boolean;
@@ -305,6 +309,9 @@
     </button>
     {#if onspotbox}
       <button class="cog spotbox" onclick={onspotbox} title="Spot a station: type its call, frequency and a comment" aria-label="Spot a station">Spot…</button>
+    {/if}
+    {#if onspotme}
+      <button class="cog spotbox" onclick={onspotme} title="Spot yourself: your call, the radio's frequency and mode, and a comment (nothing goes out until you press Spot)" aria-label="Spot yourself">Spot me</button>
     {/if}
     <button
       class="cog"

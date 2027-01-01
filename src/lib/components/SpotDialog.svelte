@@ -14,6 +14,8 @@
     mode: initialMode = "",
     reference: initialReference = "",
     spotter = "",
+    self = false,
+    contest = false,
     connected,
     onsent,
     onclose,
@@ -36,6 +38,10 @@
     reference?: string;
     /** Your callsign, as the spotter of an activation sent to POTA or ParksnPeaks. */
     spotter?: string;
+    /** Spotting yourself (#126): said so, with a word on contests' rules. */
+    self?: boolean;
+    /** The open log is a contest's. */
+    contest?: boolean;
     /** Whether the DX cluster is connected. */
     connected: boolean;
     /** The spot went out: what was sent where, and whether any of it failed. */
@@ -150,7 +156,7 @@
   }
 </script>
 
-<Modal title="Spot a station" {onclose}>
+<Modal title={self ? "Spot yourself" : "Spot a station"} {onclose}>
   <form
     class="form"
     onsubmit={(e) => {
@@ -158,6 +164,13 @@
       send();
     }}
   >
+    {#if self}
+      <p class="hint">
+        Your own call on the DX cluster, with the radio's frequency: add a comment ("CQ", "QRV for VK/ZL"…). Some cluster
+        nodes don't pass self-spots on: if yours doesn't show in the cluster, that may be why.{#if contest}
+          <b class="warn">Many contests don't allow self-spotting, or only in some categories: check this one's rules first.</b>{/if}
+      </p>
+    {/if}
     <div class="row">
       <label>
         Call
