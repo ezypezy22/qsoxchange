@@ -755,6 +755,8 @@ pub enum MultKind {
     Society,
     /// Each different callsign worked, as in CWT.
     Callsign,
+    /// The other station's continent, from the country file (the BARTG Sprint).
+    Continent,
     /// An IOTA reference, as in the RSGB IOTA contest.
     Iota,
     /// A reference from the contest's list (`number_rules = "reference"`): WW PMC's Peace Messenger Cities.
@@ -810,6 +812,10 @@ pub struct Multiplier {
     /// LA/G3XYZ is LA0). Otherwise it's the prefix's last digit, and a call with none isn't a multiplier.
     #[serde(default)]
     pub first_digit_area: bool,
+    /// Multiplies the score on its own, not added to the other multipliers (the BARTG Sprint: points x countries
+    /// and call areas x continents).
+    #[serde(default)]
+    pub separate: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

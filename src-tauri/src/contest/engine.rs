@@ -905,6 +905,7 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
             rules::IaruExchange::Zone(_) => return None,
         },
         MultKind::Callsign => callsign::normalize(&q.call),
+        MultKind::Continent => places.of(&q.call)?.cont,
         MultKind::Iota => rules::iota_ref(&q.rcvd_exch)?,
         MultKind::Reference => def.reference(&q.rcvd_exch)?,
         MultKind::County => {
@@ -1150,7 +1151,18 @@ pub fn evaluate(def: &ContestDef, setup: &LogSetup, qsos: &[Qso], cty: &Cty) -> 
                 }
                 None => t.points,
             },
-            Formula::PointsTimesMults => t.points * t.mults.values().sum::<f64>(),
+            Formula::PointsTimesMults => {
+                // A separate multiplier (BARTG's continents) multiplies on its own; the rest are added together.
+                let separate: Vec<String> =
+                    def.all_multipliers().enumerate().filter(|(_, m)| m.separate).map(|(i, _)| format!("{i}:")).collect();
+                let (apart, together): (Vec<_>, Vec<_>) =
+                    t.mults.iter().partition(|(k, _)| separate.iter().any(|p| k.starts_with(p.as_str())));
+                let factor: f64 = separate
+                    .iter()
+                    .map(|p| apart.iter().filter(|(k, _)| k.starts_with(p.as_str())).count() as f64)
+                    .product();
+                t.points * together.iter().map(|(_, w)| **w).sum::<f64>() * factor
+            }
             Formula::BlockPointsTimesMults => t
                 .blocks
                 .values()
@@ -1205,6 +1217,7 @@ fn kind_name(def: &ContestDef, kind: MultKind) -> String {
         MultKind::Prefecture => "Prefecture".into(),
         MultKind::Society => "Society".into(),
         MultKind::Callsign => "Callsign".into(),
+        MultKind::Continent => "Continent".into(),
         MultKind::Iota => "IOTA".into(),
         MultKind::Reference => def.references.as_ref().map_or("Reference".into(), |r| {
             let mut c = r.item.chars();

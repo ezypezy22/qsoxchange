@@ -1,0 +1,81 @@
+# BARTG RTTY Sprint (the January Sprint)
+# https://bartg.org.uk/bartg-sprint-contest/ (rules: bartg-sprint-rules-2027-v1.pdf, December 2026)
+#
+# The fourth full weekend of January, 1200 UTC Saturday to 1159 UTC Sunday (2027: 23 and 24 January). RTTY only, on
+# 80, 40, 20, 15 and 10 m, within the rules' frequency limits (80 m 3580-3615, 40 m 7040-7125, 20 m 14070-14125 but
+# not 14100 +/- 0.5, 15 m 21070-21148, 10 m 28070-28189 kHz): contacts outside them score nothing. No RST: the
+# exchange is a serial number from 001. Each station once on each band, 1 point. Multipliers, once in the contest
+# whatever the band: each DXCC country, with W, VE, JA and VK counted by call area; and the continents, up to six,
+# which multiply on their own. Score: points x countries and call areas x continents. Every class is assisted; the
+# single-radio classes (SOAB, SOAB100, SOABQRP, MS) stay on a band 5 minutes after a contact there. Cabrillo within 7
+# days, to the RSGB robot. The rules don't name the Cabrillo contest: BARTG-SPRINT is the usual name.
+#
+# Classes, as the Cabrillo categories: SOE, single operator with more than one radio (SINGLE-OP, TWO or UNLIMITED
+# transmitters); SOAB, SOAB100 and SOABQRP, single operator, one radio, at HIGH, LOW (100 W) or QRP (5 W); MS,
+# multi-operator with one radio (MULTI-OP, ONE); MM, multi-operator with more (MULTI-OP, UNLIMITED).
+id = "bartg-sprint"
+name = "BARTG RTTY Sprint"
+region = "Worldwide"
+cabrillo_name = "BARTG-SPRINT"
+aliases = ["BARTGSPRINT", "BARTG-RTTY-SPRINT"]
+rules_url = "https://bartg.org.uk/bartg-sprint-contest/"
+duration_minutes = 1440
+default_start_utc = "12:00"
+bands = ["80m", "40m", "20m", "15m", "10m"]
+modes = ["RY"]
+exchange = ["serial"]
+
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+
+# DXCC countries, and W, VE, JA and VK by call area, once in the contest.
+[multiplier]
+kind = "country"
+call_areas = [291, 1, 339, 150]
+
+# The continents, once in the contest, multiplying on their own.
+[[multipliers]]
+kind = "continent"
+separate = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator (SO classes single, MS and MM multi)"
+options = ["SINGLE-OP", "MULTI-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-TRANSMITTER"
+label = "Radios (ONE for SOAB and MS; more for SOE and MM)"
+options = ["ONE", "TWO", "UNLIMITED"]
+default = "ONE"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (HIGH, LOW 100 W for SOAB100, QRP 5 W for SOABQRP)"
+options = ["HIGH", "LOW", "QRP"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-ASSISTED"
+label = "Assisted (every class is)"
+options = ["ASSISTED"]
+default = "ASSISTED"
+
+[[categories]]
+key = "CATEGORY-MODE"
+options = ["RTTY"]
+default = "RTTY"
+
+[[schedule]]
+month = 1
+weekend = "fourth"
+at = ["12:00"]
