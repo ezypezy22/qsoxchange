@@ -787,6 +787,27 @@ fn field_day_scores_by_mode_and_power() {
 }
 
 #[test]
+fn winter_field_day_takes_its_own_classes() {
+    let d = def("winter-field-day");
+    let s = setup("winter-field-day", "K1ABC", "1O WTX");
+    let q = [
+        qso(1, 1, "W1AW", "20m", "PH", "1O WTX", "2H CT"),   // 1
+        qso(2, 2, "W1AW", "20m", "CW", "1O WTX", "2H CT"),   // 2
+        qso(3, 3, "W1AW", "20m", "RY", "1O WTX", "2H CT"),   // 2, digital
+        qso(4, 4, "W1AW", "20m", "DG", "1O WTX", "2H CT"),   // a dupe: digital already
+        qso(5, 5, "XE1ABC", "40m", "PH", "1O WTX", "1I MX"), // 1, Mexico
+        qso(6, 6, "K2ABC", "40m", "PH", "1O WTX", "3A NNJ"), // an ARRL Field Day class
+    ];
+    let e = run(&d, &s, &q);
+    assert!(e.results[3].dupe);
+    assert!(e.results[..5].iter().all(|r| r.warning.is_none()), "{:?}", e.results.iter().map(|r| &r.warning).collect::<Vec<_>>());
+    assert!(e.results[5].warning.as_deref().unwrap().contains("1O WTX"));
+    assert_eq!(e.score.total, 7.0);
+    let line = squeeze(&cabrillo::qso_line(&d, "K1ABC", &q[1]));
+    assert!(line.ends_with("K1ABC 1O WTX W1AW 2H CT"), "{line}");
+}
+
+#[test]
 fn cwt_counts_each_call_once_as_a_multiplier() {
     let d = def("cwops-cwt");
     let s = setup("cwops-cwt", "VK3AAA", "TOM 1234");

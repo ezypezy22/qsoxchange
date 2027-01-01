@@ -40,6 +40,9 @@ export interface ContestDef {
   /** For `number_rules = "reference"`: the references stations that have one send (WW PMC's cities); everyone else
    * sends their CQ zone. */
   references?: { codes: string[]; item: string } | null;
+  /** Field Day class letters where they aren't A to F (Winter Field Day: HIMO), and sections beyond ARRL/RAC and DX. */
+  field_day_classes?: string;
+  field_day_sections?: string[];
   /** How long single operators may be on the air, in minutes, where the rules limit it. */
   max_on_minutes?: number | null;
   /** How long a gap must be to count as off time (30 minutes unless the rules say longer). */

@@ -118,6 +118,13 @@ pub struct ContestDef {
     /// number and a call area ("15:0" for Asiatic Russia's 0 district), as in the Asia-Pacific Sprint.
     #[serde(default)]
     pub one_station_in: Vec<String>,
+    /// For `number_rules = "field_day"`: the class letters, where they aren't ARRL Field Day's A to F (Winter Field
+    /// Day: H, I, M and O, for home, indoor, mobile and outdoor).
+    #[serde(default)]
+    pub field_day_classes: String,
+    /// For `number_rules = "field_day"`: sections taken beside the ARRL and RAC ones and DX (Winter Field Day: MX).
+    #[serde(default)]
+    pub field_day_sections: Vec<String>,
     /// When the contest runs, for the contests on now and coming up: a rule for each time of year it's held (NAQP
     /// twice, the Asia-Pacific Sprint three times). Empty for logs that aren't contests, and contests without one.
     #[serde(default)]
@@ -838,6 +845,12 @@ impl ContestDef {
             }
             _ => None,
         }
+    }
+
+    /// A Field Day exchange, class and section ("3A CT", or "1O WTX" in Winter Field Day), as this contest takes it.
+    pub fn field_day(&self, s: &str) -> Option<(String, String)> {
+        let letters = if self.field_day_classes.is_empty() { "ABCDEFG" } else { self.field_day_classes.as_str() };
+        crate::contest::rules::field_day_in(s, letters, &self.field_day_sections)
     }
 
     /// Every multiplier this contest counts.
