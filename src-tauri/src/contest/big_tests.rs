@@ -1404,6 +1404,32 @@ fn alara_scores_by_what_the_other_station_is() {
 }
 
 #[test]
+fn yl_om_counts_sections_and_countries_with_the_power_factor() {
+    let qso_nr = |id: i64, minute: i64, call: &str, band: &str, mode: &str, sent: &str, rcvd: &str| {
+        let mut q = qso(id, minute, call, band, mode, sent, rcvd);
+        q.rcvd_nr = (id + 100).to_string();
+        q
+    };
+    let d = def("yl-om-ssb");
+    let mut s = setup("yl-om-ssb", "K2OM", "NLI");
+    s.categories.insert("CATEGORY-POWER".into(), "QRP".into());
+    let q = [
+        qso_nr(1, 1, "W1AW", "20m", "PH", "NLI", "CT"),   // CT
+        qso_nr(2, 2, "VE3ABC", "20m", "PH", "NLI", "ONS"), // Ontario
+        qso_nr(6, 6, "VE3XYZ", "20m", "PH", "NLI", "GH"), // Ontario again: no new multiplier
+        qso_nr(3, 3, "W1AW", "40m", "PH", "NLI", "CT"),   // a point on a new band
+        qso_nr(4, 4, "DL1ABC", "20m", "PH", "NLI", ""),   // Germany
+        qso_nr(5, 5, "DL1ABC", "20m", "PH", "NLI", ""),   // a dupe
+    ];
+    let e = run(&d, &s, &q);
+    assert!(e.results[5].dupe);
+    assert!(e.results.iter().all(|r| r.warning.is_none()), "{:?}", e.results.iter().map(|r| &r.warning).collect::<Vec<_>>());
+    assert_eq!(e.score.groups[0].mults, 3);
+    assert!(!e.results[2].new_mult);
+    assert_eq!(e.score.total, 45.0, "5 points, x3 for QRP, x 3 multipliers");
+}
+
+#[test]
 fn naqp_counts_states_provinces_and_north_american_countries_on_each_band() {
     let d = def("naqp-cw");
     let s = setup("naqp-cw", "W1AW", "HIRAM CT");

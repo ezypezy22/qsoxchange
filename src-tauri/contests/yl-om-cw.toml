@@ -1,0 +1,89 @@
+# YL-OM Contest (CW), the Young Ladies' Radio League's
+# https://ylrl.net/contests/
+#
+# 0000 UTC Saturday to 2359 UTC Sunday (2027: 13 and 14 February), 36 of the 48 hours (breaks of 30 minutes or more
+# are off time). Phone and CW are separate contests, each with its own log; digital (RTTY, PSK31...) counts as CW.
+# All bands but the WARC ones; no nets or repeaters. YLs work OMs and OMs work YLs (calling CQ OM and CQ YL):
+# QSOXchange can't tell which a station is, so that's yours to keep. Exchange: a serial number, RS(T), and an ARRL
+# section, a Canadian province or a DXCC country (K2OM 1 59 NLI). 1 point for each station on each band. Multipliers:
+# each ARRL section, Canadian province and country, once. Score: points x multipliers x the power factor, x3 at 5 W or
+# less, x1.5 up to 100 W (none above, or if the log gives no power). Logs within 30 days; the rules name no Cabrillo
+# contest, so YL-OM is used here. Canadian stations send their RAC section (ONS, QC, BC...); Ontario's four count as one province.
+id = "yl-om-cw"
+name = "YL-OM Contest (CW)"
+region = "North America"
+cabrillo_name = "YL-OM"
+rules_url = "https://ylrl.net/contests/"
+duration_minutes = 2880
+max_on_minutes = 2160
+default_start_utc = "00:00"
+bands = ["160m", "80m", "40m", "20m", "15m", "10m", "6m", "2m", "70cm"]
+modes = ["CW", "RY", "DG"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your section (W/VE) or country"
+number_rules = "home"
+trade = "any"
+
+# Digital counts as CW.
+[mode_groups]
+RY = "CW"
+DG = "CW"
+
+# The US (Alaska and Hawaii too) and Canada send their section.
+[home]
+dxcc = [291, 1, 6, 110]
+label = "Section"
+sections = true
+home_sends_serial = true
+# Ontario's four sections are one province.
+mult_same = { ONE = "ON", ONN = "ON", ONS = "ON", GH = "ON" }
+
+[rework]
+kind = "never"
+per = ["band"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+
+[[scoring.bonus]]
+category = "CATEGORY-POWER"
+value = "QRP"
+factor = 3
+
+[[scoring.bonus]]
+category = "CATEGORY-POWER"
+value = "LOW"
+factor = 1.5
+
+# ARRL sections and Canadian provinces, once.
+[multiplier]
+kind = "home_area"
+
+# Countries outside the US and Canada, once.
+[[multipliers]]
+kind = "country"
+exclude_home = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator (MULTI-OP for a YL group or club)"
+options = ["SINGLE-OP", "MULTI-OP"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (QRP 5 W x3, LOW to 100 W x1.5, HIGH above)"
+options = ["HIGH", "LOW", "QRP"]
+default = "LOW"
+
+[[categories]]
+key = "CATEGORY-MODE"
+options = ["CW"]
+default = "CW"
+
+[[schedule]]
+dates = ["2027-02-13 00:00"]

@@ -232,6 +232,9 @@ pub struct HomeArea {
     /// Only the first this many characters of a code are the multiplier (WAG: a DOK's first letter, its district).
     #[serde(default)]
     pub mult_chars: Option<usize>,
+    /// Codes that count as one multiplier (YL-OM: Ontario's four sections, ONE, ONN, ONS and GH, are one province).
+    #[serde(default)]
+    pub mult_same: BTreeMap<String, String>,
     /// Codes that are valid but not multipliers (WAG's NM for a non-member, UBA's XXX).
     #[serde(default)]
     pub not_mult: Vec<String>,
