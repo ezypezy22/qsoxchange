@@ -88,6 +88,8 @@
   }
 
   const github = "https://github.com/ezypezy22/qsoxchange";
+  /** The privacy policy's account of the check-in: exactly what's sent and kept. */
+  const privacy = `${github}/wiki/Privacy#the-daily-check-in`;
   const openvkcl = "https://github.com/zl2brg/openvkcl";
   const gpl = "https://www.gnu.org/licenses/gpl-3.0.html";
   const kofi = "https://ko-fi.com/ezypezy";
@@ -155,6 +157,7 @@
       <label class="check small" title="Once a day: a random ID made for this copy, QSOXchange's version, the system and its version, where it came from (GitHub, the Store, Android) and the system's language. No callsign, no position, nothing from your logs.">
         <input type="checkbox" checked={checkIn} onchange={(e) => oncheckin(e.currentTarget.checked)} />
         Say anonymously that this copy is in use (version, system, language): it shows what to work on
+        <a href={privacy} onclick={(e) => (e.preventDefault(), openUrl(privacy))}>What's sent</a>
       </label>
     {/if}
     {#if onopendatabase}
