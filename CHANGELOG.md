@@ -13,6 +13,9 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 - **Settings › WSJT-X › Put the station I choose in WSJT-X or JTDX in the Call box** (#128, thanks to VK5IR): on as it was,
   for the rotator, heading and details to follow the station; off for those who let WSJT-X or JTDX do the logging.
+- **Dates shown as you like** (#127, thanks to VK5IR): 2027-01-31 (as before), 31-01-2027 or 31/01/2027, under **View ›
+  Dates** on a computer and **Display** on a phone. It's what's shown, in the log, the search, awards and reports; files
+  keep their own formats (ADIF 20270131, Cabrillo 2027-01-31). A date and time typed by hand are taken either way round.
 
 ### Fixed
 

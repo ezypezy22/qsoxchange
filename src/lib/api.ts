@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { call as remoteCall, remote } from "./remote.svelte";
-import { timeZone } from "./timezone.svelte";
+import { dateFormat, timeZone } from "./timezone.svelte";
 
 export type ExchField = "rst" | "serial" | "number" | "locator" | "text";
 
@@ -2063,27 +2063,44 @@ export function clockText(d: Date): string {
   return `${pad(h)}:${pad(m)}:${pad(s)}`;
 }
 
-/** "2026-08-15T03:05:00Z" -> "2026-08-15 03:05", in the display time zone. */
-export function dateTimeText(iso: string): string {
-  const [y, mo, d, h, m] = parts(new Date(iso));
-  return `${y}-${pad(mo)}-${pad(d)} ${pad(h)}:${pad(m)}`;
+/** A date as the display shows it (#127): 2026-08-15, 15-08-2026 or 15/08/2026. */
+function dayText(y: number, mo: number, d: number): string {
+  switch (dateFormat.format) {
+    case "dmy":
+      return `${pad(d)}-${pad(mo)}-${y}`;
+    case "dmy/":
+      return `${pad(d)}/${pad(mo)}/${y}`;
+    default:
+      return `${y}-${pad(mo)}-${pad(d)}`;
+  }
 }
 
-/** Parse "YYYY-MM-DD HH:MM" in the display time zone to an ISO string, or null if malformed. */
+/** "2026-08-15T03:05:00Z" -> "2026-08-15 03:05" (or 15-08-2026 03:05, as chosen), in the display time zone. */
+export function dateTimeText(iso: string): string {
+  const [y, mo, d, h, m] = parts(new Date(iso));
+  return `${dayText(y, mo, d)} ${pad(h)}:${pad(m)}`;
+}
+
+/** Parse "YYYY-MM-DD HH:MM", or the day first ("DD-MM-YYYY HH:MM", "DD/MM/YYYY HH:MM"), in the display time zone to an
+ * ISO string, or null if malformed. The year's four digits say which way round it is, whatever the display shows. */
 export function parseDateTimeText(text: string): string | null {
-  const m = text
-    .trim()
-    .match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):?(\d{2})$/);
+  const t = text.trim();
+  const ymd = t.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):?(\d{2})$/);
+  const dmy = t.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})[ T](\d{1,2}):?(\d{2})$/);
+  const m = ymd ? [ymd[1], ymd[2], ymd[3], ymd[4], ymd[5]] : dmy ? [dmy[3], dmy[2], dmy[1], dmy[4], dmy[5]] : null;
   if (!m) return null;
-  const f = [+m[1], +m[2] - 1, +m[3], +m[4], +m[5]] as const;
+  const f = [+m[0], +m[1] - 1, +m[2], +m[3], +m[4]] as const;
+  // 31-02 isn't a day: JavaScript would take it as 3 March.
+  const check = new Date(Date.UTC(f[0], f[1], f[2]));
+  if (check.getUTCMonth() !== f[1] || check.getUTCDate() !== f[2]) return null;
   const d = timeZone.local ? new Date(...f) : new Date(Date.UTC(...f));
   return isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-/** "2026-08-15T03:05:00Z" -> "2026-08-15", in the display time zone. */
+/** "2026-08-15T03:05:00Z" -> "2026-08-15" (or 15-08-2026, as chosen), in the display time zone. */
 export function dateText(iso: string): string {
   const [y, mo, d] = parts(new Date(iso));
-  return `${y}-${pad(mo)}-${pad(d)}`;
+  return dayText(y, mo, d);
 }
 
 /**

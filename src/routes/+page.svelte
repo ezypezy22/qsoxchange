@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import { dateFormat, DATE_FORMATS, setDateFormat } from "$lib/timezone.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import {
@@ -3882,6 +3883,13 @@
         <button role="menuitem" onclick={() => menuDo(toggleBeside)} title="In a contest log: the log on the left and the panels (Pace, Missing mults, the gauges, the DX cluster) on the right, side by side, where the window's wide enough; or the panels under the log">{logBeside ? "✓ " : ""}Log beside the panels</button>
       {/if}
       <button role="menuitem" onclick={() => menuDo(resetLayout)} title="Both columns back in their first order, the side panel its first width, and this view's panels as it started">Reset panel layout</button>
+      <hr />
+      <span class="menulabel">Dates</span>
+      {#each DATE_FORMATS as [f, label] (f)}
+        <button role="menuitemradio" aria-checked={dateFormat.format === f} onclick={() => menuDo(() => setDateFormat(f))} title="How dates are shown. Files (ADIF, Cabrillo) keep their own formats">
+          {dateFormat.format === f ? "● " : "○ "}{label}
+        </button>
+      {/each}
     {:else if menuOpen === "log"}
       <button role="menuitem" onclick={() => menuDo(newLog)} disabled={!contests.length || joined} title={joined ? "You're on another computer's log: leave it first" : ""}>New log…</button>
       <button role="menuitem" onclick={() => menuDo(openLog)} disabled={joined} title={joined ? "You're on another computer's log: leave it first" : ""}>Open log…</button>
@@ -4469,6 +4477,16 @@
     border: none;
     border-top: 1px solid var(--border);
   }
+  /* A heading within a menu (View › Dates). */
+  .dropmenu .menulabel {
+    display: block;
+    padding: 4px 12px 2px;
+    font-size: 0.72rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
   .menunote {
     margin: 4px 12px 6px;
     font-size: 0.8rem;
