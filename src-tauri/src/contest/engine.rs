@@ -933,6 +933,9 @@ fn mult_value(def: &ContestDef, m: &Multiplier, setup: &LogSetup, q: &Qso, prefi
             if home.not_mult.iter().any(|n| n.eq_ignore_ascii_case(&code)) {
                 return None;
             }
+            if let Some(same) = home.mult_same.get(&code) {
+                return Some(same.clone());
+            }
             match home.mult_chars {
                 Some(n) => code.chars().take(n).collect(),
                 None => code,
