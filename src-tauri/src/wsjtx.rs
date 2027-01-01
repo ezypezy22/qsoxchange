@@ -36,6 +36,9 @@ pub struct WsjtxConfig {
     /// connection" ticked, by TCP. Both are listened for.
     pub adif_enabled: bool,
     pub adif_port: u16,
+    /// The station chosen in WSJT-X or JTDX (double-clicked) goes in the Call box, for its heading, the rotator and its
+    /// details (#35). Off for those who let WSJT-X or JTDX do the logging and want the box left alone (#128).
+    pub dx_call: bool,
 }
 
 impl Default for WsjtxConfig {
@@ -46,6 +49,7 @@ impl Default for WsjtxConfig {
             port: 2237,
             adif_enabled: false,
             adif_port: 2333,
+            dx_call: true,
         }
     }
 }
@@ -634,6 +638,15 @@ impl Wsjtx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chosen_call_goes_in_the_call_box_unless_turned_off() {
+        // Settings from before the switch: on, as it was.
+        let old: WsjtxConfig = serde_json::from_str(r#"{"enabled":true,"port":2237}"#).unwrap();
+        assert!(old.dx_call);
+        let off: WsjtxConfig = serde_json::from_str(r#"{"enabled":true,"dx_call":false}"#).unwrap();
+        assert!(!off.dx_call);
+    }
     use chrono::TimeZone;
 
     fn utf8(out: &mut Vec<u8>, s: &str) {

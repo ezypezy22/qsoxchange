@@ -1713,6 +1713,15 @@
     {:else if wsjtxStatus?.adif_listening}
       <p class="status ok">Listening for the ADIF broadcast on port {wsjtx.adif_port}, by UDP and TCP</p>
     {/if}
+    <label class="check">
+      <input type="checkbox" bind:checked={wsjtx.dx_call} />
+      Put the station I choose in WSJT-X or JTDX (double-click) in the Call box
+    </label>
+    <p class="hint">
+      With it on, the rotator and the heading follow the station you're working there, and its details show. Either way,
+      once WSJT-X or JTDX logs the contact and it's logged here, a call it put in the Call box is cleared, so it isn't logged
+      twice.
+    </p>
     <p class="hint">
       The ADIF broadcast is WSJT-X's Secondary UDP Server (File › Settings › Reporting, the one N1MM and Log4OM use): tick
       "Enable logged contact ADIF broadcast", set the port to the same as here (2333 is usual), and tick "Use TCP/IP

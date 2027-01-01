@@ -1075,7 +1075,10 @@
       );
     });
     // A call clicked in WSJT-X or JTDX: into the Call box, for its heading (and the rotator) and details.
-    const unlistenDxCall = listen<WsjtxDxCall>(WSJTX_DX_CALL_EVENT, (e) => entry?.useDigitalCall(e.payload.call, e.payload.grid));
+    const unlistenDxCall = listen<WsjtxDxCall>(WSJTX_DX_CALL_EVENT, (e) => {
+      // Unless turned off (Settings › WSJT-X), for those who let WSJT-X or JTDX do the logging (#128).
+      if (settings?.wsjtx.dx_call !== false) entry?.useDigitalCall(e.payload.call, e.payload.grid);
+    });
     const unlistenWsjtx = listen<WsjtxQso>(WSJTX_QSO_EVENT, (e) => logWsjtx(e.payload));
     api.wsjtxStatus().then((s) => (wsjtx = s)).catch(() => {});
     const unlistenWsjtxStatus = listen<WsjtxStatus>(WSJTX_STATUS_EVENT, (e) => (wsjtx = e.payload));
@@ -1737,6 +1740,8 @@
         comment: q.comment,
       });
       say(`Logged ${q.call} from ${from}`);
+      // The call it put in the Call box is done with: cleared, so Enter doesn't log it again (#128).
+      entry?.doneWithDigital(q.call);
     } catch (e) {
       say(`${from} logged ${q.call}, but it couldn't be logged here: ${errorText(e)}`, true);
     }

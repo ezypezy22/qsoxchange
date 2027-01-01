@@ -1297,6 +1297,8 @@ export interface WsjtxConfig {
   /** Also hear WSJT-X's logged-contact ADIF broadcast (its Secondary UDP Server), by UDP and TCP. */
   adif_enabled: boolean;
   adif_port: number;
+  /** The station chosen (double-clicked) in WSJT-X or JTDX goes in the Call box. */
+  dx_call: boolean;
 }
 
 export interface WsjtxStatus {
