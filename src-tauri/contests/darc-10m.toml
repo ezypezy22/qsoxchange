@@ -1,0 +1,83 @@
+# DARC 10m Contest
+# https://www.darc.de/der-club/referate/conteste/darc-10m-contest/rules/
+#
+# The second Sunday of January, 0900 to 1059 UTC (2027: 10 January). 10 m only, CW and SSB. Everyone sends RS(T) and
+# a serial number from 001; a station in Germany sends its DOK too, or NM if its call has none. Anyone works anyone,
+# each station once on each mode (CW and SSB both count, from the 2026 rules). 1 point a contact. Multipliers: each
+# WAE country or DXCC entity and each DOK, on each mode; NM isn't one. Score: points times multipliers. Cabrillo
+# DARC-10, within 7 days, at the DARC's upload page. German stations enter Low (100 W) or High power; everyone else
+# has no power split.
+id = "darc-10m"
+name = "DARC 10m Contest"
+region = "Europe"
+cabrillo_name = "DARC-10"
+aliases = ["DARC10M", "DARC-10M"]
+rules_url = "https://www.darc.de/der-club/referate/conteste/darc-10m-contest/rules/"
+duration_minutes = 120
+default_start_utc = "09:00"
+bands = ["10m"]
+modes = ["CW", "PH"]
+exchange = ["rst", "serial", "number"]
+number_label = "Your DOK (German stations only; NM for none)"
+number_rules = "home"
+trade = "any"
+
+[home]
+dxcc = [230]
+label = "DOK"
+name = "German"
+home_sends_serial = true
+# A station outside the home country has this in the Cabrillo in place of a code, so the columns line up.
+cabrillo_none = "-"
+not_mult = ["NM"]
+
+[rework]
+kind = "never"
+per = ["mode"]
+
+[scoring]
+formula = "points_times_mults"
+
+[scoring.points]
+kind = "fixed"
+base = 1
+
+# Each DOK on each mode.
+[multiplier]
+kind = "home_area"
+per = ["mode"]
+
+# Each WAE country or DXCC entity on each mode.
+[[multipliers]]
+kind = "country"
+per = ["mode"]
+wae = true
+
+[[categories]]
+key = "CATEGORY-OPERATOR"
+label = "Operator"
+options = ["SINGLE-OP", "CHECKLOG"]
+default = "SINGLE-OP"
+
+[[categories]]
+key = "CATEGORY-MODE"
+label = "Mode"
+options = ["MIXED", "CW", "SSB"]
+default = "MIXED"
+
+[[categories]]
+key = "CATEGORY-POWER"
+label = "Power (German stations: LOW 100 W, HIGH above)"
+options = ["HIGH", "LOW"]
+default = "HIGH"
+
+[[categories]]
+key = "CATEGORY-BAND"
+options = ["10M"]
+default = "10M"
+
+[[schedule]]
+month = 1
+nth = "second"
+day = "sun"
+at = ["09:00"]
