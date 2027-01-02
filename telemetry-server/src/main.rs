@@ -15,10 +15,16 @@
 //! - `QSOX_TELEMETRY_PATH`: the path check-ins are sent to (default `/checkin`): a hard-to-guess one keeps casual
 //!   probing away.
 //! - `QSOX_TELEMETRY_STATS_KEY`: the key the stats page asks for. None: no stats page.
-//! - `QSOX_TELEMETRY_PER_HOUR`: check-ins from one address in an hour (default 30: a club's copies share one).
+//! - `QSOX_TELEMETRY_PER_HOUR`: check-ins from one address in an hour (default 30: a club's copies share one). An
+//!   IPv6 address counts by its /64, which one household or server has.
+//! - `QSOX_TELEMETRY_PER_MINUTE`: check-ins from everyone together in a minute (default 600), so many addresses at
+//!   once can't keep it busy.
+//! - `QSOX_TELEMETRY_NEW_PER_DAY`: copies not seen before, taken in a day (default 2000), so made-up IDs can't fill
+//!   the database or the numbers.
 //! - `QSOX_TELEMETRY_TRUST_PROXY`: take the asker's address from the proxy's `X-Forwarded-For` (default 1).
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse};
@@ -106,6 +112,20 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
          CREATE INDEX IF NOT EXISTS checkin_id ON checkin(id);",
     )?;
     Ok(db)
+}
+
+/// Copies first seen on `day`.
+pub fn new_today(db: &Connection, day: &str) -> rusqlite::Result<i64> {
+    db.query_row(
+        "SELECT COUNT(*) FROM checkin c WHERE c.day = ?1 AND NOT EXISTS (SELECT 1 FROM checkin o WHERE o.id = c.id AND o.day < ?1)",
+        params![day],
+        |r| r.get(0),
+    )
+}
+
+/// Whether `id` has checked in before `day`, or already on it.
+pub fn known(db: &Connection, id: &str) -> rusqlite::Result<bool> {
+    db.query_row("SELECT EXISTS (SELECT 1 FROM checkin WHERE id = ?1)", params![id], |r| r.get(0))
 }
 
 /// Keep `c` as `day`'s check-in for its ID (a second one that day replaces the first), and forget old days.
@@ -221,26 +241,60 @@ pub fn page(s: &Stats) -> String {
     )
 }
 
-/// Check-ins from one address in the last hour: a flood from one place is turned away.
+/// Where a check-in comes from, for the limit: the address, or an IPv6 address's /64 (one household or server has
+/// all of one, so counting each address would let it past).
+fn source(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => {
+            let mut o = v6.octets();
+            o[8..].fill(0);
+            IpAddr::from(o)
+        }
+        v4 => v4,
+    }
+}
+
+/// Check-ins from one place in the last hour, and from everyone in the last minute: a flood from one place, or from
+/// many at once, is turned away.
 struct Limit {
     per_hour: usize,
+    per_minute: usize,
     seen: HashMap<IpAddr, VecDeque<Instant>>,
+    recent: VecDeque<Instant>,
+    /// When the places seen were last tidied: once a minute, not on every check-in.
+    tidied: Option<Instant>,
 }
 
 impl Limit {
+    fn new(per_hour: usize, per_minute: usize) -> Self {
+        Limit { per_hour, per_minute, seen: HashMap::new(), recent: VecDeque::new(), tidied: None }
+    }
+
     fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
-        let hour = Duration::from_secs(3600);
-        self.seen.retain(|_, t| {
-            while t.front().is_some_and(|&x| now.duration_since(x) > hour) {
+        let (hour, minute) = (Duration::from_secs(3600), Duration::from_secs(60));
+        let old = |t: &mut VecDeque<Instant>, within: Duration| {
+            while t.front().is_some_and(|&x| now.duration_since(x) > within) {
                 t.pop_front();
             }
-            !t.is_empty()
-        });
-        let times = self.seen.entry(ip).or_default();
+        };
+        old(&mut self.recent, minute);
+        if self.recent.len() >= self.per_minute {
+            return false;
+        }
+        if self.tidied.is_none_or(|t| now.duration_since(t) > minute) {
+            self.seen.retain(|_, t| {
+                old(t, hour);
+                !t.is_empty()
+            });
+            self.tidied = Some(now);
+        }
+        let times = self.seen.entry(source(ip)).or_default();
+        old(times, hour);
         if times.len() >= self.per_hour {
             return false;
         }
         times.push_back(now);
+        self.recent.push_back(now);
         true
     }
 }
@@ -248,6 +302,7 @@ impl Limit {
 struct App {
     db: Mutex<Connection>,
     limit: Mutex<Limit>,
+    new_per_day: i64,
     stats_key: Option<String>,
     trust_proxy: bool,
 }
@@ -275,9 +330,6 @@ async fn check_in(
     headers: HeaderMap,
     body: String,
 ) -> impl IntoResponse {
-    if body.len() > 2048 {
-        return StatusCode::PAYLOAD_TOO_LARGE;
-    }
     let ip = client_ip(&headers, peer, app.trust_proxy);
     if !app.limit.lock().unwrap_or_else(|e| e.into_inner()).allow(ip, Instant::now()) {
         return StatusCode::TOO_MANY_REQUESTS;
@@ -285,7 +337,13 @@ async fn check_in(
     let Ok(c) = serde_json::from_str::<CheckIn>(&body).map_err(|_| "json").and_then(|c| c.checked()) else {
         return StatusCode::BAD_REQUEST;
     };
-    match record(&app.db.lock().unwrap_or_else(|e| e.into_inner()), &today(), &c) {
+    let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+    let day = today();
+    // A copy not seen before, past the day's share of new ones: turned away, so made-up IDs can't fill the database.
+    if !known(&db, &c.id).unwrap_or(false) && new_today(&db, &day).unwrap_or(0) >= app.new_per_day {
+        return StatusCode::TOO_MANY_REQUESTS;
+    }
+    match record(&db, &day, &c) {
         Ok(()) => StatusCode::NO_CONTENT,
         Err(e) => {
             eprintln!("couldn't keep a check-in: {e}");
@@ -335,12 +393,16 @@ async fn main() {
         std::process::exit(1);
     });
     let stats_key = std::env::var("QSOX_TELEMETRY_STATS_KEY").ok().filter(|k| k.trim().len() >= 12).map(|k| k.trim().to_string());
-    let per_hour = std::env::var("QSOX_TELEMETRY_PER_HOUR").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
+    let setting = |name: &str, default: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+    let per_hour = setting("QSOX_TELEMETRY_PER_HOUR", 30);
+    let per_minute = setting("QSOX_TELEMETRY_PER_MINUTE", 600);
+    let new_per_day = setting("QSOX_TELEMETRY_NEW_PER_DAY", 2000) as i64;
     let trust_proxy = std::env::var("QSOX_TELEMETRY_TRUST_PROXY").map(|v| v != "0").unwrap_or(true);
     let path = checkin_path();
     let app = Arc::new(App {
         db: Mutex::new(db),
-        limit: Mutex::new(Limit { per_hour, seen: HashMap::new() }),
+        limit: Mutex::new(Limit::new(per_hour, per_minute)),
+        new_per_day,
         stats_key: stats_key.clone(),
         trust_proxy,
     });
@@ -348,6 +410,8 @@ async fn main() {
         .route(&path, post(check_in))
         .route(&format!("{path}/stats"), get(stats_page))
         .route("/health", get(|| async { "ok" }))
+        // A check-in is a few hundred bytes: anything much bigger is turned away before it's read.
+        .layer(DefaultBodyLimit::max(2048))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| {
         eprintln!("can't listen on {addr}: {e}");
@@ -421,11 +485,30 @@ mod tests {
 
     #[test]
     fn a_flood_from_one_address_is_turned_away() {
-        let mut l = Limit { per_hour: 3, seen: HashMap::new() };
+        let mut l = Limit::new(3, 100);
         let ip: IpAddr = "192.0.2.1".parse().unwrap();
         let now = Instant::now();
         assert!((0..3).all(|_| l.allow(ip, now)));
         assert!(!l.allow(ip, now));
         assert!(l.allow("192.0.2.2".parse().unwrap(), now));
+        // An IPv6 /64 is one place, however many addresses it uses.
+        let v6 = |n: u16| IpAddr::from([0x2001, 0xdb8, 0, 1, 0, 0, 0, n]);
+        assert!((1..=3).all(|n| l.allow(v6(n), now)));
+        assert!(!l.allow(v6(4), now), "a fourth address in the same /64");
+        // And everyone together: past the minute's share, nobody gets in.
+        let mut l = Limit::new(30, 5);
+        assert!((1..=5).all(|n| l.allow(IpAddr::from([192, 0, 2, n]), now)));
+        assert!(!l.allow("198.51.100.1".parse().unwrap(), now));
+        assert!(l.allow("198.51.100.1".parse().unwrap(), now + Duration::from_secs(61)), "a minute later");
+    }
+
+    #[test]
+    fn counts_the_copies_new_each_day() {
+        let db = open(":memory:").unwrap();
+        record(&db, "2027-01-01", &c(&"a".repeat(32), "27.1.2", "windows", "store")).unwrap();
+        record(&db, "2027-01-02", &c(&"a".repeat(32), "27.1.2", "windows", "store")).unwrap();
+        record(&db, "2027-01-02", &c(&"b".repeat(32), "27.1.2", "windows", "store")).unwrap();
+        assert_eq!(new_today(&db, "2027-01-02").unwrap(), 1, "a was seen the day before");
+        assert!(known(&db, &"a".repeat(32)).unwrap() && !known(&db, &"c".repeat(32)).unwrap());
     }
 }
