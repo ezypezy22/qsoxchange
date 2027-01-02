@@ -2906,6 +2906,16 @@ pub async fn my_spots(call: String, references: Vec<String>) -> CmdResult<Vec<cr
     Ok(crate::parks::spots_of(&call, &references).await?)
 }
 
+/// Before an update's installer takes over on Windows: the radio, rotator and keyer let go and the last backup made,
+/// as on any close. The updater ends QSOXchange at once to run the installer, without the usual way out, and a radio's
+/// virtual COM port (a Flex's, an Icom's) left open could hold the ending app half-closed, so the installer couldn't end
+/// it: "Failed to kill QSOXchange" (#152). On a thread of its own, waited for: the shutdown waits on async work.
+#[tauri::command]
+pub async fn prepare_for_update(app: AppHandle) -> CmdResult<()> {
+    let _ = std::thread::spawn(move || crate::shut_down(&app)).join();
+    Ok(())
+}
+
 /// The anonymous daily check-in (telemetry.rs), if it's on: `source` is "store", "android" or "github", `lang` the
 /// system's language. True when one was sent.
 #[tauri::command]

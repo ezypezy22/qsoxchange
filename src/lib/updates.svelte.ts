@@ -158,13 +158,17 @@ export async function installUpdate(): Promise<void> {
   let total = 0;
   let got = 0;
   try {
-    await update.downloadAndInstall((event) => {
+    await update.download((event) => {
       if (event.event === "Started") total = event.data.contentLength ?? 0;
       else if (event.event === "Progress") {
         got += event.data.chunkLength;
         updates.progress = total ? Math.min(1, got / total) : null;
       } else if (event.event === "Finished") updates.message = "Installing…";
     });
+    // Windows ends QSOXchange at once to run the installer: the radio, rotator and keyer are let go and the last backup
+    // made first, as on any close, or a radio's COM port could keep it from ending ("Failed to kill", #152).
+    if (/Windows/.test(navigator.userAgent)) await api.prepareForUpdate();
+    await update.install();
     // Windows closes the app itself to run the installer, and opens it again. Elsewhere the new version is in place:
     // it starts when QSOXchange restarts, now or later, as the person chooses.
     updates.installed = true;
