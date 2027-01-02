@@ -182,7 +182,8 @@ export function sentNumberProblem(contest: ContestDef, value: string): string | 
       return v === "" || /^[A-Z0-9]{1,4}$/.test(v) ? null : `Enter your ${label} if you're in the contest's home country, otherwise leave it empty.`;
     case "field_day": {
       // Winter Field Day has its own class letters (1O WTX); ARRL Field Day's are A to F.
-      const letters = contest.field_day_classes || "ABCDEFG";
+      // Letters only: they go into a pattern, and a custom contest file could have anything there.
+      const letters = (contest.field_day_classes ?? "").replace(/[^A-Z]/gi, "").toUpperCase() || "ABCDEFG";
       return new RegExp(`^\\d{1,2}[${letters}] [A-Z]{2,3}$`).test(v)
         ? null
         : `Enter your class and section, like ${contest.field_day_classes ? "1O WTX" : "3A CT"}.`;
