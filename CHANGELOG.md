@@ -9,6 +9,21 @@ merged into OpenVKCL before the fork, are OpenVKCL's.
 
 ## [Unreleased]
 
+## [27.1.3] - 2027-01-02
+
+### Fixed
+
+- **Updating on Windows could stop with "Failed to kill QSOXchange"** (#152, thanks to VK2WW): the updater ended QSOXchange
+  at once to run the installer, without letting go of the radio first, and a radio's virtual COM port (a Flex's, an Icom's)
+  left open could keep Windows from ending it. QSOXchange now lets go of the radio, rotator and keyer and makes its last
+  backup before the installer starts. This helps updates from 27.1.3 on: if an update to 27.1.3 stops that way, close
+  QSOXchange (end it in Task Manager if it's still there) and run the installer from the release page.
+- **A log from before the ARRL split Maritime** (MAR, into NB, NS and PE in 2023): its MAR contacts are still a good
+  exchange, not marked wrong. MAR isn't a multiplier now.
+- A custom contest file's Field Day class letters are taken as letters only.
+- The check-in server holds up against a flood from many addresses, caps the new copies it takes each day, and refuses
+  oversized requests before reading them.
+
 ## [27.1.2] - 2027-01-02
 
 ### Added
