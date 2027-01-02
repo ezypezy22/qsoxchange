@@ -1,7 +1,7 @@
 //! The fixed exchanges of the big ARRL and CQ contests: the codes they use and how
 //! a typed exchange is read.
 
-/// ARRL Sweepstakes sections: 83 of them, counted once each in the whole contest.
+/// ARRL Sweepstakes sections: 85 of them, counted once each in the whole contest.
 pub const SS_SECTIONS: &[&str] = &[
     // New England
     "CT", "EMA", "ME", "NH", "RI", "VT", "WMA", // Hudson
@@ -88,7 +88,9 @@ pub fn ss_section(s: &str) -> String {
 
 pub fn is_ss_section(s: &str) -> bool {
     let s = ss_section(s);
-    s == SS_DX || SS_SECTIONS.contains(&s.as_str())
+    // MAR, the Maritime section before the ARRL split it into NB, NS and PE in 2023: still a good exchange in a log
+    // from then, so an older log isn't marked wrong. It isn't one of the 85, so it's no multiplier.
+    s == SS_DX || s == "MAR" || SS_SECTIONS.contains(&s.as_str())
 }
 
 /// The ARRL DX multiplier for a state or province, as typed.
@@ -495,7 +497,8 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), 85);
         // Canada since May 2023: NB, NS and PE, not MAR; TER, which NT is taken as.
-        assert!(["NB", "NS", "PE", "TER"].iter().all(|s| is_ss_section(s)) && !is_ss_section("MAR"));
+        assert!(["NB", "NS", "PE", "TER"].iter().all(|s| is_ss_section(s)) && !SS_SECTIONS.contains(&"MAR"));
+        assert!(is_ss_section("MAR"), "an older log's MAR is still a good exchange");
         assert!(is_ss_section("nt") && parse_sweepstakes("A 72 NT").unwrap().section == "TER");
     }
 
